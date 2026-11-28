@@ -1,30 +1,72 @@
 //! 系统探测：进程、注入态、build.prop、SELinux。全部走 /proc 与 /sys，不调外部命令。
 
+use std::collections::HashMap;
 use std::fs;
+use std::sync::OnceLock;
+
+/// 进程表：一次命令执行内只扫一遍 /proc（doctor 里有 4-5 处 find_process 调用）。
+fn proc_table() -> &'static HashMap<String, i32> {
+    static TABLE: OnceLock<HashMap<String, i32>> = OnceLock::new();
+    TABLE.get_or_init(|| {
+        let mut map: HashMap<String, i32> = HashMap::new();
+        let Ok(dir) = fs::read_dir("/proc") else { return map };
+        for entry in dir.flatten() {
+            let s = entry.file_name().to_string_lossy().into_owned();
+            let Ok(pid) = s.parse::<i32>() else { continue };
+            let Ok(cmdline) = fs::read(format!("/proc/{pid}/cmdline")) else { continue };
+            if cmdline.is_empty() {
+                continue;
+            }
+            let first = cmdline.split(|b| *b == 0).next().unwrap_or(&[]);
+            let arg0 = String::from_utf8_lossy(first);
+            let base = arg0.rsplit('/').next().unwrap_or("");
+            if base.is_empty() {
+                continue;
+            }
+            map.entry(base.to_string())
+                .and_modify(|p| {
+                    if pid < *p {
+                        *p = pid;
+                    }
+                })
+                .or_insert(pid);
+        }
+        map
+    })
+}
 
 /// 按进程名（cmdline 第一个词的 basename）找 pid，返回最小 pid（与 init 一致）。
+/// 第一次调用扫 /proc，之后走进程内缓存。
 pub fn find_process(name: &str) -> Option<i32> {
-    let mut found: Option<i32> = None;
-    let dir = fs::read_dir("/proc").ok()?;
-    for entry in dir.flatten() {
-        let fname = entry.file_name();
-        let s = fname.to_string_lossy();
-        let Ok(pid) = s.parse::<i32>() else { continue };
-        let Ok(cmdline) = fs::read(format!("/proc/{pid}/cmdline")) else { continue };
-        if cmdline.is_empty() {
+    proc_table().get(name).copied()
+}
+
+/// 包名 → uid，读 `/data/system/packages.list`（一次读全表，比 `pm list packages` 快得多）。
+fn packages_table() -> &'static HashMap<String, i32> {
+    static TABLE: OnceLock<HashMap<String, i32>> = OnceLock::new();
+    TABLE.get_or_init(|| {
+        let Ok(text) = fs::read_to_string("/data/system/packages.list") else {
+            return HashMap::new();
+        };
+        parse_packages_list(&text)
+    })
+}
+
+fn parse_packages_list(text: &str) -> HashMap<String, i32> {
+    let mut map: HashMap<String, i32> = HashMap::new();
+    for line in text.lines() {
+        let mut it = line.split_whitespace();
+        let Some(name) = it.next() else { continue };
+        let Some(uid) = it.next().and_then(|u| u.parse::<i32>().ok()) else {
             continue;
-        }
-        let first = cmdline.split(|b| *b == 0).next().unwrap_or(&[]);
-        let arg0 = String::from_utf8_lossy(first);
-        let base = arg0.rsplit('/').next().unwrap_or("");
-        if base == name {
-            found = Some(match found {
-                Some(p) => p.min(pid),
-                None => pid,
-            });
-        }
+        };
+        map.entry(name.to_string()).or_insert(uid);
     }
-    found
+    map
+}
+
+pub fn uid_from_packages_list(pkg: &str) -> Option<i32> {
+    packages_table().get(pkg).copied()
 }
 
 /// 目标进程是否已加载指定 so（按 maps 里的路径子串判断）。
@@ -88,5 +130,18 @@ mod tests {
     #[test]
     fn self_uid_is_some_on_linux() {
         assert!(self_uid().is_some());
+    }
+
+    #[test]
+    fn packages_list_first_uid_wins() {
+        let text = "com.android.vending 10099 0 /data/user/0/com.android.vending default:targetSdkVersion=34\n\
+                    com.google.android.gms 10101 0 /data/user/0/com.google.android.gms default:targetSdkVersion=34\n\
+                    com.android.vending 10099 10 /data/user/10/com.android.vending default:targetSdkVersion=34\n\
+                    broken-line\n\
+                    \n";
+        let map = parse_packages_list(text);
+        assert_eq!(map.get("com.android.vending"), Some(&10099));
+        assert_eq!(map.get("com.google.android.gms"), Some(&10101));
+        assert_eq!(map.len(), 2);
     }
 }

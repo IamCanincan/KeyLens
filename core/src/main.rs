@@ -67,7 +67,7 @@ fn emit_ok(data: J) {
         .int("api", API as i64)
         .str("version", VERSION)
         .raw("data", &data.finish());
-    println!("{}", root.finish());
+    write_line(&root.finish());
 }
 
 fn fail(e: &Error) -> i32 {
@@ -78,6 +78,16 @@ fn fail(e: &Error) -> i32 {
         .int("api", API as i64)
         .str("version", VERSION)
         .raw("error", &err.finish());
-    println!("{}", root.finish());
+    write_line(&root.finish());
     e.exit_code()
+}
+
+/// 写一行到 stdout。读端提前关掉（`| head`）时 `println!` 会因为 EPIPE 直接 panic，
+/// 这里吞掉写错误，让进程正常退出。
+fn write_line(line: &str) {
+    use std::io::Write;
+    let mut out = std::io::stdout().lock();
+    let _ = out.write_all(line.as_bytes());
+    let _ = out.write_all(b"\n");
+    let _ = out.flush();
 }

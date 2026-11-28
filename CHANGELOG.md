@@ -59,6 +59,15 @@
   全喂成二进制垃圾、坏 XML、坏 kv、超长行，再对不可写目录跑写命令，断言「退出码 0..3、
   输出是 JSON 信封、stderr 无 panic」；18 项已接进 `tools/build.sh`。核心挂在
   post-fs-data/service 里，输入再烂也不能 panic。
+* **命令延迟（真机 XQ-DQ72 实测）**：`doctor` 从 330-430ms 降到约 90-150ms、`status` 从
+  60-70ms 降到 25-50ms（首个 `selftest` 调用前）。两处原因：
+  - `pi` 的「名单里有没有 GMS/Vending」原来走 `pm list packages -U`（一次 200ms+），
+    改成读 `/data/system/packages.list` 全表（`sys::uid_from_packages_list`，进程内缓存），
+    读不到才回落 `pm`；
+  - `doctor` 里 4-5 次 `find_process()` 各自扫一遍 `/proc`，改成一次建表
+    （`sys::proc_table`，`OnceLock` 缓存）。
+  另外 `keylens-core … | head` 以前会因为 EPIPE 直接 panic（`failed printing to stdout`），
+  输出改走 `write_all` 并吞掉写错误，管道截断时安静退出。
 * **RKP 现状诊断（`rkp`）**：`service list` 里有没有 `IRemotelyProvisionedComponent`
   实例、VINTF（含 `manifest/` 碎片）声明的版本与 fqname、以及拦截层是否碰它。答案固定是
   `intercepted: false`——GOT 补丁只处理 `IKeyMintDevice`，RKP 原样透传给真 HAL。

@@ -62,7 +62,11 @@ pub fn installed(third_party_only: bool) -> Option<Vec<(String, i32)>> {
 }
 
 /// 某个包当前安装的 uid（没装返回 None）。给 `pi` 这类自检判断「名单里有没有 GMS」用。
+/// 先读 `/data/system/packages.list`（一次读全表），读不到才回落 `pm list packages -U`。
 pub fn uid_of(pkg: &str) -> Option<i32> {
+    if let Some(uid) = crate::sys::uid_from_packages_list(pkg) {
+        return Some(uid);
+    }
     installed(false)?
         .into_iter()
         .find(|(name, _)| name == pkg)
