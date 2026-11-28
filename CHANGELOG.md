@@ -153,14 +153,15 @@
 * TA 的证词 ID 校验从「必须与预置身份一致」改成「回显调用方请求」，修掉 GMS 的
   `CANNOT_ATTEST_IDS`（这是此前只有 BASIC 的根因）；`keylens-km-selftest` 的
   `ids_reject` 随之换成 `ids_echo`（请求的 brand 必须原样写进叶证书），体检第 11 项同步。
-* 界面仍走 `webui/src/compat.js`（JSON → v4 kv/TSV）过渡，下一步改成直接吃 JSON。
+* 界面已全量重写为 `webui/`（MD3），直接吃 core 的 JSON 契约；`native/webui/` 与 compat 层删除。
 * STRONG 需要一份含 Google 根、且叶子长期有效的 keybox；池里唯一一份 Google 根
   （`059a99e975644ba3.xml`）的叶证书 **2026-12-04 到期**，到期后会自动回落到没有 Google 根
   的那份，三绿会退回 BASIC。
-* 三绿已达成（2026-11-28 真机实测）：Play 商店自带的「检查完整性」返回
-  `Labels: [MEETS_BASIC_INTEGRITY, MEETS_DEVICE_INTEGRITY, MEETS_STRONG_INTEGRITY]`。
-  之前只有 BASIC 的根因是 TA 拒绝 ID 证词（`CANNOT_ATTEST_IDS`：GMS 按真实机型请求，
-  模块预置的是伪装身份），修法见 `docs/v5/PI-DEBUG.md`；验收命令 `node tools/pi-play.mjs`。
+* 三绿以最终构建复验通过（2026-11-28，含「注入后 unlink 库文件」与入口 A 接线的那一版）：
+  `Labels: [MEETS_BASIC_INTEGRITY, MEETS_DEVICE_INTEGRITY, MEETS_STRONG_INTEGRITY]`，
+  同版 `verify-device.ps1` = `total=25 fail=0 warn=5`。之前只有 BASIC 的根因是 TA 拒绝 ID 证词
+  （`CANNOT_ATTEST_IDS`：GMS 按真实机型请求，模块预置的是伪装身份），修法见 `docs/v5/PI-DEBUG.md`；
+  验收命令 `node tools/pi-play.mjs`。
 
 ---
 

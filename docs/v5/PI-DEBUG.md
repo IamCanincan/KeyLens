@@ -50,8 +50,13 @@ node tools/pi-play.mjs --wait 40     # 打印 play: 3/3 [BASIC DEVICE STRONG]
 前提是手机已解锁（Play 商店不能从锁屏启动）。脚本按 dump 里的中文找节点，
 最后会 dump 界面到 `dist/pi-play.xml` 并截图 `dist/pi-play.png`。
 
+**最近一次复验（2026-11-28，最终构建：注入后 unlink 库文件 + 入口 A 接线）：
+`play: Labels: [MEETS_BASIC_INTEGRITY, MEETS_DEVICE_INTEGRITY, MEETS_STRONG_INTEGRITY]`、
+`play: 3/3 [BASIC DEVICE STRONG]`；同版 `tools/verify-device.ps1` = `total=25 fail=0 warn=5`。**
+
 锁屏也能用的备用路径是 SPIC（`tools/three-green.ps1 -NoUnlock -TapRequest`），
-但侧载包拿不到 `appRecognitionVerdict`，只能当参考。
+但侧载包拿不到 `appRecognitionVerdict`，只能当参考——本机实测它恒为 `UNEVALUATED`，
+**不能**用它的结果当作三绿证据。
 
 ## 排查过程中排除掉的可能
 
