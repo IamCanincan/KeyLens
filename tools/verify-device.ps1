@@ -53,7 +53,6 @@ CheckFile "$MOD/bin/keylens-core" '-rwxr-xr-x'
 CheckFile "$MOD/bin/keylens-inject" '-rwxr-xr-x'
 CheckFile "$MOD/bin/keylens-watch" '-rwxr-xr-x'
 CheckFile "$MOD/lib/libkeylens.so" '-rw-r--r--'
-CheckFile '/data/misc/keystore/.kl-keylens.so' '-rw-------'
 CheckFile "$MOD/sepolicy.rule" '-rw-r--r--'
 
 $c = CoreJson 'contract'
@@ -68,7 +67,13 @@ if ($s -and $s.ok) {
   $d = $s.data
   if ($d.keystore.injected) { Report 'status.injected' 'PASS' ("pid=" + $d.keystore.pid) } else { Report 'status.injected' 'FAIL' 'keystore2 not injected' }
   if ($d.watchdog.running) { Report 'status.watchdog' 'PASS' ("pid=" + $d.watchdog.pid) } else { Report 'status.watchdog' 'FAIL' 'watchdog not running' }
-  if ($d.lib_state -eq 'synced') { Report 'status.lib_state' 'PASS' 'synced' } else { Report 'status.lib_state' 'FAIL' ("lib_state=" + $d.lib_state) }
+  if ($d.lib_state -eq 'synced') { Report 'status.lib_state' 'PASS' 'synced' }
+  elseif ($d.lib_state -eq 'loaded') { Report 'status.lib_state' 'PASS' 'loaded (unlinked after inject)' }
+  else { Report 'status.lib_state' 'FAIL' ("lib_state=" + $d.lib_state) }
+  $loadedPath = Sh ("ls -ln '/data/misc/keystore/.kl-keylens.so' 2>/dev/null")
+  if (-not [string]::IsNullOrWhiteSpace($loadedPath)) { Report 'lib.active_file' 'PASS' 'present' }
+  elseif ($d.lib_state -eq 'loaded') { Report 'lib.active_file' 'PASS' 'absent (loaded from mapped image)' }
+  else { Report 'lib.active_file' 'FAIL' 'missing' }
   if ([int]$d.targets.count -gt 0) { Report 'status.targets' 'PASS' ("count=" + $d.targets.count) } else { Report 'status.targets' 'FAIL' 'empty target list' }
   if ($d.keybox.strong_ready) { Report 'status.keybox' 'PASS' ("root=" + $d.keybox.root_cn + " days=" + $d.keybox.days_left) }
   else { Report 'status.keybox' 'FAIL' ("strong_ready=false root=" + $d.keybox.root_cn) }

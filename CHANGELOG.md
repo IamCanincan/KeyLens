@@ -37,6 +37,12 @@
   原样把令牌带进 TA，`updateAad` 走 `OperationUpdateAad`（TA 侧 `ta/src/lib.rs` 本来就实现了它）；
   `finish` 的 `confirmationToken` 也一并透传。TA 侧的三个字段映射有交叉编译单测
   （`tools/check-km-tests.sh`，缺真机 `libcrypto.so` 时自动跳过）。
+* **库文件注入后立即 unlink**：注入器把 `libkeylens.so` 同步到 `/data/misc/keystore/.kl-keylens.so`
+  并完成 `dlopen` 之后，立刻删除该文件；keystore2 的映射仍然有效（`/proc/<pid>/maps` 显示
+  `… (deleted)`），但目录里不再留可读的 SO 副本。keystore2 每次重启由 watch 触发一次
+  `boot late` 重新投放。`status.lib_state` 因此新增 `loaded`（已注入 + 磁盘副本不在），
+  `doctor` 的「软件库」按「有磁盘副本则比对内容、没副本则以映射为准」判定。
+  真正的零落盘（memfd）被 SELinux 否决，证据与理由见 `docs/v5/ARCH.md` §6「否决记录」。
 * **一条契约**：`keylens-core <命令> k=v` 输出单行 JSON（`api=5`），退出码 0/1/2/3 分别表示
   业务失败（看 JSON）/ 运行时错 / 参数错 / 未知或未实现。39 条命令的注册表同时生成契约与文档。
 * **路径唯一源**：`schema/paths.json` → `tools/gen.mjs` → Rust 常量与 C 头。`/data/misc/keystore`

@@ -144,7 +144,9 @@ fn sync_lib(paths: &Paths) -> Result<()> {
 fn inject(paths: &Paths) -> Result<String> {
     let pid = sys::find_process("keystore2").ok_or_else(|| Error::BadState("keystore2 未运行".into()))?;
     let lib = paths.file("keylens_so");
-    if sys::process_mapped(pid, "kl-keylens") {
+    if sys::process_mapped(pid, ".kl-keylens.so") {
+        // 已经映射过：把磁盘上那份删掉（内核仍持有 inode，maps 显示 "(deleted)"）。
+        let _ = fs::remove_file(&lib);
         return Ok(format!("already injected pid={pid}"));
     }
     let injector = paths.file("bin_inject");
@@ -160,6 +162,16 @@ fn inject(paths: &Paths) -> Result<String> {
             .output()
             .map_err(|e| Error::Io(format!("执行注入器: {e}")))?;
         if out.status.success() {
+            // 加载成功即删掉落盘副本：keystore2 已按 fd 映射完，目录里不再留可读的 SO。
+            // 代价是 keystore2 每次重启都要重新写一次（boot late 会做），换来「磁盘上没有常驻库文件」。
+            match fs::remove_file(&lib) {
+                Ok(()) => {
+                    let _ = log(paths, "lib unlinked (mapped image only)");
+                }
+                Err(e) => {
+                    let _ = log(paths, &format!("lib unlink failed: {e}"));
+                }
+            }
             return Ok(format!("injected pid={pid} try={attempt}"));
         }
         last = String::from_utf8_lossy(&out.stderr).trim().to_string();

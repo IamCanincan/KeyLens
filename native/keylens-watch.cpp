@@ -65,23 +65,25 @@ static void inject_once() {
   pid_t pid = static_cast<pid_t>(atoi(ps.c_str()));
   if (pid <= 0) return;
   if (injected(pid)) { LOGI("already injected pid=%d", pid); return; }
-  std::string injector = SelfDir() + "/keylens-inject";
-  if (access(injector.c_str(), X_OK) != 0) {
-    LOGE("injector missing at %s", injector.c_str());
+  // 交给 core 做：它会先把模块库同步到 keystore 目录（注入成功后立刻 unlink），
+  // 再跑注入器。直接调注入器会在「库文件已删」的状态下失败。
+  std::string core = SelfDir() + "/keylens-core";
+  if (access(core.c_str(), X_OK) != 0) {
+    LOGE("keylens-core missing at %s", core.c_str());
     return;
   }
   for (int attempt = 0; attempt < 3; ++attempt) {
-    LOGI("injecting pid=%d attempt=%d", pid, attempt + 1);
+    LOGI("boot late for pid=%d attempt=%d", pid, attempt + 1);
+    std::string cmd = "'" + core + "' boot late >/dev/null 2>&1";
     pid_t child = fork();
     if (child == 0) {
-      execl(injector.c_str(), "keylens-inject", ps.c_str(),
-            "/data/misc/keystore/.kl-keylens.so", "entry", static_cast<char*>(nullptr));
+      execl("/system/bin/sh", "sh", "-c", cmd.c_str(), static_cast<char*>(nullptr));
       _exit(127);
     }
     if (child < 0) { LOGE("fork failed"); return; }
     int status = 0;
     waitpid(child, &status, 0);
-    LOGI("injector exit=%d", WIFEXITED(status) ? WEXITSTATUS(status) : -1);
+    LOGI("boot late exit=%d", WIFEXITED(status) ? WEXITSTATUS(status) : -1);
     if (injected(pid)) return;
     std::this_thread::sleep_for(std::chrono::seconds(1));
   }

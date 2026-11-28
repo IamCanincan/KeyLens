@@ -94,10 +94,14 @@ if ($Reboot) {
     }
 }
 
+$st = (adb shell "/data/adb/modules/keylens/bin/keylens-core status" 2>&1 | Out-String)
+if ($st -notmatch '"injected":true') { throw "keystore2 not injected" }
+if ($st -match '"lib_state":"loaded"') {
+    Write-Host "install: done (lib loaded from mapped image, file unlinked, injected)"
+    return
+}
 $wantSum = Lib-Sha "/data/adb/modules/keylens/lib/libkeylens.so"
 $haveSum = Lib-Sha "/data/misc/keystore/.kl-keylens.so"
 if (-not $wantSum -or -not $haveSum) { throw "cannot hash libs" }
 if ($wantSum -ne $haveSum) { throw "active lib differs (module=$wantSum active=$haveSum)" }
-$st = (adb shell "/data/adb/modules/keylens/bin/keylens-core status" 2>&1 | Out-String)
-if ($st -notmatch '"injected":true') { throw "keystore2 not injected" }
 Write-Host "install: done (lib $($haveSum.Substring(0,12)), injected)"

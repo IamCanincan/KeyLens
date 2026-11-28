@@ -130,12 +130,14 @@ pub fn run(paths: &Paths) -> Result<J> {
 
     // 旧界面（以及排障）要用的路径与库同步状态。lib_state：synced=模块库与
     // keystore2 用的那份一致，stale=内容不同（下次 boot late 会同步），
-    // missing=keystore 侧没有，absent=模块侧没有。
+    // loaded=已注入但磁盘副本已删（注入后 unlink，只剩映射），
+    // missing=keystore 侧没有且未注入，absent=模块侧没有。
     let lib_mod = paths.file("lib_keylens");
     let lib_ks = paths.file("keylens_so");
     let (lib_state, lib_bytes) = match (fs::read(&lib_mod), fs::read(&lib_ks)) {
         (Ok(a), Ok(b)) if !a.is_empty() && a == b => ("synced", a.len()),
         (Ok(a), Ok(_)) => ("stale", a.len()),
+        (Ok(a), Err(_)) if injected => ("loaded", a.len()),
         (Ok(a), Err(_)) => ("missing", a.len()),
         _ => ("absent", 0),
     };

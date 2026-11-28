@@ -147,14 +147,27 @@ fn doctor(paths: &Paths) -> Result<J> {
     // 4 软件库
     let modlib = paths.moddir.join("lib/libkeylens.so");
     let live = paths.file("keylens_so");
-    if !modlib.exists() || !live.exists() {
-        rows.push(Row::bad("软件库", "库文件缺失", "重装模块"));
-    } else if fs::read(&modlib).ok() == fs::read(&live).ok() {
-        rows.push(Row::ok("软件库", "模块库与正在使用的库一致"));
+    let mapped = crate::sys::find_process("keystore2")
+        .map(|p| crate::sys::process_mapped(p, ".kl-keylens.so"))
+        .unwrap_or(false);
+    if !modlib.exists() {
+        rows.push(Row::bad("软件库", "模块库缺失", "重装模块"));
+    } else if live.exists() {
+        if fs::read(&modlib).ok() == fs::read(&live).ok() {
+            rows.push(Row::ok("软件库", "模块库与正在使用的库一致"));
+        } else {
+            rows.push(Row::warn(
+                "软件库",
+                "当前库与模块库不一致",
+                "重启 keystore2 或重启手机",
+            ));
+        }
+    } else if mapped {
+        rows.push(Row::ok("软件库", "已注入，磁盘副本已删（只留映射）"));
     } else {
-        rows.push(Row::warn(
+        rows.push(Row::bad(
             "软件库",
-            "当前库与模块库不一致",
+            "keystore 侧没有库且未注入",
             "重启 keystore2 或重启手机",
         ));
     }
