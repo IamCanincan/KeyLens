@@ -119,6 +119,7 @@ powershell -File tools/three-green.ps1 -NoUnlock -TapRequest
 ## 文档
 
 - `docs/v5/ARCH.md`：v5 架构定稿（单树、契约、路由、构建、阶段）。
+- `docs/v5/HANDOFF.md`：**接手指南**（当前状态、构建/装机/验收命令、坑、待办）。
 - `docs/v5/survey-*.md`：重构前的现状盘点（native / cmd / webui / build）。
 - `docs/HANDOFF.md`：v3/v4 时期的施工记录，单树收口后不再更新（保留备查）。
 - `docs/OMK-PIF-GAP.md`：与 OMK + PIF 的功能差距及后续优先级。
