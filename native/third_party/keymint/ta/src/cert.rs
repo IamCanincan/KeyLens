@@ -603,13 +603,12 @@ impl<'a> AuthorizationList<'a> {
         additional_attestation_info: &'a [KeyParam],
     ) -> Result<Self, Error> {
         let requested_ids = AttestationIds::new_from_key_params(keygen_params)?;
-        // This simulator has no vendor-provisioned ID store, so attest the
-        // caller-requested IDs instead of failing with CannotAttestIds.
-        if !requested_ids.is_empty() {
-            if let Some(attestation_ids) = attestation_ids {
-                requested_ids.check_match(attestation_ids)?;
-            }
-        }
+        // KeyLens: 调用方要证哪些 ID 就证哪些。真 TEE 会拒绝「与厂商预置值不符」的
+        // 请求（CannotAttestIds），但模块是自托管 TA：应用看到的是它自己那套属性，
+        // GMS 按真实属性（如 Sony/XQ-DQ72）请求，身份伪装没生效时就会和我们的
+        // 身份（Pixel 10）打架——那样整个 GenerateKey 直接失败，Play 只能给 BASIC。
+        // 这里改成「回显请求」：证书里写的就是调用方要的值，永远自洽。
+        let _ = attestation_ids;
         let encoded_rot = if let Some(rot) = rot_info {
             Some(rot.to_der().map_err(|e| der_err!(e, "failed to encode RoT"))?)
         } else {
