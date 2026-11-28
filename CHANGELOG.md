@@ -96,9 +96,9 @@
 * `cargo test` 44 项（含界面契约对拍：界面 `call()` 必须在注册表、`EXPECT_API` 必须等于
   契约 api、keybox ROT 的 DER 解析、update 渠道解析）、`tools/compat-test.mjs` 14 条读命令 + 8 条写命令（含布尔必须发 0/1 的钉子）、`tools/ui-selftest.mjs` 14 条读命令、`tools/ui-render.mjs` 8 个页面渲染用例全过
   （夹具来自真机 QV7709NLJ7 / XQ-DQ72 / Android 17）。
-* `tools/verify-device.ps1` 把真机验收固化成 23 项检查（文件权限、契约 api/命令数、
+* `tools/verify-device.ps1` 把真机验收固化成 22 项检查（文件权限、契约 api/命令数、
   status 的注入/看门狗/库一致/名单/keybox、doctor bad=0、keybox 链、出证日志、shim、
-  未知命令退出码），装完必跑；最近一次 `total=23 fail=0 warn=5`（warn 是环境项：
+  未知命令退出码），装完必跑；最近一次 `total=22 fail=0 warn=4`（warn 是环境项：
   keybox 6 天到期、旧链、身份与真机不同、zygisk 未运行）。
 * 真机刷入 v5：`core status` 显示已注入、`lib_state=synced`、keybox 选中 Google 根那份
   （`root_cn=Key Attestation CA1`、`strong_ready=true`）、targets 134；`doctor` 21 项

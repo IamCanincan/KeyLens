@@ -78,21 +78,34 @@ if (/isKeyguardShowing=true/.test(sh('dumpsys window | grep isKeyguardShowing'))
   fail('手机还锁着，先解锁再跑');
 }
 
-// 1) 起 Play 商店
+// 1) 起 Play 商店（先杀掉：它可能停在上次的开发者选项页，头像不在那个页面上）
+sh('am force-stop com.android.vending');
+sleep(900);
 sh('am start -n com.android.vending/com.google.android.finsky.activities.MainActivity');
-sleep(4500);
+sleep(5000);
 if (!/vending/.test(sh('dumpsys window | grep mCurrentFocus'))) fail('Play 商店没起来');
 
 // 2) 右上角头像（图标没有文字，按坐标）→ 账号面板 → 设置
-sh('input tap 1450 221');
-sleep(1800);
-if (!find('设置|付款和订阅|礼品卡').length) {
+function openAccountPanel() {
+  sh('input tap 1450 221');
+  sleep(1800);
+  if (find('付款和订阅|礼品卡').length) return true;
   // 有的版本账号面板收起在底部导航「我」里
   tap('^我$');
   sh('input tap 1450 221');
   sleep(1500);
+  return find('付款和订阅|礼品卡').length > 0;
 }
-if (!find('付款和订阅|礼品卡').length) fail('账号面板没打开');
+let panel = openAccountPanel();
+if (!panel) {
+  // 第二次机会：重新冷启一遍（首页头像坐标只在首页有效）
+  sh('am force-stop com.android.vending');
+  sleep(900);
+  sh('am start -n com.android.vending/com.google.android.finsky.activities.MainActivity');
+  sleep(5000);
+  panel = openAccountPanel();
+}
+if (!panel) fail('账号面板没打开');
 for (let i = 0; i < 3 && !find('^设置$').length; i++) swipeUp();
 if (!tap('^设置$')) fail('找不到「设置」');
 sleep(1200);

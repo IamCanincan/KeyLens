@@ -256,7 +256,7 @@ v5 判定顺序（`route.cpp`，纯函数，主机可单测）：
 wsl -d Debian --cd '<repo>' -- sh tools/dev-core.sh test      # 单元 + 契约对拍
 wsl -d Debian --cd '<repo>' -- sh tools/build.sh              # 构建 + 兼容层/界面链路自检
 powershell -File tools/release.ps1                             # 构建 + 装机重启 + 验收
-powershell -File tools/verify-device.ps1                       # 只跑真机验收（23 项）
+powershell -File tools/verify-device.ps1                       # 只跑真机验收（22 项）
 powershell -File tools/three-green.ps1                         # 三绿验收（等解锁）
 adb shell /data/adb/modules/keylens/bin/keylens-core doctor    # 体检
 ```
