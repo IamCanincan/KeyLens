@@ -98,6 +98,9 @@
 * **发布链**：`tools/release.ps1` 把「构建 → 装机重启 → 真机验收」串成一条命令，`-ThreeGreen`
   再接着跑三绿验收；CI 新增 native job，在干净 ubuntu + NDK r27d 上编 TA 静态库 /
   `libkeylens.so` / inject / identity（watch 与 selftest 依赖设备上的库，明确不跑）。
+  原生脚本现在认 `ANDROID_NDK_HOME`/`ANDROID_NDK_ROOT`（`setup-ndk` 只导出这两个变量，
+  之前脚本只认 `NDK_HOME`，CI 上找不到 NDK），`LIBCLANG_PATH` 探测也改成不依赖 host 上
+  恰好有 `llvm-19`；这两处修完，`b719d6e` 的 CI 两个 job（含 native）全绿。
   `tools/install-device.ps1` 默认改为**热更新**：推文件 → 重新 `boot late`（同步库）→
   只重启 keystore2 让它映射新库 → 轮询 `injected`，不整机重启；改 `post-fs-data.sh` /
   `sepolicy.rule` 这类只在开机生效的文件才用 `-Reboot`。
