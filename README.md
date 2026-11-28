@@ -21,7 +21,7 @@ v5 把命令层整个收进一个常驻核心里，运行时只剩一棵树：
 
 ```
 module/            运行时（唯一一棵树，就是刷进去的东西）
-  bin/keylens-core     Rust 核心：41 条命令 + 开机编排 + 路由判定
+  bin/keylens-core     Rust 核心：42 条命令 + 开机编排 + 路由判定
   bin/keylens-inject   ptrace 注入器
   bin/keylens-watch    servicemanager / 包变更常驻
   lib/ zygisk/ webroot/
@@ -77,7 +77,7 @@ sh tools/pull-device-libs.sh
 # 真机：adb root 直装 dist/module，然后重启
 powershell -File tools/install-device.ps1
 
-# 装完验收（文件权限 / 契约 / 注入 / 体检 / 出证日志 / 三绿就绪，共 25 项）
+# 装完验收（文件权限 / 契约 / 注入 / 体检 / 出证日志 / 三绿就绪 / RKP 现状，共 26 项）
 powershell -File tools/verify-device.ps1
 
 # 不打开 Play，直接问模块「现在能不能出三绿」

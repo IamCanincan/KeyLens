@@ -267,7 +267,7 @@ v5 判定顺序（`route.cpp`，纯函数，主机可单测）：
 | --- | --- | --- |
 | P0 单树 + schema + 构建 | 完成 | `module/` 单树、`tools/build.sh` 一条命令出包、ZIP/ELF 校验 |
 | 遗留树收口 | 完成 | `rust/`、`webui/`、`native/automation/`、61 套 v3 套件、两条 v3 workflow 已删除；单树只剩 `module/ core/ native/ native/webui/ schema/ tools/ tests/fixtures/` |
-| P1 41 条命令 Rust 化 | 完成 | `cargo test` 55 项（含界面契约对拍、update 渠道解析）；新界面直接吃 JSON 契约；真机 22 项体检 bad=0 |
+| P1 42 条命令 Rust 化 | 完成 | `cargo test` 55 项（含界面契约对拍、update 渠道解析）；新界面直接吃 JSON 契约；真机 22 项体检 bad=0 |
 | 运行时接线 | 完成 | `boot early/late`、lib 同步、注入、watch 守护、固定目标自愈 |
 | 构建 / 发布链 | 完成 | `tools/build.sh` 单入口（含原生层，可复现：两次构建 ZIP sha256 相同）；`tools/release.ps1` 构建→装机→验收一条命令；CI 两条 job（core+界面、native） |
 | 证词 ROT | 完成 | 优先 keybox 叶证书的 attestation 扩展（`.kl-rot`），缺失回落 seed；真机那份 keybox 无扩展，`rot_present=false` |
@@ -277,7 +277,7 @@ v5 判定顺序（`route.cpp`，纯函数，主机可单测）：
 | P2 原生深水区 | 进行中 | 已完成：认证绑定密钥 fail-closed、keybox 池去重/过期锁/摘要修错、看门狗自愈与 keystore2 重启重注入实测、证词 ROT 跟 keybox 走。待做：多模块 GOT、HAL 版本门禁 + 未知事务码回落、AIDL relay（方案见 `docs/v5/RELAY-PLAN.md`，M0 探针起步）。`chars_` 只是进程内缓存，未命中会从 TA 重算，**不算缺口** |
 | P3 前端重写 | 完成 | MD3 五主页面 + 六二级页；`webui-build --check` 进 CI 与 `build.sh` |
 | 自动维护 | 完成 | 管家每 6 小时 `keybox-prune` + `keybox-revoke-check` + `boot late`；换箱后重启 GMS/Vending；过期满箱归档到 `keyboxes/expired/`（0700）、吊销命中归档到 `keyboxes/revoked/`（0700）。只要池里有一份长期有效的 Google 根 keybox，三绿到期自动接上 |
-| 环境隐藏 | 完成 | `keylens-core audit` 自查磁盘/属性痕迹，零问题；`verify-device.ps1` 25 项含该断言。真机上抓出并修掉 `expired/` 0777、`.lock` 0666、`backups/` 0777 |
+| 环境隐藏 | 完成 | `keylens-core audit` 自查磁盘/属性痕迹，零问题；`verify-device.ps1` 26 项含该断言。真机上抓出并修掉 `expired/` 0777、`.lock` 0666、`backups/` 0777 |
 
 真机实测（2026-11-28，XQ-DQ72 / Android 17）：
 
@@ -295,7 +295,7 @@ v5 判定顺序（`route.cpp`，纯函数，主机可单测）：
 wsl -d Debian --cd '<repo>' -- sh tools/dev-core.sh test      # 单元 + 契约对拍
 wsl -d Debian --cd '<repo>' -- sh tools/build.sh              # 构建 + 兼容层/界面链路自检
 powershell -File tools/release.ps1                             # 构建 + 装机重启 + 验收
-powershell -File tools/verify-device.ps1                       # 只跑真机验收（25 项，含 audit/pi）
+powershell -File tools/verify-device.ps1                       # 只跑真机验收（26 项，含 audit/pi/rkp）
 node tools/pi-play.mjs                                         # 三绿验收（Play 商店「检查完整性」）
 adb shell /data/adb/modules/keylens/bin/keylens-core pi        # 三绿就绪自检（不打开 Play）
 adb shell /data/adb/modules/keylens/bin/keylens-core audit     # 环境隐藏自查

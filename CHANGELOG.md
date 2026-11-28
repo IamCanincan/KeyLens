@@ -49,6 +49,11 @@
   逐份比对池里 keybox 每张证书的序列号；命中又把这份箱子挪进 `keyboxes/revoked/`，
   正在生效的那份只标记、等下一次选箱换掉。这样「用着用着某天突然不绿」不用人来查——
   只要池里还有别的有效箱子，管家会自己换过去。
+* **RKP 现状诊断（`rkp`）**：`service list` 里有没有 `IRemotelyProvisionedComponent`
+  实例、VINTF（含 `manifest/` 碎片）声明的版本与 fqname、以及拦截层是否碰它。答案固定是
+  `intercepted: false`——GOT 补丁只处理 `IKeyMintDevice`，RKP 原样透传给真 HAL。
+  这条命令不改任何状态，只用来留证「RKP 在跑，但它的信任根在芯片里，帮不上伪装」。
+  `verify-device.ps1` 把它作为第 26 项（没有 RKP 的设备记 WARN，不算失败）。
 * **界面全量重写（MD3）**：旧的 v4 界面（`native/webui/`）与其 kv/TSV 兼容层整块删除，换成
   `webui/src/` 下的原生 JS + Material 3 设计令牌（`--md-sys-color-*`、shape、elevation、typescale），
   直接读 core 的 JSON 信封。五个主页面（首页 / 名单 / 身份 / 证据 / 更多）+ 六个二级页，
@@ -68,7 +73,7 @@
   `doctor` 的「软件库」按「有磁盘副本则比对内容、没副本则以映射为准」判定。
   真正的零落盘（memfd）被 SELinux 否决，证据与理由见 `docs/v5/ARCH.md` §6「否决记录」。
 * **一条契约**：`keylens-core <命令> k=v` 输出单行 JSON（`api=5`），退出码 0/1/2/3 分别表示
-  业务失败（看 JSON）/ 运行时错 / 参数错 / 未知或未实现。41 条命令的注册表同时生成契约与文档。
+  业务失败（看 JSON）/ 运行时错 / 参数错 / 未知或未实现。42 条命令的注册表同时生成契约与文档。
 * **路径唯一源**：`schema/paths.json` → `tools/gen.mjs` → Rust 常量与 C 头。`/data/misc/keystore`
   与 `/data/adb/keylens` 下的每个文件、属主、SEAndroid 标签只写一次；写盘统一
   `write_atomic`（chown 在 rename 之前），修掉「先 chown 再 mv 导致 hook 永久回落真 TEE」的老坑。

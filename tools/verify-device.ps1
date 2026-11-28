@@ -129,6 +129,13 @@ if ($pi -and $pi.ok) {
     }
 } else { Report 'pi.ready' 'WARN' 'pi command unavailable' }
 
+# RKP 现状：只为留证「平台有 RKP 但拦截层不碰它」。没有 RKP 的设备记 WARN，不算失败。
+$rkp = CoreJson 'rkp'
+if ($rkp -and $rkp.ok) {
+    if ($rkp.data.present) { Report 'rkp.present' 'PASS' ('version=' + [string]$rkp.data.version + ' intercepted=' + [string]$rkp.data.intercepted) }
+    else { Report 'rkp.present' 'WARN' 'no RKP instance on this device' }
+} else { Report 'rkp.present' 'WARN' 'rkp command unavailable' }
+
 if (-not $Quiet) {
   Write-Host ''
   Write-Host ("total={0} fail={1} warn={2}" -f $script:total, $script:fail, $script:warn)

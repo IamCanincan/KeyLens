@@ -10,6 +10,7 @@ pub mod identity;
 pub mod keybox;
 pub mod meta;
 pub mod props;
+pub mod rkp;
 pub mod settings;
 pub mod status;
 pub mod targets;
@@ -117,6 +118,7 @@ pub fn dispatch(name: &str, mut args: Args, paths: &Paths) -> Result<J> {
         n if n.starts_with("keybox-") => keybox::run(name, args, paths),
         "log" | "clear-log" | "doctor" => diag::run(name, args, paths),
         "pi" => crate::pi::run(paths),
+        "rkp" => rkp::run(paths),
         "audit" => audit::run(paths, args),
         "attest-log" | "boot-hash" => attest::run(name, args, paths),
         n if n == "backups" || n.starts_with("backup-") => backups::run(name, args, paths),
