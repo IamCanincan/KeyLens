@@ -318,6 +318,13 @@ pub fn verify(paths: &Paths, name: Option<&str>) -> Result<J> {
         .int("not_after", chain.not_after * 1000)
         .int("days_left", (chain.not_after - now).div_euclid(86_400))
         .boolean("strong_ready", chain.google_root && chain.linked);
+    d.arr_with("chain", |a| {
+        for (cn, not_after) in &chain.items {
+            let mut o = J::obj();
+            o.str("cn", cn).int("not_after", *not_after);
+            a.push_raw(&o.finish());
+        }
+    });
     Ok(d)
 }
 

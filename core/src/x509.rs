@@ -227,6 +227,8 @@ pub struct Chain {
     pub root_cn: String,
     pub leaf_cn: String,
     pub not_after: i64,
+    /// 每张证书的 (显示名, notAfter 秒)，供 `keybox-verify` 逐张展示。
+    pub items: Vec<(String, i64)>,
 }
 
 impl Chain {
@@ -238,6 +240,13 @@ impl Chain {
             .str("root_cn", &self.root_cn)
             .str("leaf_cn", &self.leaf_cn)
             .int("not_after", self.not_after);
+        j.arr_with("chain", |a| {
+            for (cn, not_after) in &self.items {
+                let mut o = J::obj();
+                o.str("cn", cn).int("not_after", *not_after);
+                a.push_raw(&o.finish());
+            }
+        });
         j
     }
 }
@@ -270,6 +279,13 @@ pub fn analyze_xml(xml: &str) -> Chain {
         root_cn,
         leaf_cn: certs.first().map(|c| c.subject_cn.clone()).unwrap_or_default(),
         not_after: certs.first().map(|c| c.not_after).unwrap_or(0),
+        items: certs
+            .iter()
+            .map(|c| {
+                let name = if c.subject_cn.is_empty() { c.subject_display.clone() } else { c.subject_cn.clone() };
+                (name, c.not_after)
+            })
+            .collect(),
     }
 }
 
