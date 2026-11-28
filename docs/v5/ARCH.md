@@ -116,6 +116,16 @@ shell 只保留「时序 + 外部程序」这两件事，业务逻辑全在 core
 
 > **否决记录（2026-11-28）**：曾实现过 `core.sock` 常驻守护（socket + 线程池 + 单行协议，`tools/dev-daemon.sh` 台架覆盖「走 socket 与就地执行逐字节相同」）。真机实测**没有收益**：`status` 30–36ms（守护）vs 25–44ms（就地），六条命令序列 72–75ms vs 72–86ms——Android 上 fork+exec 只要几毫秒，开销在文件读取与 `selftest` 子进程，不在进程启动。为不为 0 收益增加一个 root 属主的 socket 与「升级后旧二进制继续服务」的风险，已整棵回退。若将来有真正的共享状态（缓存、事件推送）再做。
 
+> **否决记录（2026-11-28，memfd 无落盘注入）**：原计划让 keystore2 自己 `memfd_create("keylens-lib")`
+> 并把库写进匿名文件，再 `android_dlopen_ext(ANDROID_DLEXT_USE_LIBRARY_FD)`，这样磁盘上没有副本、
+> `maps` 里只有 `/memfd:keylens-lib`。真机实测在 `ftruncate` 处失败，`__errno()` 读出 `EACCES`，
+> `dmesg` 对应：
+> `avc: denied { write } for comm="keystore2" name="memfd:keylens-lib" dev="tmpfs" ino=… scontext=u:r:keystore:s0 tcontext=u:object_r:tmpfs:s0 tclass=file permissive=0`。
+> 也就是说 keystore 域对 tmpfs 文件没有 `write`（`execute` 同理），要放行就得给 keystore 开
+> 「可写可执行任意 tmpfs 文件」，这等于把「keystore 域可持久化代码」这条边界拆掉，代价远大于收益。
+> 因此保留「同步 `.kl-keylens.so` + 按路径注入」：文件在 `keystore_data_file` 标签、`keystore:keystore 0600`，
+> 其他应用读不到，`maps` 里也不暴露模块目录。
+
 ## 7. TA 与拦截层（P0 修复点）
 
 ### 7.1 路由判定（重写）
