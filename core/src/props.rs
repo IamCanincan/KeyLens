@@ -68,10 +68,15 @@ pub fn expected(paths: &Paths) -> Vec<(String, String)> {
         ("ro.build.type", "user"),
         ("ro.build.tags", "release-keys"),
     ];
-    pairs
+    let mut out: Vec<(String, String)> = pairs
         .iter()
         .map(|(k, v)| (k.to_string(), v.to_string()))
-        .collect()
+        .collect();
+    // type 伪装成 user 之后，出厂 flavor 的 `-userdebug` 尾巴会和它打架（检测器叫 type drift）。
+    if let Some(flavor) = crate::identity::flavor(paths) {
+        out.push(("ro.build.flavor".to_string(), flavor));
+    }
+    out
 }
 
 fn current_props() -> Vec<(String, String)> {
@@ -182,5 +187,26 @@ mod tests {
         let p = Paths::load();
         assert_eq!(expected(&p).len(), 17);
         assert!(expected(&p).iter().any(|(k, _)| k == "ro.build.tags"));
+    }
+
+    #[test]
+    fn flavor_follows_identity() {
+        let dir = std::env::temp_dir().join(format!("kl-props-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let identity = dir.join("identity.prop");
+        std::fs::write(
+            &identity,
+            "FINGERPRINT=google/frankel_beta/frankel:CANARY/ZP11.261016.008/16754936:user/release-keys\n",
+        )
+        .unwrap();
+        let p = crate::paths::Paths {
+            moddir: dir.clone(),
+            home: dir.clone(),
+            ks: dir.clone(),
+        };
+        let rows = expected(&p);
+        let flavor = rows.iter().find(|(k, _)| k == "ro.build.flavor");
+        assert_eq!(flavor.map(|(_, v)| v.as_str()), Some("frankel_beta-user"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

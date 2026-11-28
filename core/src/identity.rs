@@ -76,6 +76,27 @@ pub fn run(paths: &Paths) -> Result<J> {
     Ok(d)
 }
 
+/// 由身份指纹合成 build flavor：属性页把 `ro.build.type` 伪装成 `user` 之后，
+/// 出厂的 `ro.build.flavor`（如 `lineage_pdx234-userdebug`）会留下 type drift，
+/// 检测器会把它单独报出来。这里按身份里的 product 拼同构值（`frankel_beta-user`）。
+pub fn flavor(paths: &Paths) -> Option<String> {
+    let map = state::read_kv(&paths.file("identity"));
+    let fp = map.get("FINGERPRINT")?;
+    if fp.is_empty() {
+        return None;
+    }
+    let (_, product, _) = fingerprint_parts(fp);
+    let product = match map.get("PRODUCT") {
+        Some(p) if !p.is_empty() => p.clone(),
+        _ => product,
+    };
+    if product.is_empty() {
+        None
+    } else {
+        Some(format!("{product}-user"))
+    }
+}
+
 fn fingerprint_parts(fp: &str) -> (String, String, String) {
     let mut it = fp.split('/');
     let brand = it.next().unwrap_or("").to_string();

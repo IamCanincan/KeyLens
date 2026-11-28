@@ -4,6 +4,18 @@
 
 ### 5.0.0 - 2026-11-28
 
+#### 修复
+
+* **全新安装能直接导 keybox**：以前 hook 在「keystore 目录里还没有 keybox」时会直接放弃装载
+  （GOT 补丁与 inotify 都不装），于是先装模块、后导 keybox 的路径永远等不到 hook 回写
+  `not_after`，`keybox-save` 只会报「未被 hook 接受」。现在无 keybox 时也照常装载，
+  等 keybox 落盘再建 TA（日志 `ta created on keybox arrival`）。
+* **`ro.build.flavor` 与 `ro.build.type` 对齐**：`type` 伪装成 `user` 之后，出厂的
+  `lineage_pdx234-userdebug` 会留下 type drift（Duck Detector 会单独点名）；现在按身份指纹
+  合成同构值（`frankel_beta-user`），属性页 17 项变 18 项。
+* **模块目录权限**：进程 umask 为 0，`create_dir_all` 会留下 0777（`backups/`、`keyboxes/`），
+  `audit` 会把它当成可被其他应用读到的痕迹；现在统一 0700，热更新时也会顺手收紧。
+
 #### 架构（从底层重写）
 
 * **单树单核心**：运行时只剩 `module/` 一棵树，业务全部收进 `bin/keylens-core`（Rust，零依赖，
