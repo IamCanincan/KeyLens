@@ -89,6 +89,11 @@ pub fn hex(bytes: &[u8]) -> String {
     s
 }
 
+/// 十六进制摘要（64 字符）。`hex()` 只是编码，别拿它当摘要用。
+pub fn digest_hex(data: &[u8]) -> String {
+    hex(&sha256(data))
+}
+
 /// hex(sha256(seed || label))；seed 不足 32 字节时返回空串（与既有实现一致）。
 pub fn derive_hex(seed: &[u8], label: &str) -> String {
     if seed.len() < 32 {

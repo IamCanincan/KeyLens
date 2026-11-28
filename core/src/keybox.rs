@@ -66,10 +66,11 @@ pub fn pool(paths: &Paths) -> Vec<PoolEntry> {
                 let p = e.path();
                 if p.extension().map(|x| x == "xml").unwrap_or(false) {
                     let name = p.file_name().unwrap_or_default().to_string_lossy().to_string();
+                    let bytes = fs::read(&p).unwrap_or_default();
                     out.push(PoolEntry {
                         not_after: None,
-                        sha: String::new(),
-                        size: fs::metadata(&p).map(|m| m.len()).unwrap_or(0),
+                        sha: sha256::digest_hex(&bytes),
+                        size: bytes.len() as u64,
                         selected: !selected.is_empty() && selected == name,
                         name,
                     });
@@ -126,6 +127,16 @@ fn is_active(paths: &Paths, name: &str) -> bool {
         (Ok(a), Ok(b)) => a == b,
         _ => false,
     }
+}
+
+/// 当前生效的那一条在池里的名字（按内容匹配 active 文件）。
+fn active_name(paths: &Paths) -> Option<String> {
+    let active = fs::read(paths.file("keybox")).ok()?;
+    let sha = sha256::digest_hex(&active);
+    pool(paths)
+        .into_iter()
+        .find(|e| e.sha == sha)
+        .map(|e| e.name)
 }
 
 fn active_not_after(paths: &Paths) -> Option<i64> {
@@ -204,20 +215,28 @@ pub fn save(paths: &Paths, raw_b64: &str, name_hint: Option<&str>) -> Result<J> 
         }
     }
     fs::create_dir_all(dir(paths)).map_err(|e| Error::io("建池目录", e))?;
-    let not_after = activate(paths, &decoded)?;
-    let sha = sha256::hex(&decoded);
-    let base = match name_hint {
-        Some(h) if !h.is_empty() => {
-            let h = h.trim_end_matches(".xml");
-            check_name(h)?;
-            h.to_string()
+    let sha = sha256::digest_hex(&decoded);
+    // 同一份内容重复导入时复用旧条目：再写一份新文件会留下「内容等于 active、删不掉」的重复项。
+    let existing = pool(paths).into_iter().find(|e| e.sha == sha);
+    let name = match existing {
+        Some(e) => e.name,
+        None => {
+            let base = match name_hint {
+                Some(h) if !h.is_empty() => {
+                    let h = h.trim_end_matches(".xml");
+                    check_name(h)?;
+                    h.to_string()
+                }
+                _ => sha[..sha.len().min(16)].to_string(),
+            };
+            let name = format!("{base}.xml");
+            let dst = dir(paths).join(&name);
+            state::write_atomic(&dst, &decoded, "root:root", 0o600, None)
+                .map_err(|e| Error::io("写池文件", e))?;
+            name
         }
-        _ => sha[..sha.len().min(16)].to_string(),
     };
-    let name = format!("{base}.xml");
-    let dst = dir(paths).join(&name);
-    state::write_atomic(&dst, &decoded, "root:root", 0o600, None)
-        .map_err(|e| Error::io("写池文件", e))?;
+    let not_after = activate(paths, &decoded)?;
     let mut entries = pool(paths);
     entries.retain(|e| e.name != name && e.sha != sha);
     entries.push(PoolEntry {
@@ -332,7 +351,7 @@ pub fn verify(paths: &Paths, name: Option<&str>) -> Result<J> {
     let mut d = J::obj();
     d.str("name", &label)
         .uint("bytes", bytes.len() as u64)
-        .str("sha256", &sha256::hex(&sha256::sha256(&bytes)))
+        .str("sha256", &sha256::digest_hex(&bytes))
         .int("certs", chain.certs as i64)
         .boolean("linked", chain.linked)
         .boolean("google_root", chain.google_root)
@@ -407,7 +426,8 @@ pub fn apply_selection(paths: &Paths) -> Result<Option<String>> {
 
 pub fn delete(paths: &Paths, name: &str) -> Result<J> {
     let name = check_name(name)?;
-    if is_active(paths, name) {
+    // 只拦「生效的那一条」本身：同名不同内容的旧副本允许删掉，否则池里会攒下删不掉的垃圾。
+    if active_name(paths).as_deref() == Some(name) {
         return Err(Error::BadState("active keybox cannot be deleted".into()));
     }
     let p = dir(paths).join(name);
@@ -422,7 +442,13 @@ pub fn delete(paths: &Paths, name: &str) -> Result<J> {
         .map(|s| s.trim() == name)
         .unwrap_or(false)
     {
-        let _ = fs::remove_file(dir(paths).join(POOL_SELECTED));
+        // 删掉的是「选中」那条时，别留下一个指向空文件名的 selected：对齐到还在生效的那条。
+        match active_name(paths) {
+            Some(live) => remember(paths, &live)?,
+            None => {
+                let _ = fs::remove_file(dir(paths).join(POOL_SELECTED));
+            }
+        }
     }
     let mut d = J::obj();
     d.boolean("deleted", true).str("file", name);
@@ -490,5 +516,19 @@ mod tests {
         fs::write(d.join("a.xml"), b"<Key/>").unwrap();
         fs::write(p.file("keybox"), b"<Key/>").unwrap();
         assert!(delete(&p, "a.xml").is_err());
+    }
+
+    #[test]
+    fn delete_only_blocks_the_live_entry() {
+        let p = paths("dele");
+        let d = p.file("pool_dir");
+        fs::create_dir_all(&d).unwrap();
+        fs::write(d.join("old.xml"), b"<Key old/>").unwrap();
+        fs::write(d.join("live.xml"), b"<Key live/>").unwrap();
+        fs::write(p.file("keybox"), b"<Key live/>").unwrap();
+        assert_eq!(active_name(&p).as_deref(), Some("live.xml"));
+        // 旧副本删得掉，生效的那条不许删。
+        assert!(delete(&p, "old.xml").is_ok());
+        assert!(matches!(delete(&p, "live.xml"), Err(Error::BadState(_))));
     }
 }

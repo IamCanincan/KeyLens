@@ -51,10 +51,16 @@
   `targets` 与 `backup-restore` 的 JSON 里也换成 `refresh`/`resolve` 字段。
 * 行尾护栏：`.gitattributes` 强制脚本 LF，`tools/build.sh` 的结构校验里拒绝含 CRLF 的
   模块脚本（新克隆 + `core.autocrlf=true` 会把 `.sh` 换成 CRLF，设备上的 sh 直接不认）。
+* keybox 池的三处收口：同一份内容重复导入时复用旧条目（原来会新写一份、且因为内容和
+  active 相同而删不掉）；`keybox-delete` 只拦「生效的那一条」，旧副本可删；删掉选中项后
+  `selected` 对齐到仍在生效的那条。
+* 摘要算错：`backend-info` 的 `keybox_hash` 与池里的 `sha` 曾用「文件字节的十六进制」
+  冒充 sha256（界面上显示成 `3c3f786d6c207665`，即 `<xml ver`），现在统一走
+  `sha256::digest_hex()`。
 
 #### 验证
 
-* `cargo test` 33 项（含界面契约对拍：界面 `call()` 必须在注册表、`EXPECT_API` 必须等于
+* `cargo test` 34 项（含界面契约对拍：界面 `call()` 必须在注册表、`EXPECT_API` 必须等于
   契约 api）、`tools/compat-test.mjs` 14 条命令、`tools/ui-selftest.mjs` 14 条读命令全过
   （夹具来自真机 QV7709NLJ7 / XQ-DQ72 / Android 17）。
 * 真机刷入 v5：`core status` 显示已注入、`lib_state=synced`、keybox 选中 Google 根那份

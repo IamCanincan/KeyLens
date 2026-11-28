@@ -40,7 +40,10 @@ pub fn backend_info(paths: &Paths) -> Result<J> {
         .str("keybox_hash_algo", "sha256")
         .str(
             "keybox_hash",
-            &bytes.as_ref().map(|b| sha256::hex(b)).unwrap_or_default(),
+            &bytes
+                .as_ref()
+                .map(|b| sha256::digest_hex(b))
+                .unwrap_or_default(),
         )
         .opt_int("keybox_not_after", not_after)
         .opt_int("keybox_days", days);
