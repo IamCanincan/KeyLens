@@ -1,0 +1,694 @@
+// Local IKeyMintDevice / IKeyMintOperation backed by the Rust software KeyMint.
+//
+// The AIDL Bn base classes do all parcel marshalling.  Here we only convert
+// between AIDL key parameters and the flat C ABI, and decide per request
+// whether to serve from the software TA or forward to the real HAL.
+
+#include "keymint_local.h"
+
+#include <aidl/android/hardware/security/keymint/AttestationKey.h>
+#include <aidl/android/hardware/security/keymint/BeginResult.h>
+#include <aidl/android/hardware/security/keymint/BnKeyMintDevice.h>
+#include <aidl/android/hardware/security/keymint/BnKeyMintOperation.h>
+#include <aidl/android/hardware/security/keymint/Certificate.h>
+#include <aidl/android/hardware/security/keymint/ErrorCode.h>
+#include <aidl/android/hardware/security/keymint/KeyCharacteristics.h>
+#include <aidl/android/hardware/security/keymint/KeyCreationResult.h>
+#include <aidl/android/hardware/security/keymint/KeyMintHardwareInfo.h>
+#include <aidl/android/hardware/security/keymint/KeyParameter.h>
+#include <aidl/android/hardware/security/keymint/KeyParameterValue.h>
+#include <aidl/android/hardware/security/keymint/Tag.h>
+
+#include <android/binder_auto_utils.h>
+#include <android/log.h>
+
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#include <cstdio>
+#include <cstring>
+#include <ctime>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <string>
+#include <vector>
+
+#include "keylens_km.h"
+
+using namespace ::aidl::android::hardware::security::keymint;
+
+#define TAG_LOG "KeyLensKeyMint"
+#define LOGI(...) __android_log_print(ANDROID_LOG_INFO, TAG_LOG, __VA_ARGS__)
+#define LOGW(...) __android_log_print(ANDROID_LOG_WARN, TAG_LOG, __VA_ARGS__)
+
+namespace {
+
+struct FfiParams {
+  std::vector<KlParam> raw;
+  std::vector<std::vector<uint8_t>> blobs;
+  std::vector<std::pair<size_t, size_t>> blob_refs;  // (raw index, blob index)
+};
+
+void ToFfi(const std::vector<KeyParameter>& in, FfiParams* out) {
+  for (const auto& p : in) {
+    KlParam raw{};
+    raw.tag = static_cast<int32_t>(p.tag);
+    switch (p.value.getTag()) {
+      case KeyParameterValue::Tag::boolValue:
+        if (!p.value.get<KeyParameterValue::Tag::boolValue>()) continue;
+        raw.kind = 0;
+        raw.ival = 1;
+        break;
+      case KeyParameterValue::Tag::integer:
+        raw.kind = 1;
+        raw.ival = p.value.get<KeyParameterValue::Tag::integer>();
+        break;
+      case KeyParameterValue::Tag::longInteger:
+        raw.kind = 2;
+        raw.ival = p.value.get<KeyParameterValue::Tag::longInteger>();
+        break;
+      case KeyParameterValue::Tag::dateTime:
+        raw.kind = 2;
+        raw.ival = p.value.get<KeyParameterValue::Tag::dateTime>();
+        break;
+      case KeyParameterValue::Tag::blob: {
+        raw.kind = 3;
+        const auto& b = p.value.get<KeyParameterValue::Tag::blob>();
+        out->blobs.push_back(b);
+        out->blob_refs.emplace_back(out->raw.size(), out->blobs.size() - 1);
+        break;
+      }
+      case KeyParameterValue::Tag::algorithm:
+        raw.kind = 2;
+        raw.ival = static_cast<int32_t>(p.value.get<KeyParameterValue::Tag::algorithm>());
+        break;
+      case KeyParameterValue::Tag::blockMode:
+        raw.kind = 2;
+        raw.ival = static_cast<int32_t>(p.value.get<KeyParameterValue::Tag::blockMode>());
+        break;
+      case KeyParameterValue::Tag::paddingMode:
+        raw.kind = 2;
+        raw.ival = static_cast<int32_t>(p.value.get<KeyParameterValue::Tag::paddingMode>());
+        break;
+      case KeyParameterValue::Tag::digest:
+        raw.kind = 2;
+        raw.ival = static_cast<int32_t>(p.value.get<KeyParameterValue::Tag::digest>());
+        break;
+      case KeyParameterValue::Tag::ecCurve:
+        raw.kind = 2;
+        raw.ival = static_cast<int32_t>(p.value.get<KeyParameterValue::Tag::ecCurve>());
+        break;
+      case KeyParameterValue::Tag::origin:
+        raw.kind = 2;
+        raw.ival = static_cast<int32_t>(p.value.get<KeyParameterValue::Tag::origin>());
+        break;
+      case KeyParameterValue::Tag::keyPurpose:
+        raw.kind = 2;
+        raw.ival = static_cast<int32_t>(p.value.get<KeyParameterValue::Tag::keyPurpose>());
+        break;
+      case KeyParameterValue::Tag::hardwareAuthenticatorType:
+        raw.kind = 2;
+        raw.ival = static_cast<int32_t>(
+            p.value.get<KeyParameterValue::Tag::hardwareAuthenticatorType>());
+        break;
+      case KeyParameterValue::Tag::securityLevel:
+        raw.kind = 2;
+        raw.ival = static_cast<int32_t>(p.value.get<KeyParameterValue::Tag::securityLevel>());
+        break;
+      case KeyParameterValue::Tag::mlDsaVariant:
+        raw.kind = 2;
+        raw.ival = static_cast<int32_t>(p.value.get<KeyParameterValue::Tag::mlDsaVariant>());
+        break;
+      default:
+        continue;
+    }
+    out->raw.push_back(raw);
+  }
+  for (const auto& [ri, bi] : out->blob_refs) {
+    out->raw[ri].bytes = out->blobs[bi].data();
+    out->raw[ri].len = out->blobs[bi].size();
+  }
+}
+
+bool IsDateTag(int32_t tag) {
+  switch (static_cast<Tag>(tag)) {
+    case Tag::CERTIFICATE_NOT_BEFORE:
+    case Tag::CERTIFICATE_NOT_AFTER:
+    case Tag::CREATION_DATETIME:
+    case Tag::ACTIVE_DATETIME:
+    case Tag::ORIGINATION_EXPIRE_DATETIME:
+    case Tag::USAGE_EXPIRE_DATETIME:
+      return true;
+    default:
+      return false;
+  }
+}
+
+KeyParameter FromFfi(const KlParam& raw) {  KeyParameter p;
+  p.tag = static_cast<Tag>(raw.tag);
+  const int64_t v = raw.ival;
+  switch (static_cast<Tag>(raw.tag)) {
+    case Tag::ALGORITHM:
+      p.value.set<KeyParameterValue::Tag::algorithm>(static_cast<Algorithm>(v));
+      return p;
+    case Tag::BLOCK_MODE:
+      p.value.set<KeyParameterValue::Tag::blockMode>(static_cast<BlockMode>(v));
+      return p;
+    case Tag::PADDING:
+      p.value.set<KeyParameterValue::Tag::paddingMode>(static_cast<PaddingMode>(v));
+      return p;
+    case Tag::DIGEST:
+      p.value.set<KeyParameterValue::Tag::digest>(static_cast<Digest>(v));
+      return p;
+    case Tag::EC_CURVE:
+      p.value.set<KeyParameterValue::Tag::ecCurve>(static_cast<EcCurve>(v));
+      return p;
+    case Tag::ORIGIN:
+      p.value.set<KeyParameterValue::Tag::origin>(static_cast<KeyOrigin>(v));
+      return p;
+    case Tag::PURPOSE:
+      p.value.set<KeyParameterValue::Tag::keyPurpose>(static_cast<KeyPurpose>(v));
+      return p;
+    case Tag::USER_AUTH_TYPE:
+      p.value.set<KeyParameterValue::Tag::hardwareAuthenticatorType>(
+          static_cast<HardwareAuthenticatorType>(v));
+      return p;
+    case Tag::ML_DSA_VARIANT:
+      p.value.set<KeyParameterValue::Tag::mlDsaVariant>(static_cast<MlDsaVariant>(v));
+      return p;
+    default:
+      break;
+  }
+  if (IsDateTag(raw.tag)) {
+    p.value.set<KeyParameterValue::Tag::dateTime>(v);
+    return p;
+  }
+  if (raw.kind == 0) {
+    p.value.set<KeyParameterValue::Tag::boolValue>(true);
+  } else if (raw.kind == 3) {
+    std::vector<uint8_t> b;
+    if (raw.bytes && raw.len) b.assign(raw.bytes, raw.bytes + raw.len);
+    p.value.set<KeyParameterValue::Tag::blob>(std::move(b));
+  } else if (raw.tag == static_cast<int32_t>(Tag::USER_SECURE_ID) ||
+             raw.tag == static_cast<int32_t>(Tag::RSA_PUBLIC_EXPONENT)) {
+    p.value.set<KeyParameterValue::Tag::longInteger>(v);
+  } else {
+    p.value.set<KeyParameterValue::Tag::integer>(static_cast<int32_t>(v));
+  }
+  return p;
+}
+
+std::string KeyblobKey(const std::vector<uint8_t>& blob) {
+  return std::string(reinterpret_cast<const char*>(blob.data()), blob.size());
+}
+
+// The reference TA's KeyCreationResult may not carry the authorization list;
+// keystore2 stores what we return here and the framework later needs at least
+// ALGORITHM to recover the key.  Derive a consistent set from the request and
+// add the origin.
+KeyCharacteristics BuildKeyCharacteristics(const std::vector<KeyParameter>& in,
+                                           KeyOrigin origin) {
+  KeyCharacteristics kc;
+  kc.securityLevel = SecurityLevel::TRUSTED_ENVIRONMENT;
+  bool has_origin = false;
+  for (const auto& p : in) {
+    switch (p.tag) {
+      case Tag::CERTIFICATE_NOT_BEFORE:
+      case Tag::CERTIFICATE_NOT_AFTER:
+      case Tag::CERTIFICATE_SERIAL:
+      case Tag::CERTIFICATE_SUBJECT:
+      case Tag::ATTESTATION_CHALLENGE:
+      case Tag::ATTESTATION_APPLICATION_ID:
+      case Tag::CREATION_DATETIME:
+      case Tag::RESET_SINCE_ID_ROTATION:
+      case Tag::INCLUDE_UNIQUE_ID:
+        continue;
+      case Tag::ORIGIN:
+        has_origin = true;
+        break;
+      default:
+        break;
+    }
+    kc.authorizations.push_back(p);
+  }
+  if (!has_origin) {
+    KeyParameter o;
+    o.tag = Tag::ORIGIN;
+    o.value.set<KeyParameterValue::Tag::origin>(origin);
+    kc.authorizations.push_back(std::move(o));
+  }
+  return kc;
+}
+
+struct CreationSink {
+  std::vector<uint8_t> keyblob;
+  std::vector<std::vector<uint8_t>> certs;
+  std::map<int32_t, std::vector<KeyParameter>> chars;
+
+  void Fill(KeyCreationResult* out) const {
+    out->keyBlob = keyblob;
+    out->certificateChain.clear();
+    for (const auto& b : certs) {
+      Certificate c;
+      c.encodedCertificate = b;
+      out->certificateChain.push_back(std::move(c));
+    }
+    out->keyCharacteristics.clear();
+    for (const auto& [level, params] : chars) {
+      KeyCharacteristics kc;
+      kc.securityLevel = static_cast<SecurityLevel>(level);
+      kc.authorizations = params;
+      out->keyCharacteristics.push_back(std::move(kc));
+    }
+  }
+};
+
+void OnKeyblob(void* ctx, const uint8_t* b, size_t n) {
+  auto* sink = static_cast<CreationSink*>(ctx);
+  sink->keyblob.assign(b, b + n);
+}
+void OnCert(void* ctx, const uint8_t* b, size_t n) {
+  auto* sink = static_cast<CreationSink*>(ctx);
+  sink->certs.emplace_back(b, b + n);
+}
+void OnParam(void* ctx, int32_t level, const KlParam* p) {
+  auto* sink = static_cast<CreationSink*>(ctx);
+  sink->chars[level].push_back(FromFfi(*p));
+}
+
+struct BeginSink {
+  int64_t op_handle = 0;
+  int64_t challenge = 0;
+  std::vector<KeyParameter> params;
+};
+
+void OnBegin(void* ctx, int64_t op_handle, int64_t challenge) {
+  auto* sink = static_cast<BeginSink*>(ctx);
+  sink->op_handle = op_handle;
+  sink->challenge = challenge;
+}
+void OnBeginParam(void* ctx, int32_t /*level*/, const KlParam* p) {
+  auto* sink = static_cast<BeginSink*>(ctx);
+  sink->params.push_back(FromFfi(*p));
+}
+
+ndk::ScopedAStatus ErrorStatus(int rc) {
+  int32_t code = static_cast<int32_t>(ErrorCode::UNKNOWN_ERROR);
+  if (rc == 3) {
+    int32_t ta = kl_km_last_error();
+    if (ta != 0) code = ta;
+  } else if (rc == 2) {
+    code = static_cast<int32_t>(ErrorCode::INVALID_ARGUMENT);
+  }
+  return ndk::ScopedAStatus::fromServiceSpecificError(code);
+}
+
+struct ForwardingGuard {
+  ForwardingGuard() { keylens_set_forwarding(true); }
+  ~ForwardingGuard() { keylens_set_forwarding(false); }
+};
+
+// 出证审计：只记 uid/pid/类型/证书数/密钥长度，不记密钥与 challenge。
+// 文件超过 256 KiB 时滚动一份 .1，避免无限增长。
+void AuditAttest(const char* kind, size_t certs, size_t keyblob) {
+  constexpr const char* kPath = "/data/misc/keystore/.kl-attest.log";
+  struct stat st {};
+  if (stat(kPath, &st) == 0 && st.st_size > 256 * 1024) {
+    rename(kPath, "/data/misc/keystore/.kl-attest.log.1");
+  }
+  int fd = open(kPath, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0600);
+  if (fd < 0) return;
+  struct timespec ts {};
+  clock_gettime(CLOCK_REALTIME, &ts);
+  char line[192];
+  int n = snprintf(line, sizeof(line), "%lld\t%u\t%d\t%s\t%zu\t%zu\n",
+                   static_cast<long long>(ts.tv_sec), AIBinder_getCallingUid(),
+                   AIBinder_getCallingPid(), kind, certs, keyblob);
+  if (n > 0) {
+    ssize_t w = write(fd, line, static_cast<size_t>(n));
+    (void)w;
+  }
+  close(fd);
+}
+
+class KlOperation : public BnKeyMintOperation {
+ public:
+  KlOperation(void* ta, int64_t op_handle) : ta_(ta), op_handle_(op_handle) {}
+
+  ndk::ScopedAStatus updateAad(
+      const std::vector<uint8_t>& /*input*/,
+      const std::optional<HardwareAuthToken>& /*authToken*/,
+      const std::optional<::aidl::android::hardware::security::secureclock::TimeStampToken>&
+      /*timeStampToken*/) override {
+    return ndk::ScopedAStatus::fromServiceSpecificError(
+        static_cast<int32_t>(ErrorCode::UNKNOWN_ERROR));
+  }
+
+  ndk::ScopedAStatus update(
+      const std::vector<uint8_t>& input,
+      const std::optional<HardwareAuthToken>& /*authToken*/,
+      const std::optional<::aidl::android::hardware::security::secureclock::TimeStampToken>&
+      /*timeStampToken*/,
+      std::vector<uint8_t>* out) override {
+    if (out == nullptr || done_) return ErrorStatus(3);
+    std::vector<uint8_t> result;
+    auto cb = [](void* ctx, const uint8_t* b, size_t n) {
+      static_cast<std::vector<uint8_t>*>(ctx)->assign(b, b + n);
+    };
+    int rc = kl_km_update(ta_, op_handle_, input.data(), input.size(), cb, &result);
+    if (rc != 0) return ErrorStatus(rc);
+    *out = std::move(result);
+    return ndk::ScopedAStatus::ok();
+  }
+
+  ndk::ScopedAStatus finish(
+      const std::optional<std::vector<uint8_t>>& input,
+      const std::optional<std::vector<uint8_t>>& signature,
+      const std::optional<HardwareAuthToken>& /*authToken*/,
+      const std::optional<::aidl::android::hardware::security::secureclock::TimeStampToken>&
+      /*timestampToken*/,
+      const std::optional<std::vector<uint8_t>>& /*confirmationToken*/,
+      std::vector<uint8_t>* out) override {
+    if (out == nullptr || done_) return ErrorStatus(3);
+    const uint8_t* in_ptr = input ? input->data() : nullptr;
+    size_t in_len = input ? input->size() : 0;
+    const uint8_t* sig_ptr = signature ? signature->data() : nullptr;
+    size_t sig_len = signature ? signature->size() : 0;
+    std::vector<uint8_t> result;
+    auto cb = [](void* ctx, const uint8_t* b, size_t n) {
+      static_cast<std::vector<uint8_t>*>(ctx)->assign(b, b + n);
+    };
+    int rc = kl_km_finish(ta_, op_handle_, in_ptr, in_len, sig_ptr, sig_len, cb, &result);
+    if (rc != 0) return ErrorStatus(rc);
+    done_ = true;
+    *out = std::move(result);
+    return ndk::ScopedAStatus::ok();
+  }
+
+  ndk::ScopedAStatus abort() override {
+    if (!done_) {
+      kl_km_abort(ta_, op_handle_);
+      done_ = true;
+    }
+    return ndk::ScopedAStatus::ok();
+  }
+
+ private:
+  void* ta_;
+  int64_t op_handle_;
+  bool done_ = false;
+};
+
+class KlDevice : public BnKeyMintDevice {
+ public:
+  KlDevice(std::shared_ptr<IKeyMintDevice> real, void* ta)
+      : real_(std::move(real)), ta_(ta) {}
+
+  ndk::ScopedAStatus getHardwareInfo(KeyMintHardwareInfo* out) override {
+    if (!real_) return ErrorStatus(3);
+    ForwardingGuard g;
+    return real_->getHardwareInfo(out);
+  }
+
+  ndk::ScopedAStatus addRngEntropy(const std::vector<uint8_t>& data) override {
+    if (IsTarget()) {
+      int rc = kl_km_add_rng_entropy(ta_, data.data(), data.size());
+      if (rc != 0) return ErrorStatus(rc);
+      return ndk::ScopedAStatus::ok();
+    }
+    if (!real_) return ErrorStatus(3);
+    ForwardingGuard g;
+    return real_->addRngEntropy(data);
+  }
+
+  ndk::ScopedAStatus generateKey(
+      const std::vector<KeyParameter>& keyParams,
+      const std::optional<AttestationKey>& attestationKey,
+      KeyCreationResult* out) override {
+    if (out == nullptr) return ErrorStatus(3);
+    auto has = [&](Tag tag) {
+      for (const auto& p : keyParams) {
+        if (p.tag == tag) return true;
+      }
+      return false;
+    };
+    // The software TA does not implement biometric user auth.  Let non-attested
+    // user-auth keys fall through to the real TEE; attested requests still have
+    // to come from the software path.
+    const bool user_auth = has(Tag::USER_SECURE_ID) || has(Tag::USER_AUTH_TYPE);
+    const bool attesting = has(Tag::ATTESTATION_CHALLENGE);
+    if (!IsTarget() || (user_auth && !attesting)) {
+      if (!real_) return ErrorStatus(3);
+      ForwardingGuard g;
+      return real_->generateKey(keyParams, attestationKey, out);
+    }
+    FfiParams ffi;
+    ToFfi(keyParams, &ffi);
+    CreationSink sink;
+    int rc = kl_km_generate_key(ta_, ffi.raw.data(), ffi.raw.size(), OnKeyblob, OnCert, OnParam,
+                                &sink);
+    if (rc != 0) return ErrorStatus(rc);
+    sink.Fill(out);
+    auto kc = BuildKeyCharacteristics(keyParams, KeyOrigin::GENERATED);
+    out->keyCharacteristics.assign(1, std::move(kc));
+    {
+      std::lock_guard<std::mutex> lk(chars_mu_);
+      chars_[KeyblobKey(out->keyBlob)] = out->keyCharacteristics;
+    }
+    if (attesting) AuditAttest("generate", out->certificateChain.size(), out->keyBlob.size());
+    return ndk::ScopedAStatus::ok();
+  }
+
+  ndk::ScopedAStatus importKey(
+      const std::vector<KeyParameter>& keyParams, KeyFormat keyFormat,
+      const std::vector<uint8_t>& keyData,
+      const std::optional<AttestationKey>& attestationKey,
+      KeyCreationResult* out) override {
+    if (out == nullptr) return ErrorStatus(3);
+    if (!IsTarget()) {
+      if (!real_) return ErrorStatus(3);
+      ForwardingGuard g;
+      return real_->importKey(keyParams, keyFormat, keyData, attestationKey, out);
+    }
+    bool attesting = attestationKey.has_value();
+    for (const auto& p : keyParams) {
+      if (p.tag == Tag::ATTESTATION_CHALLENGE) attesting = true;
+    }
+    FfiParams ffi;
+    ToFfi(keyParams, &ffi);
+    CreationSink sink;
+    int rc = kl_km_import_key(ta_, ffi.raw.data(), ffi.raw.size(),
+                              static_cast<int32_t>(keyFormat), keyData.data(), keyData.size(),
+                              OnKeyblob, OnCert, OnParam, &sink);
+    if (rc != 0) return ErrorStatus(rc);
+    sink.Fill(out);
+    auto kc = BuildKeyCharacteristics(keyParams, KeyOrigin::IMPORTED);
+    out->keyCharacteristics.assign(1, std::move(kc));
+    {
+      std::lock_guard<std::mutex> lk(chars_mu_);
+      chars_[KeyblobKey(out->keyBlob)] = out->keyCharacteristics;
+    }
+    if (attesting) AuditAttest("import", out->certificateChain.size(), out->keyBlob.size());
+    return ndk::ScopedAStatus::ok();
+  }
+
+  ndk::ScopedAStatus importWrappedKey(
+      const std::vector<uint8_t>& wrappedKeyData,
+      const std::vector<uint8_t>& wrappingKeyBlob,
+      const std::vector<uint8_t>& maskingKey,
+      const std::vector<KeyParameter>& unwrappingParams, int64_t passwordSid,
+      int64_t biometricSid, KeyCreationResult* out) override {
+    if (!real_) return ErrorStatus(3);
+    ForwardingGuard g;
+    return real_->importWrappedKey(wrappedKeyData, wrappingKeyBlob, maskingKey, unwrappingParams,
+                                   passwordSid, biometricSid, out);
+  }
+
+  ndk::ScopedAStatus upgradeKey(const std::vector<uint8_t>& keyBlobToUpgrade,
+                                const std::vector<KeyParameter>& upgradeParams,
+                                std::vector<uint8_t>* out) override {
+    if (out == nullptr) return ErrorStatus(3);
+    if (kl_km_is_ours(keyBlobToUpgrade.data(), keyBlobToUpgrade.size())) {
+      FfiParams ffi;
+      ToFfi(upgradeParams, &ffi);
+      std::vector<uint8_t> result;
+      auto cb = [](void* ctx, const uint8_t* b, size_t n) {
+        static_cast<std::vector<uint8_t>*>(ctx)->assign(b, b + n);
+      };
+      int rc = kl_km_upgrade_key(ta_, keyBlobToUpgrade.data(), keyBlobToUpgrade.size(),
+                                 ffi.raw.data(), ffi.raw.size(), cb, &result);
+      if (rc != 0) return ErrorStatus(rc);
+      *out = std::move(result);
+      return ndk::ScopedAStatus::ok();
+    }
+    if (!real_) return ErrorStatus(3);
+    ForwardingGuard g;
+    return real_->upgradeKey(keyBlobToUpgrade, upgradeParams, out);
+  }
+
+  ndk::ScopedAStatus deleteKey(const std::vector<uint8_t>& keyBlob) override {
+    if (kl_km_is_ours(keyBlob.data(), keyBlob.size())) {
+      int rc = kl_km_delete_key(ta_, keyBlob.data(), keyBlob.size());
+      if (rc != 0) return ErrorStatus(rc);
+      return ndk::ScopedAStatus::ok();
+    }
+    if (!real_) return ErrorStatus(3);
+    ForwardingGuard g;
+    return real_->deleteKey(keyBlob);
+  }
+
+  ndk::ScopedAStatus deleteAllKeys() override {
+    if (!real_) return ErrorStatus(3);
+    ForwardingGuard g;
+    return real_->deleteAllKeys();
+  }
+
+  ndk::ScopedAStatus destroyAttestationIds() override {
+    if (!real_) return ErrorStatus(3);
+    ForwardingGuard g;
+    return real_->destroyAttestationIds();
+  }
+
+  ndk::ScopedAStatus begin(
+      KeyPurpose purpose, const std::vector<uint8_t>& keyBlob,
+      const std::vector<KeyParameter>& params,
+      const std::optional<HardwareAuthToken>& authToken, BeginResult* out) override {
+    if (out == nullptr) return ErrorStatus(3);
+    if (kl_km_is_ours(keyBlob.data(), keyBlob.size())) {
+      FfiParams ffi;
+      ToFfi(params, &ffi);
+      BeginSink sink;
+      int rc = kl_km_begin(ta_, static_cast<int32_t>(purpose), keyBlob.data(), keyBlob.size(),
+                           ffi.raw.data(), ffi.raw.size(), OnBegin, OnBeginParam, &sink);
+      if (rc != 0) return ErrorStatus(rc);
+      out->challenge = sink.challenge;
+      out->params = std::move(sink.params);
+      out->operation = ::ndk::SharedRefBase::make<KlOperation>(ta_, sink.op_handle);
+      return ndk::ScopedAStatus::ok();
+    }
+    if (!real_) return ErrorStatus(3);
+    ForwardingGuard g;
+    return real_->begin(purpose, keyBlob, params, authToken, out);
+  }
+
+  ndk::ScopedAStatus deviceLocked(
+      bool passwordOnly,
+      const std::optional<::aidl::android::hardware::security::secureclock::TimeStampToken>&
+          timestampToken) override {
+    if (!real_) return ErrorStatus(3);
+    ForwardingGuard g;
+    return real_->deviceLocked(passwordOnly, timestampToken);
+  }
+
+  ndk::ScopedAStatus earlyBootEnded() override {
+    if (!real_) return ErrorStatus(3);
+    ForwardingGuard g;
+    return real_->earlyBootEnded();
+  }
+
+  ndk::ScopedAStatus convertStorageKeyToEphemeral(
+      const std::vector<uint8_t>& storageKeyBlob,
+      std::vector<uint8_t>* out) override {
+    if (!real_) return ErrorStatus(3);
+    ForwardingGuard g;
+    return real_->convertStorageKeyToEphemeral(storageKeyBlob, out);
+  }
+
+  ndk::ScopedAStatus getKeyCharacteristics(
+      const std::vector<uint8_t>& keyBlob, const std::vector<uint8_t>& appId,
+      const std::vector<uint8_t>& appData,
+      std::vector<KeyCharacteristics>* out) override {
+    if (out == nullptr) return ErrorStatus(3);
+    if (kl_km_is_ours(keyBlob.data(), keyBlob.size())) {
+      std::vector<KeyCharacteristics> cached;
+      {
+        std::lock_guard<std::mutex> lk(chars_mu_);
+        auto it = chars_.find(KeyblobKey(keyBlob));
+        if (it != chars_.end()) cached = it->second;
+      }
+      if (!cached.empty()) {
+        *out = std::move(cached);
+        return ndk::ScopedAStatus::ok();
+      }
+      CreationSink sink;
+      int rc = kl_km_get_key_characteristics(
+          ta_, keyBlob.data(), keyBlob.size(), appId.data(), appId.size(), appData.data(),
+          appData.size(), OnParam, &sink);
+      if (rc != 0) return ErrorStatus(rc);
+      out->clear();
+      for (const auto& [level, params] : sink.chars) {
+        KeyCharacteristics kc;
+        kc.securityLevel = static_cast<SecurityLevel>(level);
+        kc.authorizations = params;
+        out->push_back(std::move(kc));
+      }
+      return ndk::ScopedAStatus::ok();
+    }
+    if (!real_) return ErrorStatus(3);
+    ForwardingGuard g;
+    return real_->getKeyCharacteristics(keyBlob, appId, appData, out);
+  }
+
+  ndk::ScopedAStatus getRootOfTrustChallenge(std::array<uint8_t, 16>* out) override {
+    if (!real_) return ErrorStatus(3);
+    ForwardingGuard g;
+    return real_->getRootOfTrustChallenge(out);
+  }
+
+  ndk::ScopedAStatus getRootOfTrust(const std::array<uint8_t, 16>& challenge,
+                                    std::vector<uint8_t>* out) override {
+    if (!real_) return ErrorStatus(3);
+    ForwardingGuard g;
+    return real_->getRootOfTrust(challenge, out);
+  }
+
+  ndk::ScopedAStatus sendRootOfTrust(const std::vector<uint8_t>& rootOfTrust) override {
+    if (!real_) return ErrorStatus(3);
+    ForwardingGuard g;
+    return real_->sendRootOfTrust(rootOfTrust);
+  }
+
+  ndk::ScopedAStatus setAdditionalAttestationInfo(
+      const std::vector<KeyParameter>& info) override {
+    if (!real_) return ErrorStatus(3);
+    ForwardingGuard g;
+    return real_->setAdditionalAttestationInfo(info);
+  }
+
+ private:
+  bool IsTarget() const {
+    uid_t uid = AIBinder_getCallingUid();
+    if (keylens_is_target(uid)) return true;
+    // 沙箱进程的 uid 按算术映射回宿主 app，再套用宿主的目标判定。
+    // 分类用 appId(uid%100000)，但 -10000/-20000 作用在完整 uid 上，多用户安全
+    // （偏移 <100000）。SDK sandbox 20000-29999、PCC 30000-39999（Android 17）。
+    const uid_t app = uid % 100000;
+    if (app >= 20000 && app <= 29999) return keylens_is_target(uid - 10000);
+    if (app >= 30000 && app <= 39999) return keylens_is_target(uid - 20000);
+    // isolated 进程（DroidGuard 等）：app-zygote 90000-98999 + 普通 99000-99999。
+    // 宿主 uid 没有算术逆映射（AMS 动态分配），需 dumpsys/proc 解析；这里保留
+    // fail-open 安全网，确保 DroidGuard 稳定拿到软件链——严格 default-deny 会在
+    // 解析失败时把它打回真实 TEE(-10021)，弄坏现在能用的 BASIC 通路。
+    return app >= 90000 && app <= 99999;
+  }
+
+  std::shared_ptr<IKeyMintDevice> real_;
+  void* ta_;
+  std::mutex chars_mu_;
+  std::map<std::string, std::vector<KeyCharacteristics>> chars_;
+};
+
+}  // namespace
+
+namespace keylens {
+std::shared_ptr<IKeyMintDevice> NewLocalDevice(AIBinder* real, void* ta) {
+  if (real == nullptr || ta == nullptr) return nullptr;
+  AIBinder_incStrong(real);
+  auto proxy = IKeyMintDevice::fromBinder(::ndk::SpAIBinder(real));
+  if (!proxy) return nullptr;
+  return ::ndk::SharedRefBase::make<KlDevice>(proxy, ta);
+}
+}  // namespace keylens

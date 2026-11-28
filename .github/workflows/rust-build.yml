@@ -5,12 +5,16 @@ on:
     branches: [ "main" ]
     paths:
       - 'rust/**'
+      - 'module/**'
+      - 'tools/build-zip.mjs'
       - 'docs/RUST-REWRITE.md'
       - '.github/workflows/rust-build.yml'
   pull_request:
     branches: [ "main" ]
     paths:
       - 'rust/**'
+      - 'module/**'
+      - 'tools/build-zip.mjs'
       - '.github/workflows/rust-build.yml'
   workflow_dispatch:
 
@@ -91,6 +95,16 @@ jobs:
           chmod +x module/bin/keylens
           sh tests/module-bin.sh
           rm -rf module/bin
+
+      - name: Set up Node.js for package verification
+        uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+
+      - name: Verify installable ZIP
+        run: |
+          node tools/build-zip.mjs
+          node tools/build-zip.mjs --check
 
       - name: Stage module with binary（module/ + bin/keylens，发布用）
         run: |

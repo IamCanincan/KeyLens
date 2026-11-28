@@ -9,8 +9,9 @@
  *
  * 用法：
  *   node tools/md3e-build/build.mjs            构建并写入 module/webroot/index.html
- *   node tools/md3e-build/build.mjs --check    只重建到临时文件，与已提交产物比对
- *                                              不一致就退非 0（CI 的新鲜度闸门）
+ *   node tools/md3e-build/build.mjs --check    在内存中重建，同时核对本地和提交产物
+ *                                              不一致就退非 0
+ *   node tools/md3e-build/build.mjs --check-shipped  只核对提交产物（CI）
  *
  * 字体：tokens.min.css 里 @font-face 指向 ./fonts/*.woff2。产物是单文件，没有
  * 相对路径可解析，所以这里把它们换成 data: URL 内联。Roboto 那几条直接删掉 ——
@@ -34,6 +35,8 @@ const OUT_DEV = path.join(repo, 'webui', 'dist', 'index.html');
 const OUT_SHIP = path.join(repo, 'module', 'webroot', 'index.html');
 const SHIP = process.argv.includes('--ship');
 const CHECK = process.argv.includes('--check');
+const CHECK_SHIPPED = process.argv.includes('--check-shipped');
+const verify = CHECK || CHECK_SHIPPED;
 
 function die(msg) { console.error('✗ ' + msg); process.exit(1); }
 fs.existsSync(pkg) || die('缺依赖：先在 tools/md3e-build 里跑 npm install');
@@ -48,12 +51,11 @@ if (gate.status !== 0) {
 }
 
 /* ── 1. JS：我们的 app.js 连同它 import 的 MD3E 组件一起打成一个 IIFE ── */
-const bundleDir = path.join(repo, 'webui', 'dist');
-fs.mkdirSync(bundleDir, { recursive: true });
-const bundleOut = path.join(bundleDir, 'app.bundle.js');
-await build({
+const bundleOut = path.join(path.dirname(OUT_DEV), 'app.bundle.js');
+const { outputFiles } = await build({
   entryPoints: [path.join(src, 'app.js')],
   outfile: bundleOut,
+  write: false,
   /* app.js 在 webui/src，依赖装在 tools/md3e-build/node_modules —— esbuild 默认
      从导入方往上找 node_modules，跨目录就找不到，所以显式给它一条解析路径。 */
   nodePaths: [path.join(here, 'node_modules')],
@@ -62,7 +64,8 @@ await build({
   loader: { '.png': 'dataurl' },
   legalComments: 'none', logLevel: 'warning',
 });
-const js0 = fs.readFileSync(bundleOut, 'utf8');
+const [bundle] = outputFiles;
+const js0 = bundle.text;
 /* 内联进 <script> 的 JS 里若出现 </script，浏览器会在这里就把标签关掉，
    产物直接烂掉 —— 压缩后的字符串常量里完全可能出现，所以先转义再拼。 */
 const js = js0.replace(/<\/script/gi, '<\\/script');
@@ -113,9 +116,11 @@ if (html.includes('__TOKENS__') || html.includes('__APP_CSS__') || html.includes
 
 /* ── 5. 写出，或只做新鲜度比对 ─────────────────────────────────────── */
 const kb = n => (n / 1024).toFixed(0) + ' KB';
-if (CHECK) {
+if (verify) {
   let stale = 0;
-  for (const [label, f] of [['webui/dist/index.html', OUT_DEV], ['module/webroot/index.html', OUT_SHIP]]) {
+  const outputs = CHECK ? [OUT_DEV, OUT_SHIP] : [OUT_SHIP];
+  for (const f of outputs) {
+    const label = path.relative(repo, f).split(path.sep).join('/');
     const cur = fs.existsSync(f) ? fs.readFileSync(f, 'utf8') : '';
     if (cur === html) { console.log('ok   ' + label + ' 与 webui/ 源码一致'); continue; }
     console.error('✗ ' + label + (cur ? ' 与源码不一致（差了 ' + kb(Math.abs(html.length - cur.length)) + '）' : ' 不存在')
@@ -124,6 +129,8 @@ if (CHECK) {
   }
   process.exit(stale);
 }
+fs.mkdirSync(path.dirname(bundleOut), { recursive: true });
+fs.writeFileSync(bundleOut, bundle.contents);
 for (const f of SHIP ? [OUT_DEV, OUT_SHIP] : [OUT_DEV]) {
   fs.mkdirSync(path.dirname(f), { recursive: true });
   fs.writeFileSync(f, html);

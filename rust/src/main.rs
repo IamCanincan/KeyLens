@@ -12,6 +12,8 @@ mod payload;
 mod lock;
 mod ov_valid;
 mod read_cmds;
+mod v4;
+mod v4_backup;
 
 use std::process::exit;
 
@@ -283,6 +285,16 @@ fn main() {
         }
     }
     match cmd {
+        "v4-status" => v4::status(),
+        "v4-identity" => v4::identity(),
+        "v4-targets" => v4::targets(),
+        "v4-target-meta" => v4::target_meta(),
+        "v4-props" => v4::props(),
+        "v4-backups" | "v4-backup-create" | "v4-backup-restore" | "v4-backup-delete" => {
+            v4_backup::run(cmd, arg)
+        }
+        "v4-keybox-pool" => v4::keybox_pool(),
+        "v4-boot-hash" => v4::boot_hash(),
         "contract" => {
             // 用 write_all 而不是 println!：Rust 默认忽略 SIGPIPE，管道被下游关掉时
             // println! 会 panic（`keylens contract | head -1` 就能复现）。这类失败

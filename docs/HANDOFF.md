@@ -89,7 +89,10 @@ shell 测试套 **55 套**，两边都得跑，各有盲区：
 | 设备（mksh + toybox awk） | `tests/device-fallback.sh` **44 条 + 7 条现量全绿**（2026-11-04 18:5x，`XQ-DQ72` / API 37） | 只有这一层能证明"这台机上回退层会说什么"——主机那两遍量的是 gawk / mawk。**量生产形状要跑真模块目录**，别跑仓库形状的副本（§6） |
 
 WSL 侧用 `wsl -d Debian sh -c "cd '/mnt/d/<仓库路径>' && sh tools/wsl-suites.sh"`，
-末行是 `suites=55 failures=0`，逐套退码落 `tests-wsl.log`。**别在 Windows 这边内联 for 循环**：
+末行列出实际套数与失败数，逐套结果写入 `tests-wsl.log`。任一套失败时入口返回非零退出码。
+CI 与 WSL 共用 `sh tools/run-checks.sh shell`。本地可用 `sh tools/run-checks.sh static` 跑静态检查。
+CI 用锁文件安装 WebUI 构建依赖，再用 `node tools/md3e-build/build.mjs --check-shipped` 核对提交的 `module/webroot/index.html`。
+**别在 Windows 这边内联 for 循环**：
 `$t` / `$?` 会被本地先展开，本轮据此拿到过一份四行"FAIL "（连套名都被吞掉）的假失败清单，
 真跑是 55/55 —— 同一个理由已经有 `tools/wsl-parity.sh` 了（见 §6）。
 

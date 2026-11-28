@@ -1,72 +1,54 @@
 # KeyLens
 
 [![Build CI Module](https://github.com/IamCanincan/KeyLens/actions/workflows/build_ci.yml/badge.svg)](https://github.com/IamCanincan/KeyLens/actions/workflows/build_ci.yml)
-[![Latest Release](https://img.shields.io/github/v/release/IamCanincan/KeyLens?label=release&color=blue)](https://github.com/IamCanincan/KeyLens/releases/latest)
+[![Latest Release](https://img.shields.io/github/v/release/IamCanincan/KeyLens?label=release&color=green)](https://github.com/IamCanincan/KeyLens/releases/latest)
 [![License](https://img.shields.io/github/license/IamCanincan/KeyLens?color=green)](LICENSE)
 
-> 密钥认证后端控制台：**Tricky Store / TEE Simulator / OhMyKeymint** 三家统一读写——名单、补丁级别、keybox、伪装属性，一个界面管完。
+> 自托管的软件 KeyMint：按 UID 把选中的应用路由到模块内的参考 KeyMint TA，用你自己的 keybox 签出完整证词链；其他调用原样交给真 TEE。
 
-KeyLens 不替代任何后端，而是站在三家密钥认证后端之上做统一控制台：
+KeyLens 不再依赖 Tricky Store / TEE Simulator / OhMyKeymint。它把 AOSP 的 `kmr-ta` 嵌进 keystore2 进程，只接管目标名单里的调用者（含 Android isolated 进程 90000–99999），名单外的一切走真硬件。
 
-- **名单**：按各后端的真实语法读写（Tricky 的 `pkg?` / `pkg!`、TEESim 的 `@用户` / `uid:`、OMK 的 `scoop`），单条增删、按视图筛选与搜索；系统应用也能勾（「系统应用」那一档，点开才去读）；
-- **后端配置**：补丁级别、keybox、profile / overrides / injector / config 都能编辑，**保存前先看 diff**；
-- **自动同步**：开机与名单文件变化时，把已装应用同步进当前后端的目标名单（守护进程跑着就在维护，失败会记日志）；
-- **属性伪装**：17 项开机写入的状态属性（locked / green / warranty_bit …）；
-- **体检与回滚**：`doctor` 11 项只读体检；覆盖前自动留 `.bak`，界面一键回滚。
+## 工作方式
+
+- 开机由 `service.sh` 把 `libkeylens.so` 同步到 keystore2 的私有目录，ptrace 注入后在 `AIBinder_transact` 上打 GOT 补丁。
+- 目标 UID 的 KeyMint 请求走进程内软件 TA；`generateKey` / `importKey` / `begin/update/finish` / `deleteKey` / `upgradeKey` 由 TA 处理，其余原样转发。
+- 每次安装生成随机种子，KEK/KAK、keyblob magic 都从种子派生；设备之间不共享任何密钥材料。
+- keybox、目标名单、HAL 信息都由 inotify 事件驱动重载，空闲时没有轮询。
+
+## 功能
+
+- **目标名单**：第三方/系统应用两档，整份列表可搜；行只认勾选框；新装第三方应用自动纳入，可关。
+- **身份**：Google 机型指纹目录，每日在设备上检查一次，有更新自动套用；同时伪装 `ro.product.*` / `ro.build.*` / vending 字段。
+- **证词保真**：证词记录版本跟随设备声明的 KeyMint HAL 版本；写入 brand/device/product/manufacturer/model 与真机序列号/IMEI；身份保存后即时生效，不用重启。
+- **keybox**：多份池、选中编辑、启停与热换；成功启用的选择跨重启保留，过期或文件丢失时自动选池内到期最晚的一份；体检盯有效期与证书链。
+- **可观测**：出证审计（谁、何时、generate/import、证书张数）、运行日志、体检（21 项）、备份与回滚。
+- **单入口 WebUI**：所有命令都只在 WebUI 里出现；命令层契约与界面由 CI 闸门双向核对。
 
 ## 安装
 
-**前置**：已安装以下**任意一家**后端（三个路径任一存在即可）：
+1. 在 KernelSU / APatch / Magisk（需要 Zygisk）里刷入模块并重启。
+2. 打开 WebUI，在 **keybox** 页导入一份有效的 Google 根 keybox（模块不附带私钥材料）。
+3. 在 **应用名单** 里勾选需要软件证明的应用；默认已含 GMS、Play 商店、GSF 等。
+4. 打开 **体检**：期望 `bad=0`，keybox 链 `5 张 · 根=Key Attestation CA1`。
 
-| 后端 | 目标文件 |
-|---|---|
-| Tricky Store / Tricky Store OSS | `/data/adb/tricky_store/target.txt` |
-| TEE Simulator | `/data/adb/teesim/config.json` |
-| OhMyKeymint | `/data/misc/keystore/omk/injector.toml`（先打开一次 OMK 生成配置） |
+要求：Android 12+、arm64。`su` 下运行，模块目录 `/data/adb/modules/keylens`，状态文件在 `/data/misc/keystore/.kl-*`。
 
-1. 到 [Releases](https://github.com/IamCanincan/KeyLens/releases) 下载 `KeyLens-<版本>.zip`；
-2. 在 KernelSU / Magisk / APatch 管理器里刷入，重启生效；
-3. 之后的版本更新走管理器内更新（`update.json` 指向本仓库），不用手动下载。
+## 已知边界
 
-> **从旧版 TS-AUTO-ADD 升级**：直接刷 zip 即可。安装脚本会先把旧状态（`ts_auto.*` 与后端目录里的 `.ts_*`）迁到新名字，再移除旧模块目录——不需要手动卸载。
+- 只接 keystore2（Android 12+），不含 Android 10/11 的旧 keystore 路径。
+- 只有证书生成模式，没有「重签真机硬件证词」的 patch 模式。
+- 单一全局身份；没有按 App 分组的 profile。
+- 换 keybox 后，旧应用已存的证书链不会自动重签；体检的「旧链」会点名这类应用，重建其密钥即可。
+- 证词的 module hash、verified boot key/hash 仍由本机种子派生，未从真 TEE 采集。
 
-## 界面
+## 文档
 
-四个目的地：**主页 / 功能 / 日志 / 设置**。「功能」是一张菜单，五项各进二级页：
+- `docs/HANDOFF.md`：施工记录、实测量与已知缺口。
+- `docs/DIAGNOSTICS-PLAN.md`：独立设备诊断、证书检查与兼容性测试方案。
+- `docs/OMK-PIF-GAP.md`：与 OMK + PIF 的功能差距及后续优先级。
+- `CHANGELOG.md`：逐版变更。
+- `tests/`：59+ 套命令层自检与 WebUI 契约闸门。
 
-| 入口 | 做什么 |
-|---|---|
-| 目标名单 | 名单 / 已装 / 未纳入 / 已排除 / 系统应用 五档视图，带图标与显示名；一屏先画 200 行，余下的给「继续显示」 |
-| 后端配置 | 按当前后端渲染可编辑字段（含 keybox），保存前看 diff |
-| 自动同步 | 守护进程状态、上次写入时间、立即同步一次 |
-| keybox | 粘贴替换、当前指纹、备份 |
-| 属性伪装 | 17 项属性、开机写入、Verified Boot 哈希 |
+## License
 
-## 使用要点
-
-- 名单就是后端的**目标文件**本身，改完即生效；Tricky / TEESim 由各自 watcher 重载，OMK 部分字段热生效、部分需重启 keymint（界面会提示）；
-- 保存后端配置前会显示行级 diff（`+` 新增 / `−` 删除），确认才落盘；
-- 三家后端**不要同时启用**：同时开启多于一家时模块会停止运行，并在模块描述里提示；
-- 出问题先看「设置 → 体检」：11 项逐层报 ok / warn / bad。
-
-## 路径
-
-| 内容 | 路径 |
-|---|---|
-| 运行日志 | `/data/adb/keylens.log` |
-| 运行期状态 | 后端目录里的 `.kl_*`（基线、ever 名单、指纹、锁） |
-| 模块目录 | `/data/adb/modules/keylens` |
-
-## 常见问题
-
-- **更新没提示？** 旧名 `ts-auto-add` 的安装照样能收到提示（它配置里的更新地址改名后仍解析到当前 `update.json`）；点更新即可完成迁移与接管。若你的管理器不认跨 id 更新，手动刷一次 zip 效果相同。
-- **界面打不开 / 一直转圈？** 确认后端模块在、`inotifywait` 或 `inotifyd` 至少有其一，再用「设置 → 体检」看哪一层红。
-- **改完不生效？** 看「日志」页与「主页」的上次写入时间；属性伪装看是否开了开机写入。
-
-## 许可证
-
-MIT，欢迎贡献代码与反馈问题。
-
----
-
-**版本** v3.0.7 · **更新日期** 2026-11-05 · **维护者** IamCanincan
+见 `LICENSE`。第三方组件与许可见 `THIRD_PARTY_NOTICES.md`。

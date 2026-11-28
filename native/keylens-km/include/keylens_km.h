@@ -1,0 +1,58 @@
+#pragma once
+
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef struct KlParam {
+  int32_t tag;
+  /* 0 = flag (bool true), 1 = int, 2 = long/date, 3 = bytes */
+  int32_t kind;
+  int64_t ival;
+  const uint8_t* bytes;
+  size_t len;
+} KlParam;
+
+typedef void (*KlParamFn)(void* ctx, int32_t security_level, const KlParam* p);
+typedef void (*KlBytesFn)(void* ctx, const uint8_t* bytes, size_t len);
+typedef void (*KlBeginFn)(void* ctx, int64_t op_handle, int64_t challenge);
+
+void* kl_km_new(const uint8_t* keybox, size_t len);
+int kl_km_reload(void* handle, const uint8_t* keybox, size_t len);
+void kl_km_free(void* handle);
+int kl_km_last_error(void);
+int64_t kl_km_not_after(void* handle);
+int32_t kl_km_attest_version(void* handle);
+int32_t kl_km_attest_ids(void* handle);
+int kl_km_is_ours(const uint8_t* blob, size_t len);
+
+int kl_km_generate_key(void* handle, const KlParam* params, size_t n,
+                       KlBytesFn keyblob_cb, KlBytesFn cert_cb,
+                       KlParamFn param_cb, void* ctx);
+int kl_km_import_key(void* handle, const KlParam* params, size_t n, int32_t format,
+                     const uint8_t* key_data, size_t key_len,
+                     KlBytesFn keyblob_cb, KlBytesFn cert_cb,
+                     KlParamFn param_cb, void* ctx);
+int kl_km_begin(void* handle, int32_t purpose, const uint8_t* key_blob, size_t key_len,
+                const KlParam* params, size_t n, KlBeginFn begin_cb,
+                KlParamFn param_cb, void* ctx);
+int kl_km_update(void* handle, int64_t op_handle, const uint8_t* input, size_t input_len,
+                 KlBytesFn out_cb, void* ctx);
+int kl_km_finish(void* handle, int64_t op_handle, const uint8_t* input, size_t input_len,
+                 const uint8_t* signature, size_t sig_len, KlBytesFn out_cb, void* ctx);
+int kl_km_abort(void* handle, int64_t op_handle);
+int kl_km_delete_key(void* handle, const uint8_t* key_blob, size_t key_len);
+int kl_km_get_key_characteristics(void* handle, const uint8_t* key_blob, size_t key_len,
+                                  const uint8_t* app_id, size_t app_id_len,
+                                  const uint8_t* app_data, size_t app_data_len,
+                                  KlParamFn param_cb, void* ctx);
+int kl_km_upgrade_key(void* handle, const uint8_t* key_blob, size_t key_len,
+                      const KlParam* params, size_t n, KlBytesFn out_cb, void* ctx);
+int kl_km_add_rng_entropy(void* handle, const uint8_t* data, size_t len);
+
+#ifdef __cplusplus
+}
+#endif

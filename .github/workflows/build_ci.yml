@@ -4,6 +4,9 @@ on:
   push:
     branches: [ "main" ]
     paths:
+      - 'native/**'
+      - 'rust/**'
+      - 'identities.json'
       - 'module/**' # 命令层与上机界面（webui/src 的产物就落在这里）
       - 'webui/**'  # 界面源码：改了源码却没重新构建，产物自检要能响
       - 'tools/**'  # 构建、部署与闸门脚本
@@ -11,10 +14,16 @@ on:
       - 'README.md' # 残留闸与升级说明扫描 README/CHANGELOG/update.json
       - 'CHANGELOG.md'
       - 'update.json'
+      - 'docs/HANDOFF.md'
+      - 'LICENSE'
+      - 'THIRD_PARTY_NOTICES.md'
       - '.github/**' # 工作流自身
   pull_request:
     branches: [ "main" ]
     paths:
+      - 'native/**'
+      - 'rust/**'
+      - 'identities.json'
       - 'module/**'
       - 'webui/**'
       - 'tools/**'
@@ -22,6 +31,9 @@ on:
       - 'README.md'
       - 'CHANGELOG.md'
       - 'update.json'
+      - 'docs/HANDOFF.md'
+      - 'LICENSE'
+      - 'THIRD_PARTY_NOTICES.md'
       - '.github/**'
   workflow_dispatch: # 触发条件：允许手动触发工作流
 
@@ -30,14 +42,6 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # ── 自检：全部 tests/*.sh 与全部静态闸门，逐个跑、最后汇总退码 ──────────
-  # 为什么改成"循环跑全套"而不是一个套子一个 step：step 清单是手抄的，于是
-  # 后来新增的套子（keybox-shape / patch-keywords / omk-apply-scope /
-  # teesim-overrides-write / tee-status-read / payload-last-field /
-  # omk-validation / teesim-profiles / backend-edit-scope / config-write …）
-  # 写完没人再往里加 —— 本地全绿、CI 只跑其中一半，这种"绿"最坏。
-  # 单独成 job 的理由：runner 上的 awk 是 mawk，与本机 gawk、设备 toybox awk
-  # 三家可能有差异；真差异要看得见，但不该因此把刷机包也卡住不发。
   self-tests:
     runs-on: ubuntu-latest
 
@@ -45,62 +49,42 @@ jobs:
       - name: Check out code
         uses: actions/checkout@v4
 
+      - name: Set up Node.js
+        id: node
+        uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: tools/md3e-build/package-lock.json
+
       - name: Shell self-tests（tests/*.sh 全跑）
-        # 每个套子自己会打"全部通过 / 有断言失败"并给退码，这里只负责
-        # 一个都不漏、并且把失败的套子点名。
-        run: |
-          fail=0
-          for t in tests/*.sh; do
-            printf '\n══ %s\n' "$t"
-            if sh "$t"; then
-              printf 'OK   %s\n' "$t"
-            else
-              printf 'FAIL %s\n' "$t"
-              fail=1
-            fi
-          done
-          exit $fail
+        run: sh tools/run-checks.sh shell
 
-      - name: Static gates（界面源码 ↔ 命令层对账）
-        # 全是纯静态、不装依赖、不需要设备：
-        #   tests/ui-shape.js                     表单字段 ↔ webui.sh 的 case、结构底线
-        #   tests/accent-theme.mjs                动态配色：FRRO 解析 / tonal 自检 / 种子与 OKLCH
-        #   tools/kv-shape-check.mjs              界面读的键 ⊆ 命令层输出的键（含假数据）
-        #   tools/md3e-build/icon-gate.mjs        图标名必须在 257 连字子集内
-        #   tools/md3e-build/check-artifact.mjs   产物无占位符 / 字体已内联 / 源码可达
-        #   tools/json-flat-set-check.cjs         扁平 JSON 定点改写 19 例（含删除）
-        #   tools/module-scope-check.mjs          跨模块的名字都 import/注册过
-        #   tools/mutate-scope.cjs                上面那条闸自己的牙（4 条变异）
-        run: |
-          fail=0
-          for g in tests/ui-shape.js tests/accent-theme.mjs tools/kv-shape-check.mjs \
-                   tools/md3e-build/icon-gate.mjs tools/md3e-build/check-artifact.mjs \
-                   tools/json-flat-set-check.cjs tools/name-residue-check.mjs \
-                   tools/klpatch-init-check.cjs tools/module-scope-check.mjs \
-                   tools/doc-consistency.mjs tools/mutate-scope.cjs; do
-            printf '\n══ %s\n' "$g"
-            if node "$g"; then
-              printf 'OK   %s\n' "$g"
-            else
-              printf 'FAIL %s\n' "$g"
-              fail=1
-            fi
-          done
-          exit $fail
+      - name: Static gates（界面源码与命令层对账）
+        if: ${{ !cancelled() && steps.node.outcome == 'success' }}
+        run: sh tools/run-checks.sh static
 
-      - name: 已知缺口（自报，不算失败）
-        # CI 不重建产物：构建要 npm install（esbuild + MD3E 包）。所以"产物与源码
-        # 是否同版"只能靠本地 `node tools/md3e-build/build.mjs --check`
-        # （webui/dist 与 module/webroot 两条都比）加 check-artifact 的
-        # "每个源码文件都从入口可达"来兜。这里把它印出来，免得以后以为 CI 查过了。
+      - name: Install WebUI build dependencies
+        if: ${{ !cancelled() && steps.node.outcome == 'success' }}
+        id: webui-deps
+        run: npm ci --prefix tools/md3e-build
+
+      - name: Verify committed legacy WebUI bundle
+        if: ${{ !cancelled() && steps.webui-deps.outcome == 'success' }}
+        run: node tools/md3e-build/build.mjs --check-shipped
+
+      - name: Build v4 WebUI and check native shell syntax
+        if: ${{ !cancelled() && steps.webui-deps.outcome == 'success' }}
         run: |
-          echo "::notice title=CI 不重建界面产物::新鲜度靠本地 build.mjs --check；CI 只查产物自身的形状"
-          echo "上机产物：$(wc -c < module/webroot/index.html) 字节"
-          grep -o 'EXPECT_API *= *[0-9]*' webui/src/bridge.js | head -1
-          grep -o '^KL_API=[0-9]*' module/webui.sh | head -1
+          for script in native/*.sh native/automation/*.sh; do
+            sh -n "$script" || exit 1
+          done
+          node native/webui/build.mjs
 
   # ── 打包：语法检查 + 版本号注入 + 上传 Artifact ─────────────────────────
   build:
+    name: Package legacy v3 module
+    needs: self-tests
     runs-on: ubuntu-latest
     
     steps:
@@ -164,7 +148,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           # 设置 Artifact 名称，网页端下载时将作为自动生成的压缩包文件名
-          name: ${{ steps.version_info.outputs.mod_id }}-${{ steps.version_info.outputs.version }}
+          name: legacy-v3-${{ steps.version_info.outputs.mod_id }}-${{ steps.version_info.outputs.version }}
           # 指定上传目标为整个目录，GitHub 会将其内部文件结构直接映射至归档文件的根目录
           path: module/
           retention-days: 30

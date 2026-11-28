@@ -1,0 +1,184 @@
+// Watches servicemanager for the keystore service and injects the KeyLens
+// software KeyMint after keystore2 (re)registers.  Event-driven: no polling.
+
+#include <android/binder_manager.h>
+#include <android/binder_process.h>
+#include <android/log.h>
+#include <sys/inotify.h>
+#include <sys/wait.h>
+#include <unistd.h>
+#include <cerrno>
+#include <limits.h>
+
+#include <condition_variable>
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <fstream>
+#include <mutex>
+#include <string>
+#include <thread>
+
+#define TAG "KeyLensWatch"
+#define LOGI(...) __android_log_print(ANDROID_LOG_INFO, TAG, __VA_ARGS__)
+#define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, TAG, __VA_ARGS__)
+
+static std::mutex g_mu;
+static std::condition_variable g_cv;
+static bool g_pending = false;
+
+static std::string run(const char* cmd) {
+  std::string out;
+  FILE* f = popen(cmd, "r");
+  if (!f) return out;
+  char buf[128];
+  while (fgets(buf, sizeof(buf), f)) out += buf;
+  pclose(f);
+  while (!out.empty() && (out.back() == '\n' || out.back() == '\r' || out.back() == ' ')) out.pop_back();
+  return out;
+}
+
+static bool injected(pid_t pid) {
+  std::ifstream f("/proc/" + std::to_string(pid) + "/maps");
+  std::string line;
+  while (std::getline(f, line)) {
+    if (line.find("kl-keylens") != std::string::npos) return true;
+  }
+  return false;
+}
+
+static std::string SelfDir() {
+  char exe[PATH_MAX];
+  ssize_t n = readlink("/proc/self/exe", exe, sizeof(exe) - 1);
+  if (n <= 0) return "/data/adb/modules/keylens/bin";
+  exe[n] = 0;
+  std::string p(exe);
+  size_t a = p.rfind('/');
+  if (a != std::string::npos) p.resize(a);
+  return p;
+}
+
+static void inject_once() {
+  std::string ps = run("pidof keystore2");
+  if (ps.empty()) { LOGI("keystore2 not up yet"); return; }
+  pid_t pid = static_cast<pid_t>(atoi(ps.c_str()));
+  if (pid <= 0) return;
+  if (injected(pid)) { LOGI("already injected pid=%d", pid); return; }
+  std::string injector = SelfDir() + "/keylens-inject";
+  if (access(injector.c_str(), X_OK) != 0) {
+    LOGE("injector missing at %s", injector.c_str());
+    return;
+  }
+  for (int attempt = 0; attempt < 3; ++attempt) {
+    LOGI("injecting pid=%d attempt=%d", pid, attempt + 1);
+    pid_t child = fork();
+    if (child == 0) {
+      execl(injector.c_str(), "keylens-inject", ps.c_str(),
+            "/data/misc/keystore/.kl-keylens.so", "entry", static_cast<char*>(nullptr));
+      _exit(127);
+    }
+    if (child < 0) { LOGE("fork failed"); return; }
+    int status = 0;
+    waitpid(child, &status, 0);
+    LOGI("injector exit=%d", WIFEXITED(status) ? WEXITSTATUS(status) : -1);
+    if (injected(pid)) return;
+    std::this_thread::sleep_for(std::chrono::seconds(1));
+  }
+}
+
+static void RefreshTargets() {
+  std::string bin = SelfDir();
+  std::string base = "/data/adb/modules/keylens";
+  size_t a = bin.rfind('/');
+  if (a != std::string::npos) base = bin.substr(0, a);
+  std::string cmd = ". '" + base + "/common.sh'; kl_refresh_targets >/dev/null 2>&1";
+  pid_t child = fork();
+  if (child == 0) {
+    execl("/system/bin/sh", "sh", "-c", cmd.c_str(), static_cast<char*>(nullptr));
+    _exit(127);
+  }
+  if (child > 0) {
+    int status = 0;
+    waitpid(child, &status, 0);
+    LOGI("target refresh rc=%d", WIFEXITED(status) ? WEXITSTATUS(status) : -1);
+  }
+}
+
+static void WatchPackages() {
+  int fd = inotify_init1(IN_CLOEXEC);
+  if (fd < 0) { LOGE("inotify init for packages.list failed"); return; }
+  // packages.list 由系统以「临时文件 + rename」或就地写入两种方式落盘；
+  // 元数据变化（touch/chmod）不算名单变化，所以不订阅 IN_ATTRIB。
+  if (inotify_add_watch(fd, "/data/system", IN_CLOSE_WRITE | IN_MOVED_TO) < 0) {
+    LOGE("inotify watch for /data/system failed");
+    close(fd);
+    return;
+  }
+  // 去抖基线不能取 time_point::min()：now - min 会在 int64 纳秒上溢出成负数，
+  // 第一个事件就被当成「1 秒内重复」丢掉，而且 last 永不更新、之后全被丢。
+  auto last = std::chrono::steady_clock::now() - std::chrono::seconds(2);
+  alignas(struct inotify_event) char buf[4096];
+  for (;;) {
+    ssize_t n = read(fd, buf, sizeof(buf));
+    if (n < 0) {
+      if (errno == EINTR) continue;
+      break;
+    }
+    bool hit = false;
+    for (char* p = buf; p < buf + n;) {
+      auto* ev = reinterpret_cast<struct inotify_event*>(p);
+      if (ev->len > 0 && std::strcmp(ev->name, "packages.list") == 0) hit = true;
+      p += sizeof(struct inotify_event) + ev->len;
+    }
+    if (!hit) continue;
+    auto now = std::chrono::steady_clock::now();
+    if (now - last < std::chrono::seconds(1)) continue;
+    last = now;
+    LOGI("packages.list changed; refreshing targets");
+    RefreshTargets();
+  }
+  close(fd);
+}
+
+static void onRegister(const char* instance, AIBinder* registered, void*) {
+  LOGI("service registered: %s", instance ? instance : "(null)");
+  if (registered) AIBinder_decStrong(registered);
+  {
+    std::lock_guard<std::mutex> lk(g_mu);
+    g_pending = true;
+  }
+  g_cv.notify_one();
+}
+
+int main() {
+  std::thread(WatchPackages).detach();
+  ABinderProcess_setThreadPoolMaxThreadCount(1);
+  ABinderProcess_startThreadPool();
+  std::thread worker([] {
+    for (;;) {
+      std::unique_lock<std::mutex> lk(g_mu);
+      g_cv.wait(lk, [] { return g_pending; });
+      g_pending = false;
+      lk.unlock();
+      inject_once();
+    }
+  });
+  worker.detach();
+  auto* reg = AServiceManager_registerForServiceNotifications(
+      "android.system.keystore2.IKeystoreService/default", onRegister, nullptr);
+  if (!reg) {
+    LOGE("service notification registration failed");
+    return 1;
+  }
+  LOGI("watching keystore service");
+  // 开机时 service.sh 已经注入过一次；这里再补一次，覆盖 watcher 独立重启
+  // / 通知注册成功但那一次注入失败的情况。
+  {
+    std::lock_guard<std::mutex> lk(g_mu);
+    g_pending = true;
+  }
+  g_cv.notify_one();
+  ABinderProcess_joinThreadPool();
+  return 0;
+}

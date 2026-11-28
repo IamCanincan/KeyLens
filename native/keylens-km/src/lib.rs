@@ -1,0 +1,452 @@
+// Software KeyMint wrapper for KeyLens.
+//
+// The reference KeyMint TA (kmr-ta) runs in this process, backed by the
+// platform's BoringSSL, and signs attestation chains with a keybox.  Every
+// install gets a random seed; the keyblob KEK/KAK, attestation boot values and
+// keyblob magic are derived from it, so no secret is shared between devices.
+
+#![allow(dead_code)]
+
+pub mod capi;
+
+use std::fs;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use base64::Engine as _;
+use kmr_common::crypto;
+use kmr_common::crypto::ec::{Key as EcKey, NistKey};
+use kmr_ta::device::{
+    BootloaderDone, Implementation as DeviceImplementation, RetrieveAttestationIds,
+    RetrieveCertSigningInfo, RetrieveKeyMaterial, RetrieveRpcArtifacts, SigningKeyType,
+    TrustedPresenceUnsupported,
+};
+use kmr_ta::{HalInfo, HardwareInfo, KeyMintTa, RpcInfo, RpcInfoV3};
+use kmr_wire::keymint::{
+    Algorithm, BootInfo, Certificate, DateTime, Digest, EcCurve, KeyCreationResult, KeyParam,
+    KeyPurpose, SecurityLevel, VerifiedBootState,
+};
+use kmr_wire::rpc::MINIMUM_SUPPORTED_KEYS_IN_CSR;
+use kmr_wire::AttestationIdInfo;
+use kmr_wire::AsCborValue;
+
+const APP_ID_DER: &[u8] = &[
+    48, 24, 49, 20, 48, 18, 4, 13, 65, 110, 100, 114, 111, 105, 100, 83, 121, 115, 116, 101,
+    109, 2, 1, 1, 49, 0,
+];
+const SUBJECT_DER: &[u8] = &[
+    48, 31, 49, 29, 48, 27, 6, 3, 85, 4, 3, 19, 20, 65, 110, 100, 114, 111, 105, 100, 32, 75,
+    101, 121, 115, 116, 111, 114, 101, 32, 75, 101, 121,
+];
+
+pub fn now_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
+}
+
+#[derive(Clone)]
+pub struct Keybox {
+    pub ec_key_der: Vec<u8>,
+    pub chain: Vec<Vec<u8>>,
+    pub not_after_ms: i64,
+}
+
+fn pem_to_der(text: &str) -> Result<Vec<u8>, String> {
+    let mut body = String::new();
+    for line in text.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with("-----") {
+            continue;
+        }
+        body.push_str(line);
+    }
+    base64::engine::general_purpose::STANDARD
+        .decode(body)
+        .map_err(|e| format!("base64: {e}"))
+}
+
+pub fn parse_keybox(xml: &str) -> Result<Keybox, String> {
+    let doc = roxmltree::Document::parse(xml).map_err(|e| format!("keybox xml: {e}"))?;
+    let key = doc
+        .descendants()
+        .find(|n| n.has_tag_name("Key") && n.attribute("algorithm") == Some("ecdsa"))
+        .ok_or_else(|| "keybox: no ecdsa <Key>".to_string())?;
+
+    let key_text = key
+        .children()
+        .find(|n| n.has_tag_name("PrivateKey"))
+        .and_then(|n| n.text())
+        .ok_or_else(|| "keybox: no PrivateKey".to_string())?;
+    let ec_key_der = pem_to_der(key_text)?;
+
+    let chain_node = key
+        .children()
+        .find(|n| n.has_tag_name("CertificateChain"))
+        .ok_or_else(|| "keybox: no CertificateChain".to_string())?;
+    let mut chain = Vec::new();
+    for c in chain_node.children().filter(|n| n.has_tag_name("Certificate")) {
+        let text = c.text().ok_or_else(|| "keybox: empty Certificate".to_string())?;
+        chain.push(pem_to_der(text)?);
+    }
+    if chain.is_empty() {
+        return Err("keybox: empty certificate chain".to_string());
+    }
+
+    let leaf = openssl::x509::X509::from_der(&chain[0])
+        .map_err(|e| format!("keybox leaf parse: {e}"))?;
+    let now = openssl::asn1::Asn1Time::days_from_now(0)
+        .map_err(|e| format!("asn1 now: {e}"))?;
+    let diff = now
+        .diff(leaf.not_after())
+        .map_err(|e| format!("asn1 diff: {e}"))?;
+    let mut not_after_ms = now_ms() + (diff.days as i64 * 86_400 + diff.secs as i64) * 1000;
+    if not_after_ms <= now_ms() {
+        not_after_ms = now_ms() + 3_600_000;
+    }
+    Ok(Keybox { ec_key_der, chain, not_after_ms })
+}
+
+struct FixedKeyMaterial {
+    kek: Vec<u8>,
+    kak: Vec<u8>,
+}
+
+impl RetrieveKeyMaterial for FixedKeyMaterial {
+    fn root_kek(&self, _context: &[u8]) -> Result<crypto::OpaqueOr<crypto::hmac::Key>, kmr_common::Error> {
+        Ok(crypto::hmac::Key::new(self.kek.clone()).into())
+    }
+
+    fn kak(&self) -> Result<crypto::OpaqueOr<crypto::aes::Key>, kmr_common::Error> {
+        Ok(crypto::aes::Key::new(self.kak.clone())?.into())
+    }
+}
+
+struct KeyboxSigner {
+    keybox: Keybox,
+}
+
+impl RetrieveCertSigningInfo for KeyboxSigner {
+    fn signing_key(&self, _key_type: SigningKeyType) -> Result<crypto::KeyMaterial, kmr_common::Error> {
+        let key = EcKey::P256(NistKey(self.keybox.ec_key_der.clone()));
+        Ok(crypto::KeyMaterial::Ec(
+            EcCurve::P256,
+            crypto::CurveType::Nist,
+            key.into(),
+        ))
+    }
+
+    fn cert_chain(&self, _key_type: SigningKeyType) -> Result<Vec<Certificate>, kmr_common::Error> {
+        Ok(self
+            .keybox
+            .chain
+            .iter()
+            .map(|c| Certificate { encoded_certificate: c.clone() })
+            .collect())
+    }
+}
+
+struct NoRpc;
+
+impl RetrieveRpcArtifacts for NoRpc {
+    fn derive_bytes_from_hbk(
+        &self,
+        _hkdf: &dyn crypto::Hkdf,
+        _context: &[u8],
+        _output_len: usize,
+    ) -> Result<Vec<u8>, kmr_common::Error> {
+        Err(kmr_common::km_err!(Unimplemented, "NoRpc"))
+    }
+
+    fn get_dice_info(
+        &self,
+        _test_mode: kmr_wire::rpc::TestMode,
+    ) -> Result<kmr_ta::device::DiceInfo, kmr_common::Error> {
+        Err(kmr_common::km_err!(Unimplemented, "NoRpc"))
+    }
+
+    fn sign_data(
+        &self,
+        _ec: &dyn crypto::Ec,
+        _data: &[u8],
+        _rpc_v2: Option<kmr_ta::device::RpcV2Req>,
+    ) -> Result<Vec<u8>, kmr_common::Error> {
+        Err(kmr_common::km_err!(Unimplemented, "NoRpc"))
+    }
+}
+
+struct WallClock;
+
+impl crypto::MonotonicClock for WallClock {
+    fn now(&self) -> crypto::MillisecondsSinceEpoch {
+        crypto::MillisecondsSinceEpoch(now_ms())
+    }
+}
+
+fn crypto_impls() -> crypto::Implementation {
+    use kmr_crypto_boring::{
+        aes::BoringAes, aes_cmac::BoringAesCmac, des::BoringDes, ec::BoringEc, eq::BoringEq,
+        hmac::BoringHmac, rng::BoringRng, rsa::BoringRsa, sha256::BoringSha256,
+    };
+    crypto::Implementation {
+        rng: Box::new(BoringRng),
+        clock: Some(Box::new(WallClock)),
+        compare: Box::new(BoringEq),
+        aes: Box::new(BoringAes),
+        des: Box::new(BoringDes),
+        hmac: Box::new(BoringHmac),
+        rsa: Box::<BoringRsa>::default(),
+        ec: Box::<BoringEc>::default(),
+        ckdf: Box::new(BoringAesCmac),
+        hkdf: Box::new(BoringHmac),
+        sha256: Box::new(BoringSha256),
+        mldsa: Box::new(crypto::NoOpMlDsa),
+    }
+}
+
+pub const SEED_PATH: &str = "/data/misc/keystore/.kl-seed";
+pub const HAL_INFO_PATH: &str = "/data/misc/keystore/.kl-hal-info";
+pub const ATTEST_IDS_PATH: &str = "/data/misc/keystore/.kl-attest-ids";
+
+fn load_seed() -> Result<Vec<u8>, String> {
+    let data = fs::read(SEED_PATH).map_err(|e| format!("seed {SEED_PATH}: {e}"))?;
+    if data.len() < 32 {
+        return Err(format!("seed too short: {}", data.len()));
+    }
+    Ok(data[..32].to_vec())
+}
+
+/// sha256(seed || label); the module derives the boot properties the same way.
+fn derive(seed: &[u8], label: &str) -> Vec<u8> {
+    let mut input = Vec::with_capacity(seed.len() + label.len());
+    input.extend_from_slice(seed);
+    input.extend_from_slice(label.as_bytes());
+    openssl::sha::sha256(&input).to_vec()
+}
+
+fn load_hal_info() -> (u32, u32, u32, u32, i32) {
+    let mut values = (170000u32, 202611u32, 20261101u32, 20261101u32, 200i32);
+    if let Ok(text) = fs::read_to_string(HAL_INFO_PATH) {
+        for line in text.lines() {
+            let Some((key, value)) = line.split_once('=') else { continue };
+            let Ok(number) = value.trim().parse::<u32>() else { continue };
+            match key.trim() {
+                "os_version" => values.0 = number,
+                "os_patch" => values.1 = number,
+                "vendor_patch" => values.2 = number,
+                "boot_patch" => values.3 = number,
+                "attest_version" => {
+                    if (100..=500).contains(&number) && number % 100 == 0 {
+                        values.4 = number as i32;
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    values
+}
+
+/// Attestation IDs harvested by the module: identity-derived brand/product/device,
+/// real serial/IMEI where the device exposes them. Missing fields stay empty.
+fn load_attest_ids() -> Option<AttestationIdInfo> {
+    let text = fs::read_to_string(ATTEST_IDS_PATH).ok()?;
+    let mut ids = AttestationIdInfo::default();
+    for line in text.lines() {
+        let Some((key, value)) = line.split_once('=') else { continue };
+        let value = value.trim().as_bytes().to_vec();
+        if value.is_empty() {
+            continue;
+        }
+        match key.trim() {
+            "brand" => ids.brand = value,
+            "device" => ids.device = value,
+            "product" => ids.product = value,
+            "serial" => ids.serial = value,
+            "imei" => ids.imei = value,
+            "imei2" => ids.imei2 = value,
+            "meid" => ids.meid = value,
+            "manufacturer" => ids.manufacturer = value,
+            "model" => ids.model = value,
+            _ => {}
+        }
+    }
+    if ids == AttestationIdInfo::default() {
+        None
+    } else {
+        Some(ids)
+    }
+}
+
+struct FileAttestIds(AttestationIdInfo);
+
+impl RetrieveAttestationIds for FileAttestIds {
+    fn get(&self) -> Result<AttestationIdInfo, kmr_common::Error> {
+        Ok(self.0.clone())
+    }
+
+    fn destroy_all(&mut self) -> Result<(), kmr_common::Error> {
+        Ok(())
+    }
+}
+
+pub fn build_ta(keybox_xml: &str) -> Result<(KeyMintTa, i64, [u8; 8], i32, i32), String> {
+    let keybox = parse_keybox(keybox_xml)?;
+    let keybox_not_after = keybox.not_after_ms;
+    let signer = KeyboxSigner { keybox };
+
+    let seed = load_seed()?;
+    let kek = derive(&seed, "kek");
+    let kak = derive(&seed, "kak");
+    let boot_key = derive(&seed, "bootkey");
+    let boot_hash = derive(&seed, "boothash");
+    let magic_bytes = derive(&seed, "magic");
+    let mut magic = [0u8; 8];
+    magic.copy_from_slice(&magic_bytes[..8]);
+
+    let attest_ids = load_attest_ids();
+    let ids_count = attest_ids
+        .as_ref()
+        .map(|i| {
+            [
+                &i.brand,
+                &i.device,
+                &i.product,
+                &i.serial,
+                &i.imei,
+                &i.imei2,
+                &i.meid,
+                &i.manufacturer,
+                &i.model,
+            ]
+            .iter()
+            .filter(|v| !v.is_empty())
+            .count() as i32
+        })
+        .unwrap_or(0);
+    let dev = DeviceImplementation {
+        keys: Box::new(FixedKeyMaterial { kek, kak }),
+        sign_info: Some(Box::new(signer)),
+        attest_ids: attest_ids
+            .map(|ids| Box::new(FileAttestIds(ids)) as Box<dyn RetrieveAttestationIds>),
+        sdd_mgr: None,
+        bootloader: Box::new(BootloaderDone),
+        sk_wrapper: None,
+        tup: Box::new(TrustedPresenceUnsupported),
+        legacy_key: None,
+        rpc: Box::new(NoRpc),
+    };
+
+    let hw_info = HardwareInfo {
+        security_level: SecurityLevel::TrustedEnvironment,
+        version_number: 1,
+        impl_name: "KeyMint",
+        author_name: "Google",
+        unique_id: "trusty",
+    };
+    let rpc_info = RpcInfoV3 {
+        author_name: "Google",
+        unique_id: "trusty",
+        fused: true,
+        supported_num_of_keys_in_csr: MINIMUM_SUPPORTED_KEYS_IN_CSR,
+    };
+
+    let (os_version, os_patch, vendor_patch, boot_patch, attest_version) = load_hal_info();
+    let mut ta = KeyMintTa::new(hw_info, RpcInfo::V3(rpc_info), crypto_impls(), dev);
+    // The record version follows the device's declared KeyMint HAL version so a
+    // v3/v4 device doesn't report a v2 attestation.
+    ta.set_attestation_version(attest_version);
+    ta.set_hal_info(HalInfo {
+        os_version,
+        os_patchlevel: os_patch,
+        vendor_patchlevel: vendor_patch,
+    });
+    ta.set_boot_info(BootInfo {
+        verified_boot_key: boot_key,
+        device_boot_locked: true,
+        verified_boot_state: VerifiedBootState::Verified,
+        verified_boot_hash: boot_hash,
+        boot_patchlevel: boot_patch,
+    })
+    .map_err(|e| format!("set_boot_info: {e:?}"))?;
+    Ok((ta, keybox_not_after, magic, attest_version, ids_count))
+}
+
+fn generate_params(keybox_not_after_ms: i64) -> Vec<KeyParam> {
+    let now = now_ms();
+    let not_after = if keybox_not_after_ms > now + 3_600_000 {
+        keybox_not_after_ms - 3_600_000
+    } else {
+        now + 3_600_000
+    };
+    vec![
+        KeyParam::KeySize(kmr_wire::KeySizeInBits(256)),
+        KeyParam::Algorithm(Algorithm::Ec),
+        KeyParam::EcCurve(EcCurve::P256),
+        KeyParam::Purpose(KeyPurpose::Sign),
+        KeyParam::Digest(Digest::Sha256),
+        KeyParam::NoAuthRequired,
+        KeyParam::CertificateNotBefore(DateTime { ms_since_epoch: now - 86_400_000 }),
+        KeyParam::CertificateNotAfter(DateTime { ms_since_epoch: not_after }),
+        KeyParam::CertificateSerial(vec![1]),
+        KeyParam::CertificateSubject(SUBJECT_DER.to_vec()),
+        KeyParam::AttestationChallenge(vec![1, 2, 3, 4, 5, 6, 7, 8]),
+        KeyParam::CreationDatetime(DateTime { ms_since_epoch: now }),
+        KeyParam::AttestationApplicationId(APP_ID_DER.to_vec()),
+    ]
+}
+
+pub fn selftest(keybox_xml: &str) -> Result<KeyCreationResult, String> {
+    let (mut ta, keybox_not_after, _magic, _attest_version, _ids) = build_ta(keybox_xml)?;
+    let req = kmr_wire::PerformOpReq::DeviceGenerateKey(kmr_wire::types::GenerateKeyRequest {
+        key_params: generate_params(keybox_not_after),
+        attestation_key: None,
+    });
+    let req_data = req.into_vec().map_err(|e| format!("cbor encode: {e:?}"))?;
+    let rsp_data = ta.process(&req_data);
+    let envelope = kmr_wire::types::PerformOpResponse::from_slice(&rsp_data)
+        .map_err(|e| format!("cbor response: {e:?} ({} bytes)", rsp_data.len()))?;
+    if envelope.error_code != 0 {
+        return Err(format!("ta error code {}", envelope.error_code));
+    }
+    match envelope.rsp {
+        Some(kmr_wire::PerformOpRsp::DeviceGenerateKey(resp)) => Ok(resp.ret),
+        _other => Err("unexpected response".to_string()),
+    }
+}
+
+/// Self-check for provisioned attestation IDs: a request for the provisioned
+/// brand/serial must succeed, and a request with a bogus brand must be rejected.
+pub fn selftest_attest_ids(keybox_xml: &str) -> Result<(bool, bool), String> {
+    let ids = load_attest_ids().ok_or_else(|| "no attestation ids".to_string())?;
+    if ids.brand.is_empty() {
+        return Err("no brand provisioned".to_string());
+    }
+    let generate = |extra: Vec<KeyParam>| -> bool {
+        let Ok((mut ta, not_after, _magic, _version, _ids)) = build_ta(keybox_xml) else {
+            return false;
+        };
+        let mut params = generate_params(not_after);
+        params.extend(extra);
+        let req = kmr_wire::PerformOpReq::DeviceGenerateKey(kmr_wire::types::GenerateKeyRequest {
+            key_params: params,
+            attestation_key: None,
+        });
+        let Ok(data) = req.into_vec() else { return false };
+        let rsp = ta.process(&data);
+        let Ok(envelope) = kmr_wire::types::PerformOpResponse::from_slice(&rsp) else {
+            return false;
+        };
+        envelope.error_code == 0
+    };
+    let mut good = vec![KeyParam::AttestationIdBrand(ids.brand.clone())];
+    if !ids.serial.is_empty() {
+        good.push(KeyParam::AttestationIdSerial(ids.serial.clone()));
+    }
+    if !ids.model.is_empty() {
+        good.push(KeyParam::AttestationIdModel(ids.model.clone()));
+    }
+    let matched = generate(good);
+    let rejected = !generate(vec![KeyParam::AttestationIdBrand(b"not-the-device".to_vec())]);
+    Ok((matched, rejected))
+}

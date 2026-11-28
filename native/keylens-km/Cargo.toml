@@ -1,0 +1,32 @@
+[package]
+name = "keylens-km"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+publish = false
+
+[lib]
+crate-type = ["staticlib", "rlib"]
+
+[[bin]]
+name = "keylens-km-selftest"
+path = "src/bin/selftest.rs"
+
+[dependencies]
+kmr-ta = { path = "../third_party/keymint/ta" }
+kmr-common = { path = "../third_party/keymint/common" }
+kmr-wire = { path = "../third_party/keymint/wire" }
+kmr-crypto-boring = { path = "../third_party/keymint/boringssl" }
+openssl = "0.10"
+openssl-sys = { version = "0.9.117", features = ["bindgen"] }
+roxmltree = "0.20"
+base64 = "0.22"
+log = "0.4"
+libc = "0.2"
+
+[patch.crates-io]
+kmr-derive = { path = "../third_party/keymint/derive" }
+kmr-common = { path = "../third_party/keymint/common" }
+kmr-crypto-boring = { path = "../third_party/keymint/boringssl" }
+kmr-ta = { path = "../third_party/keymint/ta" }
+kmr-wire = { path = "../third_party/keymint/wire" }

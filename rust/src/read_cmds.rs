@@ -49,12 +49,23 @@ pub fn log(arg: &str) {
     let root = Root::from_env();
     let p = Paths::new(&root);
     let path = std::env::var("KEYLENS_LOG").map(PathBuf::from).unwrap_or_else(|_| p.log.clone());
-    if let Ok(data) = std::fs::read(&path) {
-        let _ = std::io::stdout().write_all(&tail_bytes(&data, n));
-        return;
-    }
-    if let Ok(out) = std::process::Command::new("logcat").args(["-d", "-s", "KeyLens"]).output() {
-        let _ = std::io::stdout().write_all(&tail_bytes(&out.stdout, n));
+    let data = match std::fs::read(&path) {
+        Ok(data) => Ok(data),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            match std::process::Command::new("logcat").args(["-d", "-s", "KeyLens"]).output() {
+                Ok(out) if out.status.success() => Ok(out.stdout),
+                Ok(out) => Err(format!("logcat {}: {}", out.status, String::from_utf8_lossy(&out.stderr).trim())),
+                Err(e) => Err(format!("logcat: {e}")),
+            }
+        }
+        Err(e) => Err(e.to_string()),
+    };
+    match data {
+        Ok(data) => { let _ = std::io::stdout().write_all(&tail_bytes(&data, n)); }
+        Err(e) => {
+            eprintln!("无法读取日志：{e}");
+            std::process::exit(1);
+        }
     }
 }
 

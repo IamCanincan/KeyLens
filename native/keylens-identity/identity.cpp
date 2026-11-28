@@ -1,0 +1,695 @@
+// SPDX-License-Identifier: MIT
+//
+// Scoped identity layer for KeyLens.
+//
+// Loaded by the Zygisk runtime into app processes.  Only the Play DroidGuard
+// process and the Play Store process are kept: the former gets the Build
+// fields and the system properties spoofed, the latter only the Build fields.
+// The values come from /data/adb/keylens/identity.prop, read by the root
+// companion because app processes cannot read /data/adb.
+
+#include <android/log.h>
+#include <fcntl.h>
+#include <linux/futex.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <sys/syscall.h>
+#include <sys/sysmacros.h>
+#include <sys/system_properties.h>
+#include <unistd.h>
+
+#include <algorithm>
+#include <cerrno>
+#include <climits>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <map>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "zygisk.hpp"
+
+#define LOG_TAG "KeyLensIdentity"
+#define LOGI(...) __android_log_print(ANDROID_LOG_INFO, LOG_TAG, __VA_ARGS__)
+#define LOGD(...) __android_log_print(ANDROID_LOG_DEBUG, LOG_TAG, __VA_ARGS__)
+#define LOGW(...) __android_log_print(ANDROID_LOG_WARN, LOG_TAG, __VA_ARGS__)
+
+namespace {
+
+constexpr const char* kConfigPath = "/data/adb/keylens/identity.prop";
+constexpr uint32_t kLongFlag = 1u << 16;
+
+std::string trim(std::string s) {
+  while (!s.empty() && (s.back() == '\r' || s.back() == '\n' || s.back() == ' ')) s.pop_back();
+  size_t i = 0;
+  while (i < s.size() && (s[i] == ' ' || s[i] == '\t')) i++;
+  return s.substr(i);
+}
+
+bool ends_with(const std::string& s, const std::string& suffix) {
+  return s.size() >= suffix.size() && s.compare(s.size() - suffix.size(), suffix.size(), suffix) == 0;
+}
+
+struct Config {
+  std::map<std::string, std::string> values;
+  bool spoof_build = false;
+  bool spoof_props = false;
+  bool spoof_vending_build = false;
+
+  std::string get(const char* key) const {
+    auto it = values.find(key);
+    return it == values.end() ? std::string() : it->second;
+  }
+
+  void set_if_empty(const char* key, const std::string& v) {
+    if (!v.empty() && get(key).empty()) values[key] = v;
+  }
+
+  void parse(const std::string& text) {
+    size_t pos = 0;
+    while (pos <= text.size()) {
+      size_t end = text.find('\n', pos);
+      std::string line = trim(text.substr(pos, end == std::string::npos ? std::string::npos : end - pos));
+      if (!line.empty() && line[0] != '#') {
+        size_t eq = line.find('=');
+        if (eq != std::string::npos) {
+          values[trim(line.substr(0, eq))] = trim(line.substr(eq + 1));
+        }
+      }
+      if (end == std::string::npos) break;
+      pos = end + 1;
+    }
+    spoof_build = get("spoofBuild") == "true";
+    spoof_props = get("spoofProps") == "true";
+    spoof_vending_build = get("spoofVendingBuild") == "true";
+    derive_from_fingerprint();
+  }
+
+  void derive_from_fingerprint() {
+    // brand/product/device:release/id/incremental:type/tags
+    const std::string fp = get("FINGERPRINT");
+    if (fp.empty()) return;
+    size_t a = fp.find('/');
+    size_t b = a == std::string::npos ? std::string::npos : fp.find('/', a + 1);
+    size_t c = b == std::string::npos ? std::string::npos : fp.find(':', b + 1);
+    if (a == std::string::npos || b == std::string::npos || c == std::string::npos) return;
+    std::string brand = fp.substr(0, a);
+    std::string product = fp.substr(a + 1, b - a - 1);
+    std::string device = fp.substr(b + 1, c - b - 1);
+    size_t d = fp.find('/', c + 1);
+    size_t e = d == std::string::npos ? std::string::npos : fp.find('/', d + 1);
+    size_t f = e == std::string::npos ? std::string::npos : fp.find(':', e + 1);
+    if (d == std::string::npos || e == std::string::npos || f == std::string::npos) return;
+    size_t g = fp.find('/', f + 1);
+    if (g == std::string::npos) return;
+    std::string release = fp.substr(c + 1, d - c - 1);
+    std::string id = fp.substr(d + 1, e - d - 1);
+    std::string incremental = fp.substr(e + 1, f - e - 1);
+    std::string type = fp.substr(f + 1, g - f - 1);
+    std::string tags = fp.substr(g + 1);
+
+    set_if_empty("BRAND", brand);
+    set_if_empty("PRODUCT", product);
+    set_if_empty("DEVICE", device);
+    set_if_empty("RELEASE", release);
+    set_if_empty("ID", id);
+    set_if_empty("INCREMENTAL", incremental);
+    set_if_empty("TYPE", type);
+    set_if_empty("TAGS", tags);
+  }
+};
+
+void write_all(int fd, const void* data, size_t len) {
+  const char* p = static_cast<const char*>(data);
+  while (len > 0) {
+    ssize_t n = write(fd, p, len);
+    if (n <= 0) return;
+    p += n;
+    len -= static_cast<size_t>(n);
+  }
+}
+
+bool read_all(int fd, void* data, size_t len) {
+  char* p = static_cast<char*>(data);
+  while (len > 0) {
+    ssize_t n = read(fd, p, len);
+    if (n <= 0) return false;
+    p += n;
+    len -= static_cast<size_t>(n);
+  }
+  return true;
+}
+
+void companion(int fd) {
+  char request = 0;
+  if (read(fd, &request, 1) != 1) {
+    close(fd);
+    return;
+  }
+  std::string data;
+  int file = open(kConfigPath, O_RDONLY | O_CLOEXEC);
+  if (file >= 0) {
+    char buffer[4096];
+    ssize_t n;
+    while ((n = read(file, buffer, sizeof(buffer))) > 0) data.append(buffer, static_cast<size_t>(n));
+    close(file);
+  }
+  uint32_t length = static_cast<uint32_t>(data.size());
+  write_all(fd, &length, sizeof(length));
+  if (length) write_all(fd, data.data(), length);
+  close(fd);
+}
+
+bool load_config(zygisk::Api* api, Config* config) {
+  int fd = api->connectCompanion();
+  if (fd < 0) return false;
+  char request = 'C';
+  write_all(fd, &request, 1);
+  uint32_t length = 0;
+  if (!read_all(fd, &length, sizeof(length)) || length == 0 || length > (1u << 20)) {
+    close(fd);
+    return false;
+  }
+  std::string data(length, '\0');
+  bool ok = read_all(fd, data.data(), length);
+  close(fd);
+  if (!ok) return false;
+  config->parse(data);
+  return !config->values.empty();
+}
+
+std::string jstring_to_string(JNIEnv* env, jstring value) {
+  if (!value) return {};
+  const char* chars = env->GetStringUTFChars(value, nullptr);
+  std::string result = chars ? chars : "";
+  if (chars) env->ReleaseStringUTFChars(value, chars);
+  return result;
+}
+
+void set_string_field(JNIEnv* env, jclass clazz, const char* name, const std::string& value) {
+  if (!clazz || value.empty()) return;
+  jfieldID field = env->GetStaticFieldID(clazz, name, "Ljava/lang/String;");
+  if (!field) {
+    env->ExceptionClear();
+    return;
+  }
+  jstring string = env->NewStringUTF(value.c_str());
+  if (!string) {
+    env->ExceptionClear();
+    return;
+  }
+  env->SetStaticObjectField(clazz, field, string);
+  env->DeleteLocalRef(string);
+  if (env->ExceptionCheck()) env->ExceptionClear();
+}
+
+void spoof_build(JNIEnv* env, const Config& cfg) {
+  jclass build = env->FindClass("android/os/Build");
+  if (!build) {
+    env->ExceptionClear();
+    return;
+  }
+  const std::pair<const char*, const char*> fields[] = {
+      {"BRAND", "BRAND"},         {"DEVICE", "DEVICE"},
+      {"MANUFACTURER", "MANUFACTURER"}, {"MODEL", "MODEL"},
+      {"PRODUCT", "PRODUCT"},     {"FINGERPRINT", "FINGERPRINT"},
+      {"ID", "ID"},               {"INCREMENTAL", "INCREMENTAL"},
+      {"TYPE", "TYPE"},           {"TAGS", "TAGS"},
+  };
+  for (const auto& [field, key] : fields) set_string_field(env, build, field, cfg.get(key));
+  env->DeleteLocalRef(build);
+
+  jclass version = env->FindClass("android/os/Build$VERSION");
+  if (!version) {
+    env->ExceptionClear();
+    return;
+  }
+  set_string_field(env, version, "RELEASE", cfg.get("RELEASE"));
+  set_string_field(env, version, "INCREMENTAL", cfg.get("INCREMENTAL"));
+  set_string_field(env, version, "SECURITY_PATCH", cfg.get("SECURITY_PATCH"));
+  env->DeleteLocalRef(version);
+}
+
+// 属性区虚拟化：把 /dev/__properties__ 的共享映射换成"文件背的私有映射"
+// （MAP_PRIVATE on the real fd），而不是匿名映射——匿名映射会在 /proc/self/maps
+// 里留下一个本该是属性文件的洞，DroidGuard 扫 maps 即可识破。机制移植自 PIF
+// property_virtualizer.cpp：warm-up 先逼 bionic 打开所有惰性区 → 快照 maps →
+// 校验 dev/inode → 私有重映射 → serial dirty/futex 协议写值 → 复核 maps 身份，
+// 任何一步失败都回滚到原映射，绝不把进程留在半补丁状态。
+constexpr uint32_t kPropertyAreaMagic = 0x504f5250;
+constexpr const char* kPropertyDirectory = "/dev/__properties__/";
+
+struct PropertyAreaHeader {
+  uint32_t bytesUsed;
+  uint32_t serial;
+  uint32_t magic;
+  uint32_t version;
+  uint32_t reserved[28];
+};
+static_assert(sizeof(PropertyAreaHeader) == 128);
+
+// bionic prop_info 的前 96B（serial + 92B 内联值）；serial 用裸 uint32_t 以便 __atomic / futex。
+struct InlinePropertyInfo {
+  uint32_t serial;
+  char value[PROP_VALUE_MAX];
+};
+static_assert(sizeof(InlinePropertyInfo) == 96);
+
+struct Mapping {
+  uintptr_t start = 0;
+  uintptr_t end = 0;
+  int prot = 0;
+  std::string path;
+  unsigned devMajor = 0;
+  unsigned devMinor = 0;
+  uint64_t inode = 0;
+  char permLetter = 's';
+  int fd = -1;
+  bool replaced = false;
+};
+
+struct Patch {
+  Mapping* mapping = nullptr;
+  uintptr_t offset = 0;
+  std::string name;
+  std::string value;
+  bool wasLong = false;
+  uintptr_t longOffset = 0;
+  size_t longLen = 0;
+};
+
+struct MapsLine {
+  uintptr_t start = 0;
+  uintptr_t end = 0;
+  uint64_t offset = 0;
+  uint64_t inode = 0;
+  char permissions[5] = {};
+  unsigned devMajor = 0;
+  unsigned devMinor = 0;
+  std::string path;
+};
+
+bool parseMapsLine(const char* line, MapsLine& out) {
+  unsigned long start = 0, end = 0;
+  unsigned long long offset = 0, inode = 0;
+  char permissions[5] = {};
+  char device[32] = {};
+  char path[256] = {};
+  if (sscanf(line, "%lx-%lx %4s %llx %31s %llu %255[^\n]", &start, &end, permissions, &offset,
+             device, &inode, path) != 7) {
+    return false;
+  }
+  std::string pathname(path);
+  const size_t first = pathname.find_first_not_of(' ');
+  if (first == std::string::npos) return false;
+  pathname.erase(0, first);
+  unsigned devMajor = 0, devMinor = 0;
+  if (sscanf(device, "%x:%x", &devMajor, &devMinor) != 2) return false;
+  out.start = start;
+  out.end = end;
+  out.offset = offset;
+  out.inode = inode;
+  std::memcpy(out.permissions, permissions, sizeof(out.permissions));
+  out.devMajor = devMajor;
+  out.devMinor = devMinor;
+  out.path = std::move(pathname);
+  return true;
+}
+
+int protFromPermissions(const char* permissions) {
+  int prot = 0;
+  if (permissions[0] == 'r') prot |= PROT_READ;
+  if (permissions[1] == 'w') prot |= PROT_WRITE;
+  if (permissions[2] == 'x') prot |= PROT_EXEC;
+  return prot;
+}
+
+bool parseMappings(std::vector<Mapping>& mappings) {
+  FILE* maps = fopen("/proc/self/maps", "r");
+  if (!maps) return false;
+  char line[512];
+  while (fgets(line, sizeof(line), maps)) {
+    MapsLine entry = {};
+    if (!parseMapsLine(line, entry) || entry.path.rfind(kPropertyDirectory, 0) != 0) continue;
+    const int prot = protFromPermissions(entry.permissions);
+    if ((prot & PROT_READ) == 0 || entry.start >= entry.end || entry.offset != 0) continue;
+    auto* header = reinterpret_cast<const PropertyAreaHeader*>(entry.start);
+    const size_t length = entry.end - entry.start;
+    if (length < sizeof(*header) || header->magic != kPropertyAreaMagic ||
+        header->bytesUsed < sizeof(*header) || header->bytesUsed > length) {
+      continue;
+    }
+    Mapping m;
+    m.start = entry.start;
+    m.end = entry.end;
+    m.prot = prot;
+    m.path = std::move(entry.path);
+    m.devMajor = entry.devMajor;
+    m.devMinor = entry.devMinor;
+    m.inode = entry.inode;
+    m.permLetter = entry.permissions[3];
+    mappings.push_back(std::move(m));
+  }
+  fclose(maps);
+  return !mappings.empty();
+}
+
+Mapping* mappingFor(std::vector<Mapping>& mappings, const prop_info* info) {
+  const uintptr_t address = reinterpret_cast<uintptr_t>(info);
+  for (auto& m : mappings) {
+    if (address >= m.start && address + sizeof(InlinePropertyInfo) <= m.end) return &m;
+  }
+  return nullptr;
+}
+
+bool preflightOpen(Mapping& m) {
+  m.fd = open(m.path.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+  if (m.fd < 0) {
+    LOGW("prop-virt: cannot open %s: %s", m.path.c_str(), strerror(errno));
+    return false;
+  }
+  struct stat st = {};
+  if (fstat(m.fd, &st) != 0) return false;
+  if (major(st.st_dev) != m.devMajor || minor(st.st_dev) != m.devMinor ||
+      static_cast<uint64_t>(st.st_ino) != m.inode) {
+    LOGW("prop-virt: %s identity mismatch", m.path.c_str());
+    return false;
+  }
+  PropertyAreaHeader header = {};
+  const size_t length = m.end - m.start;
+  const ssize_t rd = pread(m.fd, &header, sizeof(header), 0);
+  if (rd != static_cast<ssize_t>(sizeof(header)) || header.magic != kPropertyAreaMagic ||
+      header.bytesUsed < sizeof(header) || header.bytesUsed > length) {
+    return false;
+  }
+  return true;
+}
+
+bool remapPrivate(Mapping& m) {
+  const size_t length = m.end - m.start;
+  m.replaced = true;
+  void* remapped = mmap(reinterpret_cast<void*>(m.start), length, PROT_READ | PROT_WRITE,
+                        MAP_FIXED | MAP_PRIVATE, m.fd, 0);
+  if (remapped == MAP_FAILED) {
+    LOGW("prop-virt: private remap failed for %s: %s", m.path.c_str(), strerror(errno));
+    return false;
+  }
+  return true;
+}
+
+bool applyOverride(const Mapping& m, const Patch& p) {
+  const size_t length = m.end - m.start;
+  if (p.offset + sizeof(InlinePropertyInfo) > length) return false;
+  auto* info = reinterpret_cast<InlinePropertyInfo*>(m.start + p.offset);
+  // 长值降级为内联时，把旧长值残留清零，否则原字符串仍可在区内存里被取证读出。
+  if (p.wasLong) {
+    const size_t residueStart = p.offset + p.longOffset;
+    if (residueStart < p.offset || p.longLen >= length || residueStart + p.longLen + 1 > length) {
+      return false;
+    }
+    memset(reinterpret_cast<void*>(m.start + residueStart), 0, p.longLen + 1);
+  }
+  const uint32_t len = static_cast<uint32_t>(p.value.size());
+  const uint32_t oldSerial = __atomic_load_n(&info->serial, __ATOMIC_RELAXED);
+  const uint32_t serialDirty = oldSerial | 1U;
+  __atomic_store_n(&info->serial, serialDirty, __ATOMIC_RELAXED);
+  memset(info->value, 0, sizeof(info->value));
+  memcpy(info->value, p.value.c_str(), len + 1);
+  __atomic_thread_fence(__ATOMIC_RELEASE);
+  constexpr uint32_t kCounterMask = 0x00ffffffU & ~kLongFlag;
+  const uint32_t lenFlags = (len << 24) & 0xff000000U;
+  const uint32_t visible = lenFlags | ((serialDirty + 1U) & kCounterMask);
+  __atomic_store_n(&info->serial, visible, __ATOMIC_RELAXED);
+  syscall(SYS_futex, &info->serial, FUTEX_WAKE, INT_MAX, nullptr, nullptr, 0);
+  __atomic_thread_fence(__ATOMIC_RELEASE);
+  const uint32_t hidden = lenFlags | ((serialDirty & ~1U) & kCounterMask);
+  __atomic_store_n(&info->serial, hidden, __ATOMIC_RELAXED);
+  return true;
+}
+
+bool verifyMappingsIdentity(const std::vector<Mapping*>& affected) {
+  FILE* maps = fopen("/proc/self/maps", "r");
+  if (!maps) return false;
+  std::vector<Mapping*> pending = affected;
+  bool ok = true;
+  char line[512];
+  while (!pending.empty() && fgets(line, sizeof(line), maps)) {
+    MapsLine entry = {};
+    if (!parseMapsLine(line, entry)) continue;
+    auto it = std::find_if(pending.begin(), pending.end(),
+                           [&](const Mapping* m) { return m->start == entry.start; });
+    if (it == pending.end()) continue;
+    const Mapping& m = **it;
+    pending.erase(it);
+    const char access[4] = {
+        (m.prot & PROT_READ) != 0 ? 'r' : '-',
+        (m.prot & PROT_WRITE) != 0 ? 'w' : '-',
+        (m.prot & PROT_EXEC) != 0 ? 'x' : '-',
+        '\0',
+    };
+    const bool match = entry.end == m.end && entry.offset == 0 && entry.devMajor == m.devMajor &&
+                       entry.devMinor == m.devMinor && entry.inode == m.inode &&
+                       entry.path == m.path && entry.permissions[3] == 'p' &&
+                       strncmp(entry.permissions, access, 3) == 0;
+    if (!match) {
+      LOGW("prop-virt: maps identity check failed for %s", m.path.c_str());
+      ok = false;
+    }
+  }
+  fclose(maps);
+  if (!pending.empty()) ok = false;
+  return ok;
+}
+
+void rollback(std::vector<Mapping>& mappings) {
+  for (auto& m : mappings) {
+    if (!m.replaced || m.fd < 0) continue;
+    const int flags = MAP_FIXED | (m.permLetter == 's' ? MAP_SHARED : MAP_PRIVATE);
+    void* restored = mmap(reinterpret_cast<void*>(m.start), m.end - m.start, m.prot, flags, m.fd, 0);
+    if (restored != MAP_FAILED) m.replaced = false;
+  }
+}
+
+void cleanupMappings(std::vector<Mapping>& mappings) {
+  for (auto& m : mappings) {
+    if (m.fd >= 0) {
+      close(m.fd);
+      m.fd = -1;
+    }
+  }
+}
+
+void apply_properties(const Config& cfg) {
+  std::vector<std::pair<std::string, std::string>> overrides;
+  auto add = [&](const char* name, const std::string& value) {
+    if (!value.empty() && value.size() < PROP_VALUE_MAX) overrides.emplace_back(name, value);
+  };
+  add("init.svc.adbd", "stopped");
+  add("sys.usb.state", "mtp");
+  add("ro.build.fingerprint", cfg.get("FINGERPRINT"));
+  add("ro.build.id", cfg.get("ID"));
+  add("ro.build.display.id", cfg.get("ID"));
+  add("ro.build.version.incremental", cfg.get("INCREMENTAL"));
+  add("ro.build.version.release", cfg.get("RELEASE"));
+  add("ro.build.type", cfg.get("TYPE"));
+  add("ro.build.tags", cfg.get("TAGS"));
+  add("ro.product.device", cfg.get("DEVICE"));
+  add("ro.product.name", cfg.get("PRODUCT"));
+  add("ro.product.brand", cfg.get("BRAND"));
+  add("ro.product.model", cfg.get("MODEL"));
+  add("ro.product.manufacturer", cfg.get("MANUFACTURER"));
+  add("ro.build.version.security_patch", cfg.get("SECURITY_PATCH"));
+  add("ro.board.first_api_level", cfg.get("DEVICE_INITIAL_SDK_INT"));
+  add("ro.product.first_api_level", cfg.get("DEVICE_INITIAL_SDK_INT"));
+
+  const std::string extra = cfg.get("PROP_OVERRIDES");
+  size_t pos = 0;
+  while (pos < extra.size()) {
+    size_t comma = extra.find(',', pos);
+    std::string item = extra.substr(pos, comma == std::string::npos ? std::string::npos : comma - pos);
+    size_t eq = item.find('=');
+    if (eq != std::string::npos) {
+      add(trim(item.substr(0, eq)).c_str(), trim(item.substr(eq + 1)));
+    }
+    if (comma == std::string::npos) break;
+    pos = comma + 1;
+  }
+  if (overrides.empty()) return;
+
+  // bionic 惰性打开属性区：先 warm-up 逼所有可访问区打开，再快照 maps，
+  // 否则首次枚举时才打开的区不在 maps 里，那些属性会静默漏补丁。
+  __system_property_foreach([](const prop_info*, void*) {}, nullptr);
+
+  std::vector<Mapping> mappings;
+  if (!parseMappings(mappings)) {
+    LOGW("prop-virt: no valid property areas");
+    return;
+  }
+
+  std::vector<Patch> patches;
+  for (const auto& [name, value] : overrides) {
+    if (value.size() >= PROP_VALUE_MAX) continue;
+    const prop_info* info = __system_property_find(name.c_str());
+    if (!info) continue;
+    Mapping* m = mappingFor(mappings, info);
+    if (!m) {
+      LOGW("prop-virt: %s has no owning area", name.c_str());
+      continue;
+    }
+    Patch p;
+    p.mapping = m;
+    p.offset = reinterpret_cast<uintptr_t>(info) - m->start;
+    p.name = name;
+    p.value = value;
+    struct LongCtx {
+      Patch* p;
+      const prop_info* info;
+    } ctx{&p, info};
+    __system_property_read_callback(
+        info,
+        [](void* cookie, const char*, const char* val, uint32_t serial) {
+          auto* c = static_cast<LongCtx*>(cookie);
+          if ((serial & kLongFlag) != 0) {
+            const uintptr_t infoAddr = reinterpret_cast<uintptr_t>(c->info);
+            const uintptr_t valueAddr = reinterpret_cast<uintptr_t>(val);
+            if (valueAddr >= infoAddr + sizeof(InlinePropertyInfo)) {
+              c->p->wasLong = true;
+              c->p->longOffset = valueAddr - infoAddr;
+              c->p->longLen = strlen(val);
+            }
+          }
+        },
+        &ctx);
+    patches.push_back(std::move(p));
+  }
+  if (patches.empty()) {
+    LOGW("prop-virt: no overrides resolved to an area");
+    return;
+  }
+
+  std::vector<Mapping*> affected;
+  for (const auto& p : patches) {
+    if (std::find(affected.begin(), affected.end(), p.mapping) == affected.end()) {
+      affected.push_back(p.mapping);
+    }
+  }
+
+  for (Mapping* m : affected) {
+    if (!preflightOpen(*m)) {
+      cleanupMappings(mappings);
+      return;
+    }
+  }
+  for (Mapping* m : affected) {
+    if (!remapPrivate(*m)) {
+      rollback(mappings);
+      cleanupMappings(mappings);
+      return;
+    }
+  }
+  for (const auto& p : patches) {
+    if (!applyOverride(*p.mapping, p)) {
+      LOGW("prop-virt: cannot patch %s", p.name.c_str());
+      rollback(mappings);
+      cleanupMappings(mappings);
+      return;
+    }
+  }
+  for (Mapping* m : affected) {
+    if (mprotect(reinterpret_cast<void*>(m->start), m->end - m->start, m->prot) != 0) {
+      rollback(mappings);
+      cleanupMappings(mappings);
+      return;
+    }
+  }
+  for (const auto& p : patches) {
+    char check[PROP_VALUE_MAX] = {};
+    __system_property_get(p.name.c_str(), check);
+    if (p.value != check) {
+      LOGW("prop-virt: verify failed for %s (still %s)", p.name.c_str(), check);
+      rollback(mappings);
+      cleanupMappings(mappings);
+      return;
+    }
+  }
+  if (!verifyMappingsIdentity(affected)) {
+    rollback(mappings);
+    cleanupMappings(mappings);
+    return;
+  }
+  cleanupMappings(mappings);
+
+  LOGI("identity: brand=%s model=%s manufacturer=%s release=%s first_api=%s",
+       cfg.get("BRAND").c_str(), cfg.get("MODEL").c_str(), cfg.get("MANUFACTURER").c_str(),
+       cfg.get("RELEASE").c_str(), cfg.get("DEVICE_INITIAL_SDK_INT").c_str());
+  LOGI("prop-virt: patched %zu props across %zu areas (file-backed private remap)", patches.size(),
+       affected.size());
+}
+
+class KeyLensIdentity : public zygisk::ModuleBase {
+ public:
+  void onLoad(zygisk::Api* api, JNIEnv* env) override {
+    api_ = api;
+    env_ = env;
+  }
+
+  void preAppSpecialize(zygisk::AppSpecializeArgs* args) override {
+    loaded_ = false;
+    unstable_ = false;
+    vending_ = false;
+    config_ = {};
+    if (!args) {
+      api_->setOption(zygisk::DLCLOSE_MODULE_LIBRARY);
+      return;
+    }
+    const std::string dir = jstring_to_string(env_, args->app_data_dir);
+    const std::string name = jstring_to_string(env_, args->nice_name);
+    const bool gms = ends_with(dir, "/com.google.android.gms") ||
+                     ends_with(dir, "/com.android.vending");
+    if (!gms) {
+      api_->setOption(zygisk::DLCLOSE_MODULE_LIBRARY);
+      return;
+    }
+    api_->setOption(zygisk::FORCE_DENYLIST_UNMOUNT);
+
+    unstable_ = name == "com.google.android.gms.unstable";
+    vending_ = name == "com.android.vending";
+    if (!unstable_ && !vending_) {
+      api_->setOption(zygisk::DLCLOSE_MODULE_LIBRARY);
+      return;
+    }
+    if (!load_config(api_, &config_)) {
+      LOGW("identity config unavailable for %s", name.c_str());
+      api_->setOption(zygisk::DLCLOSE_MODULE_LIBRARY);
+      return;
+    }
+    loaded_ = true;
+    if (unstable_ && config_.spoof_props) apply_properties(config_);
+  }
+
+  void postAppSpecialize(const zygisk::AppSpecializeArgs*) override {
+    if (!loaded_) return;
+    if (unstable_ && config_.spoof_build) {
+      spoof_build(env_, config_);
+      LOGD("Build spoofed for DroidGuard");
+    } else if (vending_ && config_.spoof_vending_build) {
+      spoof_build(env_, config_);
+      LOGD("Build spoofed for Play Store");
+    }
+  }
+
+ private:
+  zygisk::Api* api_ = nullptr;
+  JNIEnv* env_ = nullptr;
+  Config config_;
+  bool loaded_ = false;
+  bool unstable_ = false;
+  bool vending_ = false;
+};
+
+}  // namespace
+
+REGISTER_ZYGISK_MODULE(KeyLensIdentity)
+REGISTER_ZYGISK_COMPANION(companion)

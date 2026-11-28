@@ -42,3 +42,14 @@ rust/target/
 # å‘å¸ƒåŒ…é‡Œä¸´æ—¶æ”¾äºŒè¿›åˆ¶/æ‰“åŒ…ç›®å½•ï¼Œä¸å…¥åº“ï¼ˆCI çš„ keylens-module-aarch64 æ‰å¸¦ï¼‰
 module/bin/
 stage/
+
+# è½¯ä»¶ KeyMint / AOSP keymint çš„æ„å»ºäº§ç‰©
+native/keylens-km/target/
+native/third_party/keymint/target/
+native/out/
+
+# »á»°µ¼³öÓëÁÙÊ±Ì¨¼Ü£¨Ìå»ı´ó£¬²»Èë¿â£©
+/È·ÈÏÈÎÎñÍê³É×´Ì¬_*.md
+/ÊµÏÖÍêÕû·½°¸_*.md
+/¼ÌĞøÓÅ»¯_*.md
+

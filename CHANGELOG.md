@@ -2,6 +2,49 @@
 
 ---
 
+### 4.0.0 - 未发布
+
+#### 架构
+
+* **从「三家统一控制台」改为自托管软件 KeyMint**：模块把 AOSP `kmr-ta` 嵌进 keystore2，
+  目标 UID（含 isolated 90000–99999）的证明走软件 TA，其他调用转发真 TEE；名单、身份、
+  keybox、属性、审计、体检全部收进一个 WebUI。
+
+#### 运行诊断与构建
+
+* 主页区分 Keystore 服务未运行、未注入和状态读取失败。读取失败时标记上次记录并提供重试。
+* 显式关闭属性伪装后，属性差异不再单独触发状态告警。
+* CI 检查 v4 脚本并构建 WebUI。模块打包完成后才替换 ZIP，支持使用 Python 打包。
+
+#### 新增（证词保真批次）
+
+* **keybox 热换与开机选择**：WebUI 成功导入/启用后持久化选择；开机优先采用仍有效的选择，
+  过期或文件缺失时回落到池内到期最晚的一份。首次启用被 hook 拒绝时清理候选文件，
+  替换失败时还原旧文件；开机和 WebUI 都用临时 inode + rename 发布，避免读取半份 XML。
+* **证词记录版本跟随设备**：从 `/vendor/etc/vintf/manifest/*keymint*.xml` 读 KeyMint HAL
+  大版本，写进 `.kl-hal-info` 的 `attest_version`；TA 不再固定 v2。读不到就沿用 200。
+* **设备标识进证词**：`.kl-attest-ids` 写入 brand/device/product（与 zygisk 伪装的
+  `ro.product.*` 同源，取自身份指纹）、manufacturer/model（身份）、serial/IMEI（真机
+  bootconfig）。TA 作为 `RetrieveAttestationIds` 提供；请求值与配置不符会被拒，
+  未采集到的字段（如本机没有 MEID）保持原来的回显行为。
+* **HAL 信息热重载**：inotify 现在同时监听 `.kl-hal-info` / `.kl-attest-ids`，
+  身份保存后重建 TA，补丁级别/证词版本/设备标识立即生效，不用重启 keystore2。
+  `.kl-status` 增加 `attest_version`，体检据此核对库与文件的版本是否一致。
+* **体检从 18 项扩到 21 项**：新增「证词版本」（版本 + 系统补丁）、「设备标识」（项数）、
+  「标识校验」（匹配请求通过 + 伪造品牌被拒）、「旧链」（换 keybox 后只有旧出证的应用数，
+  点名需要重建密钥的 App）。
+* **单一入口补漏**：删掉只存在于 shell 的 `sync` / `excluded`；WebUI 契约闸门新增反向检查，
+  `webui.sh` 顶层分派的每条命令都必须写进契约，并带「插入 stray 命令必须红」的变异。
+* keybox 池页增加「启用下一份」；README 重写为自托管说明与已知边界。
+
+#### 实测
+
+* 真机（XQ-DQ72 / Android 17）：`.kl-hal-info` = `attest_version=200`，`.kl-attest-ids`
+  7 项（含序列号），hook 日志 `attestation v200`；重写 HAL 文件后日志出现
+  `ta reload rc=0 ... attest_version=200` / `attest info reloaded`。
+* `keylens-km-selftest`：链 5 张、Google 根、`ids_match=ok`、`ids_reject=ok`。
+* 体检 21 项 `bad=0`；本地全套自检 + WebUI 闸门全绿。
+
 ### 3.0.7 - 2026-11-05
 
 #### 新增

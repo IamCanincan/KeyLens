@@ -10,7 +10,7 @@
  * 目录与 .sh / awk / update-binary 给 0755，其余 0644 —— 有总比没有稳。
  *
  * 跑法：node tools/build-zip.mjs            输出 KeyLens-<version>.zip 到仓库根
- *       node tools/build-zip.mjs --check    只验现有包（正斜杠 + 必备文件 + 权限）
+ *       node tools/build-zip.mjs --check    只验现有包（正斜杠 + 必备文件 + 权限 + CRC）
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -69,7 +69,6 @@ const SOURCED = sourcedLibs();
 const BIN_REL = 'bin/keylens';
 const BIN_SRC = path.join(repo, 'rust', 'target', 'aarch64-unknown-linux-musl', 'release', 'keylens');   // 与 CI 的发布产物同族（静态，NEEDED=0）
 const REQUIRED_ALL = [...REQUIRED, BIN_REL];
-const MISSING_FROM_LIST = SOURCED.filter(s => !REQUIRED.includes(s));
 
 const execy = (rel) => /\.sh$|\.awk$|update-binary$|updater-script$/.test(rel) || /(^|\/)keylens$/.test(rel) || rel.endsWith('/');
 /* 运行时才生成、不该进包的两处：
@@ -129,7 +128,6 @@ function build(entries) {
     ch.writeUInt16LE(method, 10); ch.writeUInt16LE(0, 12); ch.writeUInt16LE(0, 14);
     ch.writeUInt32LE(crc, 16); ch.writeUInt32LE(payload.length, 20); ch.writeUInt32LE(data.length, 24);
     ch.writeUInt16LE(nameBuf.length, 28);
-    ch.writeUInt32LE(0, 38);
     ch.writeUInt32LE((mode << 16) >>> 0, 38);   // external attrs：unix 权限
     /* 相对偏移必须写：漏了它每个条目都指向 0，unzip 会报
        `mismatching "local" filename` —— 包看着能列，实际解坏。 */
@@ -146,38 +144,87 @@ function build(entries) {
   return Buffer.concat([...chunks, cd, eocd]);
 }
 
-/* ---- --check：验一个现有包 ---- */
+/* ZIP APPNOTE §4.3：从目录结束记录定位中央目录，再按条目偏移核对本地头与数据。 */
 function inspect(buf) {
-  const out = [];
-  let i = 0;
-  while ((i = buf.indexOf(Buffer.from([0x50, 0x4b, 0x01, 0x02]), i)) >= 0) {
-    const ext = buf.readUInt32LE(i + 38);
-    const namelen = buf.readUInt16LE(i + 28);
-    const uncomp = buf.readUInt32LE(i + 24);
-    const name = buf.slice(i + 46, i + 46 + namelen).toString('utf8');
-    // 中央目录：偏移 4 是版本号（30），偏移 5 才是"做包的系统"（3=UNIX）—— 读错过一次
-    out.push({ name, mode: (ext >>> 16) & 0xffff, madeby: buf[i + 5], uncomp });
-    i += 4;
+  const u16 = at => buf.readUInt16LE(at);
+  const u32 = at => buf.readUInt32LE(at);
+  let end = buf.length - 22;
+  const earliestEnd = Math.max(0, end - 0xffff);
+  while (end >= earliestEnd && (u32(end) !== 0x06054b50 || end + 22 + u16(end + 20) !== buf.length)) end--;
+  if (end < earliestEnd) throw new Error('缺少完整的 ZIP 中央目录结束记录');
+
+  const count = u16(end + 10);
+  const centralStart = u32(end + 16);
+  if (u16(end + 4) !== 0 || u16(end + 6) !== 0 || u16(end + 8) !== count
+      || centralStart + u32(end + 12) !== end) {
+    throw new Error('ZIP 中央目录偏移、大小或磁盘编号无效');
   }
-  return out;
+
+  const entries = [];
+  let pos = centralStart;
+  for (let index = 0; index < count; index++) {
+    if (pos + 46 > end || u32(pos) !== 0x02014b50) throw new Error(`中央目录第 ${index + 1} 项无效`);
+    const nameLength = u16(pos + 28);
+    const next = pos + 46 + nameLength + u16(pos + 30) + u16(pos + 32);
+    if (next > end || u16(pos + 34) !== 0 || nameLength === 0) throw new Error(`中央目录第 ${index + 1} 项越界`);
+
+    const nameBytes = buf.subarray(pos + 46, pos + 46 + nameLength);
+    const name = nameBytes.toString('utf8');
+    const flags = u16(pos + 8);
+    const method = u16(pos + 10);
+    const crc = u32(pos + 16);
+    const compressed = u32(pos + 20);
+    const uncomp = u32(pos + 24);
+    const local = u32(pos + 42);
+    if ((flags & 1) || (method !== 0 && method !== 8)) throw new Error(`${name} 使用了不支持的 ZIP 压缩或加密格式`);
+    if (local + 30 > centralStart || u32(local) !== 0x04034b50) throw new Error(`${name} 的本地文件头无效`);
+    const localNameEnd = local + 30 + u16(local + 26);
+    const dataStart = localNameEnd + u16(local + 28);
+    if (dataStart + compressed > centralStart || !buf.subarray(local + 30, localNameEnd).equals(nameBytes)
+        || u16(local + 6) !== flags || u16(local + 8) !== method) {
+      throw new Error(`${name} 的本地文件头与中央目录不一致`);
+    }
+    if (!(flags & 8) && (u32(local + 14) !== crc || u32(local + 18) !== compressed || u32(local + 22) !== uncomp)) {
+      throw new Error(`${name} 的本地文件头大小或 CRC 不一致`);
+    }
+
+    const payload = buf.subarray(dataStart, dataStart + compressed);
+    let data;
+    try {
+      data = method === 0 ? payload : zlib.inflateRawSync(payload, { maxOutputLength: Math.max(1, uncomp) });
+    } catch (error) {
+      throw new Error(`${name} 解压失败：${error.message}`);
+    }
+    if (data.length !== uncomp || (crc32(data) >>> 0) !== crc) throw new Error(`${name} 的解压大小或 CRC 不一致`);
+    entries.push({ name, mode: u32(pos + 38) >>> 16, madeby: buf[pos + 5], uncomp });
+    pos = next;
+  }
+  if (pos !== end) throw new Error('ZIP 中央目录的条目数与大小不一致');
+  return entries;
 }
 
 if (CHECK) {
-  if (!fs.existsSync(TARGET)) { console.log('✗ 找不到包 ' + TARGET); process.exit(1); }
-  const list = inspect(fs.readFileSync(TARGET));
+  let list;
+  try {
+    list = inspect(fs.readFileSync(TARGET));
+  } catch (error) {
+    console.error(`✗ ${path.relative(repo, TARGET)}：${error.message}`);
+    process.exit(1);
+  }
   let bad = 0;
   const chk = (n, ok, d) => { if (!ok) bad++; console.log(`${ok ? 'ok  ' : '✗   '} ${n}${d ? '  — ' + d : ''}`); };
   chk('条目数 > 0', list.length > 0, list.length + ' 条');
   const bs = list.filter(e => e.name.includes('\\'));
   chk('没有反斜杠条目名（busybox unzip 会摊平目录树）', bs.length === 0, bs.slice(0, 3).map(e => e.name).join(' '));
   const names = new Set(list.map(e => e.name));
+  chk('条目名无重复', names.size === list.length, '');
   const want = [...new Set([...REQUIRED_ALL, ...SOURCED])];   // 含 bin/keylens：没二进制的包装上就是死的
   const miss = want.filter(r => !names.has(r));
   chk('装机必需文件齐（手抄表 + 从代码推出的 source 清单）', miss.length === 0, miss.join(' '));
   chk('代码里 source 的库文件都在必需表里（漏一项就会在这里现形）',
     SOURCED.every(s => names.has(s)), '推出 ' + SOURCED.length + ' 项：' + SOURCED.join(' '));
-  const noexec = list.filter(e => /\.sh$|\.awk$|update-binary$/.test(e.name) && !((e.mode & 0o111))).map(e => e.name);
-  chk('脚本都带可执行位', noexec.length === 0, noexec.slice(0, 3).join(' '));
+  const noexec = list.filter(e => execy(e.name) && !(e.mode & 0o111)).map(e => e.name);
+  chk('目录、脚本和二进制都带可执行位', noexec.length === 0, noexec.slice(0, 3).join(' '));
   chk('made-by 是 UNIX', list.every(e => e.madeby === 0x03), 'first=' + (list[0] || {}).madeby);
   const idx = list.find(e => e.name === 'webroot/index.html');
   chk('界面产物在包里且不是空的', !!idx && idx.uncomp > 400000, idx ? (idx.uncomp / 1024).toFixed(0) + ' KB' : '缺');
@@ -210,4 +257,4 @@ if (dupBin !== 1 || leaked.length) {
 }
 const buf = build(entries);
 fs.writeFileSync(TARGET, buf);
-console.log(`已打包 ${path.relative(repo, TARGET)}：${(buf.length / 1024).toFixed(1)} KB，${entries.length} 个条目（正斜杠 + unix 权限）`);
+console.log(`已打包 ${path.relative(repo, TARGET)}：${(buf.length / 1024).toFixed(1)} KB，${entries.length} 个条目（正斜杠 + unix 权限 + CRC）`);
