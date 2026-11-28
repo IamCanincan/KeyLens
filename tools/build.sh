@@ -68,6 +68,8 @@ for so in libkeylens.so libkeylens_identity.so; do
     cp -f "native/out/$so" "$MOD/lib/$so"
 done
 cp -f native/webui/dist/index.html "$MOD/webroot/index.html"
+# 身份目录：随包发一份，界面先试远端再读本地，离线也能选机型
+[ -f identities.json ] && cp -f identities.json "$MOD/webroot/identities.json"
 mkdir -p "$MOD/zygisk"
 cp -f native/out/libkeylens_identity.so "$MOD/zygisk/arm64-v8a.so"
 chmod 0755 "$MOD/bin/"* "$MOD"/*.sh

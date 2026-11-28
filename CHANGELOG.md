@@ -104,6 +104,8 @@
 * 身份目录经代理重拉：`tools/fetch-identity.cjs` 取 Pixel Canary 目录（21 条，全部 `2026-11-05`）
   并重写 `module/identity.prop`（Pixel 10 / frankel）。拉取加了 HTTP/1.1、三次进程级重试、
   安全公告页整轮只拉一次；少于 8 条时直接失败、不覆盖已有目录。
+  `identities.json` 现在入库并随包发到 `webroot/`，界面先试远端、再读本地，离线也能选机型
+  （此前 `.gitignore` 把它挡在库外，远端 URL 实际 404）。
 
 #### 已知
 

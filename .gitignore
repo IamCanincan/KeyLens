@@ -12,7 +12,6 @@ module/webroot/icons/
 
 # local scratch
 _harness/
-identities.json
 /test
 /*_2026-*.md
 
