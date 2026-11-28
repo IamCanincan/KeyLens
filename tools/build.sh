@@ -31,6 +31,11 @@ export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_RUSTFLAGS="-C linker=rust-lld -C 
 cargo build --release --target "$TARGET" --manifest-path core/Cargo.toml --quiet
 CORE="core/target/$TARGET/release/keylens-core"
 
+if [ -z "${KL_SKIP_TESTS:-}" ]; then
+    echo "== core 单测（含界面契约对拍）"
+    cargo test --manifest-path core/Cargo.toml --quiet
+fi
+
 echo "== WebUI"
 $NODE native/webui/build.mjs
 

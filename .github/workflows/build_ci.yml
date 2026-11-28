@@ -1,154 +1,64 @@
-name: Build CI Module
+name: v5 checks
 
 on:
   push:
     branches: [ "main" ]
     paths:
-      - 'native/**'
-      - 'rust/**'
-      - 'identities.json'
-      - 'module/**' # 命令层与上机界面（webui/src 的产物就落在这里）
-      - 'webui/**'  # 界面源码：改了源码却没重新构建，产物自检要能响
-      - 'tools/**'  # 构建、部署与闸门脚本
-      - 'tests/**'  # 自检套本身
-      - 'README.md' # 残留闸与升级说明扫描 README/CHANGELOG/update.json
-      - 'CHANGELOG.md'
-      - 'update.json'
-      - 'docs/HANDOFF.md'
-      - 'LICENSE'
-      - 'THIRD_PARTY_NOTICES.md'
-      - '.github/**' # 工作流自身
-  pull_request:
-    branches: [ "main" ]
-    paths:
-      - 'native/**'
-      - 'rust/**'
-      - 'identities.json'
+      - 'core/**'
       - 'module/**'
-      - 'webui/**'
+      - 'native/**'
+      - 'schema/**'
       - 'tools/**'
       - 'tests/**'
-      - 'README.md'
-      - 'CHANGELOG.md'
-      - 'update.json'
-      - 'docs/HANDOFF.md'
-      - 'LICENSE'
-      - 'THIRD_PARTY_NOTICES.md'
+      - 'docs/v5/**'
       - '.github/**'
-  workflow_dispatch: # 触发条件：允许手动触发工作流
+  pull_request:
+    branches: [ "main" ]
+  workflow_dispatch:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  self-tests:
+  checks:
+    name: core + 界面 + 契约
     runs-on: ubuntu-latest
-
     steps:
-      - name: Check out code
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
-      - name: Set up Node.js
-        id: node
-        uses: actions/setup-node@v7
+      - uses: actions/setup-node@v4
         with:
           node-version: '24'
-          cache: npm
-          cache-dependency-path: tools/md3e-build/package-lock.json
 
-      - name: Shell self-tests（tests/*.sh 全跑）
-        run: sh tools/run-checks.sh shell
-
-      - name: Static gates（界面源码与命令层对账）
-        if: ${{ !cancelled() && steps.node.outcome == 'success' }}
-        run: sh tools/run-checks.sh static
-
-      - name: Install WebUI build dependencies
-        if: ${{ !cancelled() && steps.node.outcome == 'success' }}
-        id: webui-deps
-        run: npm ci --prefix tools/md3e-build
-
-      - name: Verify committed legacy WebUI bundle
-        if: ${{ !cancelled() && steps.webui-deps.outcome == 'success' }}
-        run: node tools/md3e-build/build.mjs --check-shipped
-
-      - name: Build v4 WebUI and check native shell syntax
-        if: ${{ !cancelled() && steps.webui-deps.outcome == 'success' }}
+      - name: Rust
         run: |
-          for script in native/*.sh native/automation/*.sh; do
-            sh -n "$script" || exit 1
-          done
-          node native/webui/build.mjs
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          cargo --version
 
-  # ── 打包：语法检查 + 版本号注入 + 上传 Artifact ─────────────────────────
-  build:
-    name: Package legacy v3 module
-    needs: self-tests
-    runs-on: ubuntu-latest
-    
-    steps:
-      - name: Check out code
-        uses: actions/checkout@v4
+      - name: schema 与生成物一致
+        run: node tools/gen.mjs --check
 
-      - name: Shell Syntax Check
-        # 语法检查：入口脚本与库文件全部过一遍 sh -n，避免语法错误打进刷机包
+      # 单测里含界面契约对拍：界面 call('x') 必须都在注册表、EXPECT_API 必须等于 API。
+      - name: core 单测 + 契约对拍
+        run: cargo test --manifest-path core/Cargo.toml
+
+      - name: 脚本语法
         run: |
           fail=0
-          for f in module/*.sh module/lib/*.sh module/backends/*.sh \
-                   module/META-INF/com/google/android/update-binary; do
-            [ -f "$f" ] || continue
-            if sh -n "$f"; then
-              echo "OK   $f"
-            else
-              echo "FAIL $f"
-              fail=1
-            fi
+          for f in module/*.sh native/*.sh tools/*.sh; do
+            sh -n "$f" || { echo "FAIL $f"; fail=1; }
           done
           exit $fail
 
-      - name: Dynamic Properties Injection
-        id: version_info
+      - name: 构建 WebUI
         run: |
-          export TZ="Asia/Shanghai"
-          TIME_SUFFIX=$(date +'%Y%m%d%H%M%S')
-          NEW_VERSION_CODE=$(date +'%Y%m%d%H%M%S')
+          npm ci --prefix tools/md3e-build
+          node native/webui/build.mjs
+          test -s native/webui/dist/index.html
 
-          PROP_FILE="module/module.prop"
-
-          # 提取并清理 module.prop 中的 id 与 version 字段
-          MOD_ID=$(grep '^id=' "$PROP_FILE" | cut -d= -f2 | tr -d '\r ')
-          ORIGINAL_VERSION=$(grep '^version=' "$PROP_FILE" | cut -d= -f2 | tr -d '\r ')
-          
-          NEW_VERSION="${ORIGINAL_VERSION}-${TIME_SUFFIX}-ci"
-
-          echo "=========================================="
-          echo "原始版本名: $ORIGINAL_VERSION"
-          echo "注入版本名: $NEW_VERSION"
-          echo "注入版本号: $NEW_VERSION_CODE"
-          echo "=========================================="
-
-          # 配置 version 属性：字段存在则替换，不存在则追加
-          if grep -q '^version=' "$PROP_FILE"; then
-            sed -i "s/^version=.*/version=${NEW_VERSION}/" "$PROP_FILE"
-          else
-            echo "version=${NEW_VERSION}" >> "$PROP_FILE"
-          fi
-
-          # 配置 versionCode 属性：字段存在则替换，不存在则追加
-          if grep -q '^versionCode=' "$PROP_FILE"; then
-            sed -i "s/^versionCode=.*/versionCode=${NEW_VERSION_CODE}/" "$PROP_FILE"
-          fi
-
-          # 将输出写入步骤变量，供后续步骤引用
-          echo "version=${NEW_VERSION}" >> $GITHUB_OUTPUT
-          echo "mod_id=${MOD_ID}" >> $GITHUB_OUTPUT
-
-      - name: Upload Artifact
-        uses: actions/upload-artifact@v4
-        with:
-          # 设置 Artifact 名称，网页端下载时将作为自动生成的压缩包文件名
-          name: legacy-v3-${{ steps.version_info.outputs.mod_id }}-${{ steps.version_info.outputs.version }}
-          # 指定上传目标为整个目录，GitHub 会将其内部文件结构直接映射至归档文件的根目录
-          path: module/
-          retention-days: 30
+      - name: 兼容层自检（真机夹具）
+        run: |
+          node tools/compat-test.mjs
+          node tools/ui-selftest.mjs

@@ -11,10 +11,16 @@
 set -eu
 
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+REPO=$(CDPATH= cd -- "$HERE/.." && pwd)
 NDK_HOME=${NDK_HOME:-/opt/android-ndk/android-ndk-r27d}
 BSSL_INCLUDE=${BSSL_INCLUDE:-$HERE/third_party/boringssl/include}
-LIBCLANG_PATH=${LIBCLANG_PATH:-/usr/lib/llvm-19/lib}
-CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-/home/Can/target/keylens-km-repo}
+if [ -z "${LIBCLANG_PATH:-}" ]; then
+  for d in /usr/lib/llvm-*/lib; do
+    [ -f "$d/libclang.so" ] || [ -f "$d"/libclang-*.so ] && { LIBCLANG_PATH="$d"; break; }
+  done
+  LIBCLANG_PATH=${LIBCLANG_PATH:-/usr/lib/llvm-19/lib}
+fi
+CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-$REPO/build/native-target}
 
 export ANDROID_NDK_HOME="$NDK_HOME"
 export CARGO_TARGET_DIR LIBCLANG_PATH

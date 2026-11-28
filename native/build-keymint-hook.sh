@@ -6,11 +6,15 @@
 set -eu
 
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+REPO=$(CDPATH= cd -- "$HERE/.." && pwd)
 NDK=${NDK_HOME:-/opt/android-ndk/android-ndk-r27d}
 CXX="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android31-clang++"
 BINDER="$HERE/third_party/frameworks-native/libs/binder/ndk"
-AIDL_GEN="$HERE/out/aidl-gen"
-RUST_A="${CARGO_TARGET_DIR:-/home/Can/target/keylens-km-repo}/aarch64-linux-android/release/libkeylens_km.a"
+# aidl-gen 入库在 native/aidl-gen；旧的工作树里也可能只有 native/out/aidl-gen。
+AIDL_GEN=${AIDL_GEN:-$HERE/aidl-gen}
+[ -d "$AIDL_GEN/include" ] || AIDL_GEN="$HERE/out/aidl-gen"
+RUST_A=${RUST_A:-$REPO/build/native-target/aarch64-linux-android/release/libkeylens_km.a}
+[ -f "$RUST_A" ] || RUST_A=/home/Can/target/keylens-km-repo/aarch64-linux-android/release/libkeylens_km.a
 
 [ -d "$AIDL_GEN/include" ] || { echo "missing $AIDL_GEN/include (generate AIDL first)" >&2; exit 1; }
 [ -f "$RUST_A" ] || { echo "missing Rust staticlib $RUST_A (run build-software-km.sh)" >&2; exit 1; }

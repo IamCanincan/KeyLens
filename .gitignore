@@ -1,66 +1,20 @@
-# ============================================================
-# KeyLens .gitignore
-#
-# 说明：本仓库是纯 shell 模块，只忽略构建产物与编辑器临时文件。
-#       注意：不要忽略 module/META-INF/ —— 它是刷机包必需的目录。
-# ============================================================
-
-# ---------------------- 构建产物 ----------------------
+# build output
 *.zip
-*.md5
-
-# ---------------------- 编辑器 / 系统临时文件 ----------------------
-.DS_Store
-Thumbs.db
-desktop.ini
-*.swp
-*.swo
-*~
-*.tmp
-*.bak
-*.orig
-*.rej
-
-# ---------------------- IDE ----------------------
-.idea/
-.vscode/
-*.iml
-
-# ---------------------- 本地日志副本 ----------------------
-# 模块实际把日志写到 /data/adb/keylens.log，这里只防误提交到仓库
 *.log
-
-# 界面源码的构建中间物（产物是 module/webroot/index.html）
 webui/dist/
-
-# 运行时由 webui.sh icons 写进 webroot/icons/（不是源码；设备上才有）
 module/webroot/icons/
-
-# Rust 构建产物（仓库不存，CI 才带）
 rust/target/
-
-# 发布包里临时放二进制/打包目录，不入库（CI 的 keylens-module-aarch64 才带）
 module/bin/
 stage/
-
-# 软件 KeyMint / AOSP keymint 的构建产物
+native/out/
+core/target/
+dist/
+build/
 native/keylens-km/target/
 native/third_party/keymint/target/
-native/out/
 
-# �Ự��������ʱ̨�ܣ�����󣬲���⣩
-/ȷ���������״̬_*.md
-/ʵ����������_*.md
-/�����Ż�_*.md
-
-core/target/
-
-# v5 build output / local scratch
-dist/
+# local scratch
 _harness/
 identities.json
 /test
-/ȷ���������״̬_*.md
-/ʵ����������_*.md
-/�����Ż�_*.md
 /*_2026-*.md
