@@ -229,11 +229,13 @@ v5 判定顺序（`route.cpp`，纯函数，主机可单测）：
 | --- | --- | --- |
 | P0 单树 + schema + 构建 | 完成 | `module/` 单树、`tools/build.sh` 一条命令出包、ZIP/ELF 校验 |
 | 遗留树收口 | 完成 | `rust/`、`webui/`、`native/automation/`、61 套 v3 套件、两条 v3 workflow 已删除；单树只剩 `module/ core/ native/ native/webui/ schema/ tools/ tests/fixtures/` |
-| P1 35 条命令 Rust 化 | 完成 | `cargo test` 34 项（含界面契约对拍）；`tools/compat-test.mjs` 14 读 + 8 写；真机 21 项体检 bad=0 |
+| P1 35 条命令 Rust 化 | 完成 | `cargo test` 38 项（含界面契约对拍）；`tools/compat-test.mjs` 14 读 + 8 写；真机 21 项体检 bad=0 |
 | 运行时接线 | 完成 | `boot early/late`、lib 同步、注入、watch 守护、固定目标自愈 |
+| 构建 / 发布链 | 完成 | `tools/build.sh` 单入口（含原生层，可复现：两次构建 ZIP sha256 相同）；`tools/release.ps1` 构建→装机→验收一条命令；CI 两条 job（core+界面、native） |
+| 证词 ROT | 完成 | 优先 keybox 叶证书的 attestation 扩展（`.kl-rot`），缺失回落 seed；真机那份 keybox 无扩展，`rot_present=false` |
 | 界面过渡 | 进行中 | `native/webui/src/compat.js` 把 JSON 翻成 v4 kv/TSV；`EXPECT_API=5`；写命令布尔已按 v4 发 0/1 |
 | 真机三绿 | 部分 | 开机选箱已自动切到 Google 根（`Key Attestation CA1`，selftest `google_root=yes / chain_certs=5`）；体检 bad=0；STRONG 实测待解锁跑 Play Integrity |
-| P2 原生深水区 | 进行中 | 已完成：认证绑定密钥 fail-closed、keybox 池去重/过期锁/摘要修错、看门狗自愈与 keystore2 重启重注入实测；待做：chars 持久化、多模块 GOT、HAL 版本门禁、AIDL relay |
+| P2 原生深水区 | 进行中 | 已完成：认证绑定密钥 fail-closed、keybox 池去重/过期锁/摘要修错、看门狗自愈与 keystore2 重启重注入实测、证词 ROT 跟 keybox 走；待做：多模块 GOT（现在只补 keystore2 主可执行文件）、HAL 版本门禁 + 未知事务码回落到真 TEE、AIDL relay（`native/third_party/interfaces` 已入库）。`chars_` 只是进程内缓存，未命中会从 TA 重算，**不算缺口** |
 | P3 前端重写 | 待开 | 按页吃 JSON、去掉 compat |
 
 真机实测（2026-11-28，XQ-DQ72 / Android 17）：
