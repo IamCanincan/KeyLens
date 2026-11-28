@@ -54,6 +54,7 @@ pub const COMMANDS: &[Cmd] = &[
     Cmd { name: "keybox-use", group: "keybox", summary: "切换到指定 keybox 并热换", args: &[arg("name", true, "池内名字")], writes: &["keybox", "pool_dir"], page: "keybox" },
     Cmd { name: "keybox-next", group: "keybox", summary: "启用下一份可用 keybox", args: &[], writes: &["keybox", "pool_dir"], page: "keybox" },
     Cmd { name: "keybox-delete", group: "keybox", summary: "从池里删除一份 keybox", args: &[arg("name", true, "池内名字")], writes: &["pool_dir"], page: "keybox" },
+    Cmd { name: "keybox-verify", group: "keybox", summary: "体检一份 keybox 的证书链（根是否 Google）", args: &[arg("name", false, "池内名字，缺省为当前生效")], writes: &[], page: "keybox" },
 
     Cmd { name: "attest-log", group: "attest", summary: "出证审计（最近 N 条）", args: &[arg("limit", false, "默认 50")], writes: &[], page: "logs" },
     Cmd { name: "boot-hash", group: "attest", summary: "verified boot key/hash 来源与取值", args: &[], writes: &[], page: "attest" },
@@ -92,7 +93,7 @@ mod tests {
             assert!(seen.insert(c.name), "重复命令 {}", c.name);
             assert!(!c.summary.is_empty());
         }
-        assert_eq!(COMMANDS.len(), 35, "契约仍是 35 条");
+        assert_eq!(COMMANDS.len(), 36, "契约仍是 36 条");
     }
 
     #[test]

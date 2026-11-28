@@ -246,42 +246,45 @@ fn doctor(paths: &Paths) -> Result<J> {
         };
         rows.push(row);
     }
-    // 10 keybox链 / 11 标识校验
-    let st = selftest(paths);
-    match &st {
-        Some(m) if m.get("selftest").map(String::as_str) == Some("ok") => {
-            let certs = m.get("chain_certs").cloned().unwrap_or_default();
-            let root = m.get("root_cn").cloned().unwrap_or_else(|| "?".into());
-            rows.push(Row::ok("keybox链", format!("{certs} 张 · 根={root} · 链接完整")));
-            let im = m.get("ids_match").map(String::as_str).unwrap_or("");
-            let ir = m.get("ids_reject").map(String::as_str).unwrap_or("");
-            if !im.is_empty() {
-                if im == "ok" && ir == "ok" {
-                    rows.push(Row::ok("标识校验", "匹配的请求通过 · 伪造品牌被拒"));
-                } else {
-                    rows.push(Row::bad(
-                        "标识校验",
-                        format!("match={} reject={}", if im.is_empty() { "?" } else { im }, if ir.is_empty() { "?" } else { ir }),
-                        "检查 .kl-attest-ids 或重启 keystore2",
-                    ));
-                }
-            }
-        }
-        Some(m) => {
-            let certs = m.get("chain_certs").cloned().unwrap_or_default();
-            let linked = m.get("chain_linked").cloned().unwrap_or_default();
-            let google = m.get("google_root").cloned().unwrap_or_default();
-            if !linked.is_empty() {
+    // 10 keybox链 —— 自己解析 PEM/链关系，不依赖 selftest 二进制
+    match fs::read(&kb) {
+        Ok(bytes) => {
+            let chain = crate::x509::analyze_xml(&String::from_utf8_lossy(&bytes));
+            let root = if chain.root_cn.is_empty() { "无 CN".to_string() } else { chain.root_cn.clone() };
+            if chain.certs < 2 {
+                rows.push(Row::bad("keybox链", format!("只认出 {} 张证书 · 根={root}", chain.certs), "换成标准 PEM 格式的 keybox"));
+            } else if !chain.linked {
+                rows.push(Row::bad("keybox链", format!("{} 张 · 根={root} · 链不连续", chain.certs), "换一份完整链的 keybox"));
+            } else if !chain.google_root {
                 rows.push(Row::bad(
                     "keybox链",
-                    format!("{certs} 张 · linked={} · google={}", if linked.is_empty() { "?" } else { &linked }, if google.is_empty() { "?" } else { &google }),
-                    "换一份完整链的 Google 根 keybox",
+                    format!("{} 张 · 根={root}（非 Google）· 链接完整", chain.certs),
+                    "换一份 Google 根的 keybox，否则 STRONG 必红",
                 ));
             } else {
-                rows.push(Row::bad("keybox链", "自检失败", "看 keylens.log 或换 keybox"));
+                rows.push(Row::ok("keybox链", format!("{} 张 · 根={root} · 链接完整", chain.certs)));
             }
         }
-        None => rows.push(Row::warn("keybox链", "自检工具缺失", "重装模块")),
+        Err(_) => rows.push(Row::warn("keybox链", "读不到 keybox", "到 keybox 页安装一份")),
+    }
+    // 11 标识校验（真实的签名/校验只能由 selftest 二进制做）
+    match selftest(paths) {
+        Some(m) => {
+            let im = m.get("ids_match").map(String::as_str).unwrap_or("");
+            let ir = m.get("ids_reject").map(String::as_str).unwrap_or("");
+            if im.is_empty() {
+                rows.push(Row::warn("标识校验", "自检未产出结果", "看 keylens.log 或重装模块"));
+            } else if im == "ok" && ir == "ok" {
+                rows.push(Row::ok("标识校验", "匹配的请求通过 · 伪造品牌被拒"));
+            } else {
+                rows.push(Row::bad(
+                    "标识校验",
+                    format!("match={} reject={}", if im.is_empty() { "?" } else { im }, if ir.is_empty() { "?" } else { ir }),
+                    "检查 .kl-attest-ids 或重启 keystore2",
+                ));
+            }
+        }
+        None => rows.push(Row::warn("标识校验", "自检工具缺失", "重装模块")),
     }
     // 12 旧链（换 keybox 前后出证的 uid 差）
     if let (Ok(log), Ok(meta)) = (fs::read_to_string(paths.file("attest_log")), fs::metadata(&kb)) {

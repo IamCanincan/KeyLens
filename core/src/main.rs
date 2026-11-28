@@ -20,6 +20,7 @@ mod sha256;
 mod state;
 mod sys;
 mod targets;
+mod x509;
 
 use crate::error::Error;
 use crate::json::J;

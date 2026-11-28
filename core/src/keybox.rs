@@ -230,10 +230,17 @@ pub fn save(paths: &Paths, raw_b64: &str, name_hint: Option<&str>) -> Result<J> 
     write_manifest(paths, &entries)?;
     remember(paths, &name)?;
     let mut d = J::obj();
+    let chain = crate::x509::analyze_xml(&text);
     d.boolean("saved", true)
         .str("file", &name)
         .uint("bytes", decoded.len() as u64)
-        .int("not_after", not_after);
+        .int("not_after", not_after)
+        .int("certs", chain.certs as i64)
+        .boolean("google_root", chain.google_root)
+        .str("root_cn", &chain.root_cn);
+    if !chain.google_root {
+        d.str("warning", "这份 keybox 的根不是 Google Key Attestation CA，STRONG 不会通过");
+    }
     Ok(d)
 }
 
@@ -288,7 +295,33 @@ pub fn next(paths: &Paths) -> Result<J> {
     }
 }
 
-/// 开机选箱：池子里「选中且未过期」优先，其次 notAfter 最远的未过期项，
+pub fn verify(paths: &Paths, name: Option<&str>) -> Result<J> {
+    let (label, bytes) = match name {
+        Some(n) => (n.to_string(), read(paths, n)?),
+        None => (
+            "active".to_string(),
+            fs::read(paths.file("keybox")).map_err(|_| Error::NotFound("没有生效的 keybox".into()))?,
+        ),
+    };
+    let text = String::from_utf8_lossy(&bytes);
+    let chain = crate::x509::analyze_xml(&text);
+    let now = now_ms() / 1000;
+    let mut d = J::obj();
+    d.str("name", &label)
+        .uint("bytes", bytes.len() as u64)
+        .str("sha256", &sha256::hex(&sha256::sha256(&bytes)))
+        .int("certs", chain.certs as i64)
+        .boolean("linked", chain.linked)
+        .boolean("google_root", chain.google_root)
+        .str("root_cn", &chain.root_cn)
+        .str("leaf_cn", &chain.leaf_cn)
+        .int("not_after", chain.not_after * 1000)
+        .int("days_left", (chain.not_after - now).div_euclid(86_400))
+        .boolean("strong_ready", chain.google_root && chain.linked);
+    Ok(d)
+}
+
+/// 开机选箱：优先「链根是 Google」→「用户选中」→「notAfter 最远」，只在未过期项里挑；
 /// 池子全空/全过期时退回用户手放的 `keybox.xml`。只写文件不等待 hook——
 /// 这个阶段 hook 可能还没注入，热换的「等 hook 确认」语义只属于 keybox-use。
 pub fn apply_selection(paths: &Paths) -> Result<Option<String>> {
@@ -302,17 +335,22 @@ pub fn apply_selection(paths: &Paths) -> Result<Option<String>> {
     let selected = state::read_text(&dir(paths).join(POOL_SELECTED))
         .map(|s| s.trim().to_string())
         .unwrap_or_default();
-    let pick = entries
-        .iter()
-        .find(|e| e.name == selected && secs(e) > now)
-        .or_else(|| {
-            entries
-                .iter()
-                .filter(|e| secs(e) > now)
-                .max_by_key(|e| secs(e))
-        });
+    // 每份都解析一次链：根是 Google 的优先，三绿才不会因为选中了错的箱子白等。
+    let mut ranked: Vec<(bool, bool, i64, String)> = Vec::new();
+    for e in &entries {
+        if secs(e) <= now {
+            continue;
+        }
+        let google = fs::read(dir(paths).join(&e.name))
+            .ok()
+            .map(|b| crate::x509::analyze_xml(&String::from_utf8_lossy(&b)).google_root)
+            .unwrap_or(false);
+        ranked.push((google, e.name == selected, secs(e), e.name.clone()));
+    }
+    ranked.sort();
+    let pick = ranked.last().map(|r| r.3.clone());
     let (name, bytes) = match pick {
-        Some(e) => (e.name.clone(), read(paths, &e.name)?),
+        Some(n) => (n.clone(), read(paths, &n)?),
         None => {
             let manual = paths.file("keybox"); // 用户手放的 keybox.xml 在同一位置
             match fs::read(&manual) {

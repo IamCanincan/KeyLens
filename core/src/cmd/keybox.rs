@@ -23,6 +23,7 @@ pub fn run(name: &str, args: &Args, paths: &Paths) -> Result<J> {
             read(name, paths)
         }
         "keybox-use" => keybox::use_name(paths, args.req("name")?),
+        "keybox-verify" => keybox::verify(paths, args.get("name")),
         "keybox-next" => keybox::next(paths),
         "keybox-delete" => keybox::delete(paths, args.req("name")?),
         other => unreachable!("keybox::run {other}"),
