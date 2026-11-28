@@ -6,11 +6,13 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 const fix = process.argv[2] || 'tests/fixtures/corejson';
+const fixW = process.argv[3] || 'tests/fixtures/corejson-writes';
 globalThis.location = { search: '' };
-const { attachBridge, call, checkContract } = await import('../native/webui/src/bridge.js');
+const { attachBridge, call, checkContract, WRITE_CMDS } = await import('../native/webui/src/bridge.js');
 
 function fixtureFor(cmd) {
-  try { return readFileSync(join(fix, `${cmd}.json`), 'utf8'); } catch { return ''; }
+  try { return readFileSync(join(fix, `${cmd}.json`), 'utf8'); } catch { /* 写命令夹具在另一个目录 */ }
+  try { return readFileSync(join(fixW, `${cmd}.json`), 'utf8'); } catch { return ''; }
 }
 function fakeExec(full, a, b) {
   const cb = typeof a === 'function' ? a : b;
@@ -31,6 +33,22 @@ for (const cmd of cmds) {
   const r = await call(cmd, arg);
   if (!r.ok) { console.log(`FAIL ${cmd}: ${r.text}`); fail++; }
   else console.log(`ok   ${cmd}: ${r.text.split('\n').filter(Boolean).length} 行`);
+}
+if (fail) { console.log(`\n${fail} 项失败`); process.exit(1); }
+
+// 写命令：契约里必须允许（否则 bridge 会拒发），成功的结果要能过 KV_REQUIRED 校验。
+for (const cmd of ['autosync-off', 'backup-create', 'props-apply']) {
+  if (!WRITE_CMDS.split(/\s+/).includes(cmd)) { console.log(`FAIL ${cmd}: 不在 WRITE_CMDS 里`); fail++; continue; }
+  const r = await call(cmd);
+  if (!r.ok) { console.log(`FAIL ${cmd}: ${r.text}`); fail++; }
+  else console.log(`ok   ${cmd}: 写链路通过`);
+}
+{
+  // 失败包（E_BAD_STATE）要原样把错误文案交给界面，而不是当成成功。
+  const r = await call('keybox-delete', 'demo-test.xml');
+  if (r.ok) { console.log('FAIL keybox-delete: 失败包被当成成功'); fail++; }
+  else if (!/active keybox/.test(r.text)) { console.log(`FAIL keybox-delete: 文案丢了（${r.text}）`); fail++; }
+  else console.log('ok   keybox-delete: 失败文案透传');
 }
 if (fail) { console.log(`\n${fail} 项失败`); process.exit(1); }
 console.log('\n界面链路自检通过');
