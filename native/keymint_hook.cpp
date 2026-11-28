@@ -52,6 +52,9 @@ using TransactFn = binder_status_t (*)(AIBinder*, transaction_code_t, AParcel**,
 
 constexpr const char* kKeymintDescriptor =
     "android.hardware.security.keymint.IKeyMintDevice";
+// keystore2 取 HAL 时用的实例名形如 <descriptor>/default 或 <descriptor>/strongbox。
+constexpr const char* kKeymintServicePrefix =
+    "android.hardware.security.keymint.IKeyMintDevice/";
 constexpr const char* kKeyboxPath = "/data/misc/keystore/.kl-keybox.xml";
 constexpr const char* kHalInfoPath = "/data/misc/keystore/.kl-hal-info";
 constexpr const char* kAttestIdsPath = "/data/misc/keystore/.kl-attest-ids";
@@ -59,6 +62,9 @@ constexpr const char* kTargetsPath = "/data/misc/keystore/.kl-target-uids";
 constexpr const char* kStatusPath = "/data/misc/keystore/.kl-status";
 
 TransactFn g_real_transact = nullptr;
+using ServiceFn = AIBinder* (*)(const char*);
+ServiceFn g_real_get_service = nullptr;
+ServiceFn g_real_wait_for_service = nullptr;
 void* g_ta = nullptr;
 thread_local bool g_forwarding = false;
 
@@ -115,6 +121,55 @@ AIBinder* LocalFor(AIBinder* proxy) {
   g_our_binders.insert(raw);
   LOGI("local keymint device created for proxy %p -> %p", proxy, raw);
   return raw;
+}
+
+// ---- 入口 A：keystore2 取 KeyMint HAL 时直接换成本地设备 ----
+//
+// 这样 keystore2 手里从一开始就是我们的 BnKeyMintDevice，调用走生成代码的
+// onTransact（类型化解码），不需要在每次调用时手工挪 parcel。入口 B（transact
+// 拦截）保留：注入晚于 HAL 连接时仍然能接管。
+std::mutex g_service_mu;
+std::map<std::string, AIBinder*> g_service_wrapped;
+
+bool IsKeymintService(const char* instance) {
+  return instance && std::strncmp(instance, kKeymintServicePrefix,
+                                  std::strlen(kKeymintServicePrefix)) == 0;
+}
+
+// 传进来的 real 带一个调用方引用（AServiceManager_* 的返回值语义）。
+AIBinder* WrapKeymintService(const char* instance, AIBinder* real) {
+  if (!real) return nullptr;
+  if (!IsKeymintService(instance)) return real;
+  {
+    std::lock_guard<std::mutex> lk(g_service_mu);
+    auto it = g_service_wrapped.find(instance);
+    if (it != g_service_wrapped.end() && it->second) {
+      AIBinder_incStrong(it->second);
+      AIBinder_decStrong(real);
+      LOGI("relay: reusing local device for %s -> %p", instance, it->second);
+      return it->second;
+    }
+  }
+  AIBinder* local = LocalFor(real);
+  if (!local) return real;
+  AIBinder_incStrong(local);
+  {
+    std::lock_guard<std::mutex> lk(g_service_mu);
+    g_service_wrapped[instance] = local;
+  }
+  AIBinder_decStrong(real);
+  LOGI("relay: keystore2 fetched %s -> local device %p", instance, local);
+  return local;
+}
+
+AIBinder* HookedGetService(const char* instance) {
+  if (!g_real_get_service) return nullptr;
+  return WrapKeymintService(instance, g_real_get_service(instance));
+}
+
+AIBinder* HookedWaitForService(const char* instance) {
+  if (!g_real_wait_for_service) return nullptr;
+  return WrapKeymintService(instance, g_real_wait_for_service(instance));
 }
 
 binder_status_t Redirect(AIBinder* local, transaction_code_t code, AParcel** in, AParcel** out,
@@ -270,11 +325,18 @@ int HookCallback(dl_phdr_info* info, size_t, void*) {
   const char* base = strrchr(name, '/');
   base = base ? base + 1 : name;
   if (name[0] != '\0' && std::strcmp(base, "keystore2") != 0) return 0;
-  if (HookModule(static_cast<uint64_t>(info->dlpi_addr), info->dlpi_phdr, info->dlpi_phnum,
-                 "AIBinder_transact", reinterpret_cast<void*>(&HookedTransact),
-                 reinterpret_cast<void**>(&g_real_transact))) {
-    return 1;
-  }
+  const uint64_t mod_base = static_cast<uint64_t>(info->dlpi_addr);
+  bool transact = HookModule(mod_base, info->dlpi_phdr, info->dlpi_phnum, "AIBinder_transact",
+                             reinterpret_cast<void*>(&HookedTransact),
+                             reinterpret_cast<void**>(&g_real_transact));
+  bool get = HookModule(mod_base, info->dlpi_phdr, info->dlpi_phnum, "AServiceManager_getService",
+                        reinterpret_cast<void*>(&HookedGetService),
+                        reinterpret_cast<void**>(&g_real_get_service));
+  bool wait = HookModule(mod_base, info->dlpi_phdr, info->dlpi_phnum,
+                         "AServiceManager_waitForService",
+                         reinterpret_cast<void*>(&HookedWaitForService),
+                         reinterpret_cast<void**>(&g_real_wait_for_service));
+  if (transact || get || wait) return 1;
   return 0;
 }
 

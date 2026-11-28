@@ -421,8 +421,16 @@ M0 只做了两件事：探针 + 一处不改变结构的加固。
    `relay miss code=… status=…, falling back to real HAL`。这样「HAL 升级后某个方法我们认不出」
    的后果从「keystore2 收到错误」降级为「这个方法走真 TEE」，与 v5 的 fail-closed 取向一致。
    代价是每次拦截多一次 parcel 拷贝（测试期实测 `status` 延迟无可见变化）。
-3. **入口 A（`AServiceManager_getService` / `waitForService`）先不做。** 真机确认 keystore2 导入
-   了这两个符号（`readelf -sW /system/bin/keystore2` 有 `UND AServiceManager_getService` /
-   `UND AServiceManager_waitForService`），技术上可做；但既然入口 B 已覆盖全部调用，入口 A 的
-   收益只是「省掉每次调用的信封拷贝」。留到需要接管 `IRemotelyProvisionedComponent` 或做
-   per-instance（StrongBox）区分时再上，届时按本文件 M2–M5 的顺序落地。
+3. **入口 A 已实现（同一提交）**：`keymint_hook.cpp` 现在同时补 `AServiceManager_getService` /
+   `AServiceManager_waitForService` 的 GOT 槽，命中 `android.hardware.security.keymint.IKeyMintDevice/*`
+   时把真 HAL 包成 `KlDevice` 再交还 keystore2（按实例名缓存、引用计数平衡、日志
+   `relay: keystore2 fetched … -> local device`）。真机 `logcat` 确认三个符号都 patch 成功。
+4. **真机时序结论（重要的负面发现）**：本机的 keystore2 在**启动时**就把 KeyMint HAL 取进
+   `KEY_MINT_DEVICES` 缓存，而我们的注入发生在它启动之后（`boot late` / watchdog 事件），
+   所以 keystore2 手里已经是真 HAL 的代理——首次调用时才由入口 B 的 `LocalFor` 生成 `KlDevice`。
+   也就是说在这台机器上入口 A 目前是「兜底」而不是「主路径」；要让入口 A 成为主路径，必须在
+   keystore2 **进程启动之前**就位（preload 类装载，见本文件「待定项 2」），这超出 M0 范围。
+   实测证据：重启 keystore2 后 patch 日志在 21:10:05，而 `local keymint device created for proxy`
+   在 21:10:40（首次 transact），中间没有任何 `relay:` 行。
+5. 结论：① 类型化 relay 由 `KlDevice` 提供（入口 B）；② 入口 A 已接线、在 HAL 迟连/重连场景
+   生效；③ 未知方法原样回落真 HAL。三条合起来覆盖了「HAL 版本差异」这个唯一的真实风险。
