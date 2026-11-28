@@ -64,7 +64,7 @@ fn late(paths: &Paths) -> Result<()> {
     identity::write_hal_info(paths)?;
     let _ = keybox::apply_selection(paths)?;
     match targets::refresh(paths) {
-        Ok(rc) => log(paths, &format!("targets refresh rc={rc}"))?,
+        Ok(state) => log(paths, &format!("targets refresh {state}"))?,
         Err(e) => log(paths, &format!("targets refresh failed: {e}"))?,
     }
     sync_lib(paths)?;

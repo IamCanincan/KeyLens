@@ -23,9 +23,9 @@ pub fn run(name: &str, args: &Args, paths: &Paths) -> Result<J> {
 
 /// 名单 + 解析后的 uid 快照。UI 用 `rows` 渲染，脚本用 `packages`/`uids`。
 fn targets_cmd(args: &Args, paths: &Paths) -> Result<J> {
-    let mut rc = 0;
+    let mut refresh = "";
     if args.flag("refresh") {
-        rc = targets::refresh(paths)?;
+        refresh = targets::refresh(paths)?;
     }
     let list = targets::read_list(paths);
     let installed: BTreeMap<String, i32> = targets::installed(false)
@@ -41,7 +41,7 @@ fn targets_cmd(args: &Args, paths: &Paths) -> Result<J> {
     d.uint("count", list.len() as u64)
         .boolean("root", uids.contains(&0))
         .boolean("autosync", !paths.file("autosync_off").exists())
-        .int("refresh_rc", rc as i64);
+        .str("refresh", refresh);
     d.arr_str("packages", &list);
     d.arr_int("uids", &uids);
     d.arr_with("rows", |arr| {
@@ -122,14 +122,14 @@ fn mutate(args: &Args, paths: &Paths, add: bool) -> Result<J> {
     let body = format!("{}\n", list.join("\n"));
     state::write_atomic(&paths.file("targets"), body.as_bytes(), "root:root", 0o600, None)
         .map_err(|e| crate::error::Error::io("写 targets", e))?;
-    let rc = targets::resolve_uids(paths)?;
+    let resolved = targets::resolve_uids(paths)?;
     let mut d = J::obj();
     if add {
         d.uint("restored", touched.len() as u64);
     } else {
         d.uint("removed", touched.len() as u64);
     }
-    d.int("resolve_rc", rc as i64);
+    d.str("resolve", resolved);
     d.arr_str("changed", &touched);
     Ok(d)
 }

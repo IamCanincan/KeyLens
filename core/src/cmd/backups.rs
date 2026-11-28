@@ -136,17 +136,17 @@ fn restore(args: &Args, paths: &Paths) -> Result<J> {
         let _ = fs::remove_file(paths.file("hal_info"));
         let _ = fs::remove_file(paths.file("attest_ids"));
     }
-    let rc = if paths.file("targets").exists() {
+    let resolved = if paths.file("targets").exists() {
         crate::targets::resolve_uids(paths)?
     } else {
         let _ = fs::remove_file(paths.file("target_uids"));
-        0
+        "no-list"
     };
     let mut d = J::obj();
     d.boolean("restored", true)
         .str("name", name)
         .str("refresh_identity", refresh)
-        .int("resolve_rc", rc as i64)
+        .str("resolve", resolved)
         .arr_str("files", &restored.iter().map(|s| s.to_string()).collect::<Vec<_>>());
     Ok(d)
 }

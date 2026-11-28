@@ -123,14 +123,14 @@ pub fn seed_list(paths: &Paths) -> Result<bool> {
     Ok(true)
 }
 
-/// 把包名真源解析成 UID 快照；返回 0=有变化 2=内容未变 1=解析不出来（保留旧快照）。
-pub fn resolve_uids(paths: &Paths) -> Result<u8> {
+/// 把包名真源解析成 UID 快照；返回 rewritten/unchanged/no-list/no-pm/no-match。
+pub fn resolve_uids(paths: &Paths) -> Result<&'static str> {
     let want = read_list(paths);
     if want.is_empty() {
-        return Ok(1);
+        return Ok("no-list");
     }
     let Some(installed) = installed(false) else {
-        return Ok(1);
+        return Ok("no-pm");
     };
     let mut uids: Vec<i32> = Vec::new();
     let mut seen = BTreeSet::new();
@@ -142,7 +142,7 @@ pub fn resolve_uids(paths: &Paths) -> Result<u8> {
         }
     }
     if uids.is_empty() {
-        return Ok(1);
+        return Ok("no-match");
     }
     uids.sort_unstable();
     let mut body = String::from("0\n");
@@ -155,7 +155,7 @@ pub fn resolve_uids(paths: &Paths) -> Result<u8> {
     // 内容相同也写：触发一次干净重载，自愈已卡在 fallback 的 hook。
     state::write_atomic(&path, body.as_bytes(), "keystore:keystore", 0o600, Some("keystore_data_file"))
         .map_err(|e| Error::io("写 .kl-target-uids", e))?;
-    Ok(if same { 2 } else { 0 })
+    Ok(if same { "unchanged" } else { "rewritten" })
 }
 
 /// 自动纳入新装第三方应用、移出已卸载的；`ever` 只增不减。
@@ -206,7 +206,7 @@ fn read_list_opt(paths: &Paths, id: &str) -> Vec<String> {
 }
 
 /// 名单刷新的唯一入口（service / watcher / WebUI 都走这里）。
-pub fn refresh(paths: &Paths) -> Result<u8> {
+pub fn refresh(paths: &Paths) -> Result<&'static str> {
     seed_list(paths)?;
     ensure_fixed(paths)?;
     if !paths.file("ever").exists() {
