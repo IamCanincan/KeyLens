@@ -86,6 +86,13 @@ rm -f "$OUT/$ZIP"
 python3 - "$MOD" "$OUT/$ZIP" <<'PY'
 import os, sys, zipfile
 src, dst = sys.argv[1], sys.argv[2]
+# 安装脚本与 bin/ 需要可执行位；其余一律 0644（库、webroot、prop）。
+EXEC = {"customize.sh", "post-fs-data.sh", "service.sh", "uninstall.sh", "webui.sh",
+        "META-INF/com/google/android/update-binary"}
+def mode_for(rel):
+    if rel in EXEC or rel.startswith("bin/"):
+        return 0o755
+    return 0o644
 with zipfile.ZipFile(dst, "w", zipfile.ZIP_DEFLATED) as z:
     for root, dirs, files in os.walk(src):
         dirs.sort(); files.sort()
@@ -93,12 +100,17 @@ with zipfile.ZipFile(dst, "w", zipfile.ZIP_DEFLATED) as z:
             p = os.path.join(root, name)
             rel = os.path.relpath(p, src)
             info = zipfile.ZipInfo(rel)
-            mode = os.stat(p).st_mode & 0o777
-            info.external_attr = (mode | 0o100000) << 16
+            info.external_attr = (mode_for(rel) | 0o100000) << 16
             info.compress_type = zipfile.ZIP_DEFLATED
             with open(p, "rb") as fh:
                 z.writestr(info, fh.read())
 print("zip:", dst, os.path.getsize(dst), "bytes")
+with zipfile.ZipFile(dst) as z:
+    for i in z.infolist():
+        got = (i.external_attr >> 16) & 0o777
+        want = mode_for(i.filename)
+        assert got == want, "权限不对 %s: %o != %o" % (i.filename, got, want)
+print("zip 权限校验通过")
 PY
 
 echo "== sha256 / update.json"
