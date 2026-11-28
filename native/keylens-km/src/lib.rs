@@ -470,29 +470,36 @@ pub fn selftest(keybox_xml: &str) -> Result<KeyCreationResult, String> {
     }
 }
 
-/// Self-check for provisioned attestation IDs: a request for the provisioned
-/// brand/serial must succeed, and a request with a bogus brand must be rejected.
+/// Self-check for attestation IDs: a request for the provisioned brand/serial
+/// must succeed, and a request for a *different* brand must be echoed back into
+/// the leaf certificate (the TA no longer rejects mismatched caller requests).
 pub fn selftest_attest_ids(keybox_xml: &str) -> Result<(bool, bool), String> {
     let ids = load_attest_ids().ok_or_else(|| "no attestation ids".to_string())?;
     if ids.brand.is_empty() {
         return Err("no brand provisioned".to_string());
     }
-    let generate = |extra: Vec<KeyParam>| -> bool {
-        let Ok((mut ta, not_after, _magic, _version, _ids)) = build_ta(keybox_xml) else {
-            return false;
-        };
+    let generate = |extra: Vec<KeyParam>| -> Option<Vec<u8>> {
+        let (mut ta, not_after, _magic, _version, _ids) = build_ta(keybox_xml).ok()?;
         let mut params = generate_params(not_after);
         params.extend(extra);
         let req = kmr_wire::PerformOpReq::DeviceGenerateKey(kmr_wire::types::GenerateKeyRequest {
             key_params: params,
             attestation_key: None,
         });
-        let Ok(data) = req.into_vec() else { return false };
+        let data = req.into_vec().ok()?;
         let rsp = ta.process(&data);
-        let Ok(envelope) = kmr_wire::types::PerformOpResponse::from_slice(&rsp) else {
-            return false;
-        };
-        envelope.error_code == 0
+        let envelope = kmr_wire::types::PerformOpResponse::from_slice(&rsp).ok()?;
+        if envelope.error_code != 0 {
+            return None;
+        }
+        match envelope.rsp {
+            Some(kmr_wire::PerformOpRsp::DeviceGenerateKey(resp)) => resp
+                .ret
+                .certificate_chain
+                .first()
+                .map(|c| c.encoded_certificate.to_vec()),
+            _ => None,
+        }
     };
     let mut good = vec![KeyParam::AttestationIdBrand(ids.brand.clone())];
     if !ids.serial.is_empty() {
@@ -501,7 +508,10 @@ pub fn selftest_attest_ids(keybox_xml: &str) -> Result<(bool, bool), String> {
     if !ids.model.is_empty() {
         good.push(KeyParam::AttestationIdModel(ids.model.clone()));
     }
-    let matched = generate(good);
-    let rejected = !generate(vec![KeyParam::AttestationIdBrand(b"not-the-device".to_vec())]);
-    Ok((matched, rejected))
+    let matched = generate(good).is_some();
+    let echo = b"not-the-device";
+    let echoed = generate(vec![KeyParam::AttestationIdBrand(echo.to_vec())])
+        .map(|der| der.windows(echo.len()).any(|w| w == echo))
+        .unwrap_or(false);
+    Ok((matched, echoed))
 }

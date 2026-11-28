@@ -271,15 +271,15 @@ fn doctor(paths: &Paths) -> Result<J> {
     match selftest(paths) {
         Some(m) => {
             let im = m.get("ids_match").map(String::as_str).unwrap_or("");
-            let ir = m.get("ids_reject").map(String::as_str).unwrap_or("");
+            let ie = m.get("ids_echo").map(String::as_str).unwrap_or("");
             if im.is_empty() {
                 rows.push(Row::warn("标识校验", "自检未产出结果", "看 keylens.log 或重装模块"));
-            } else if im == "ok" && ir == "ok" {
-                rows.push(Row::ok("标识校验", "匹配的请求通过 · 伪造品牌被拒"));
+            } else if im == "ok" && (ie.is_empty() || ie == "ok") {
+                rows.push(Row::ok("标识校验", "本机标识可出证 · 请求的标识会回显进证书"));
             } else {
                 rows.push(Row::bad(
                     "标识校验",
-                    format!("match={} reject={}", if im.is_empty() { "?" } else { im }, if ir.is_empty() { "?" } else { ir }),
+                    format!("match={} echo={}", if im.is_empty() { "?" } else { im }, if ie.is_empty() { "?" } else { ie }),
                     "检查 .kl-attest-ids 或重启 keystore2",
                 ));
             }

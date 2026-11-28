@@ -68,10 +68,12 @@ if ($LASTEXITCODE -ne 0) {
 }
 
 if ($ThreeGreen) {
-  Write-Host '== three-green'
-  & $ps -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root 'tools/three-green.ps1')
+  Write-Host '== three-green (Play store check)'
+  # Unlocked device required: Play store cannot start from the keyguard.
+  & node (Join-Path $root 'tools/pi-play.mjs') --wait 40
   if ($LASTEXITCODE -ne 0) {
     Write-Host "FAIL three-green (rc=$LASTEXITCODE)"
+    Write-Host '  locked device? SPIC fallback: powershell -File tools/three-green.ps1 -NoUnlock -TapRequest'
     exit 1
   }
 }

@@ -77,10 +77,10 @@ fn main() {
                 std::process::exit(1);
             }
             match keylens_km::selftest_attest_ids(&xml) {
-                Ok((matched, rejected)) => {
+                Ok((matched, echoed)) => {
                     println!("ids_match={}", if matched { "ok" } else { "fail" });
-                    println!("ids_reject={}", if rejected { "ok" } else { "fail" });
-                    if !matched || !rejected {
+                    println!("ids_echo={}", if echoed { "ok" } else { "fail" });
+                    if !matched || !echoed {
                         std::process::exit(1);
                     }
                 }

@@ -109,6 +109,9 @@
 
 #### 已知
 
+* TA 的证词 ID 校验从「必须与预置身份一致」改成「回显调用方请求」，修掉 GMS 的
+  `CANNOT_ATTEST_IDS`（这是此前只有 BASIC 的根因）；`keylens-km-selftest` 的
+  `ids_reject` 随之换成 `ids_echo`（请求的 brand 必须原样写进叶证书），体检第 11 项同步。
 * 界面仍走 `webui/src/compat.js`（JSON → v4 kv/TSV）过渡，下一步改成直接吃 JSON。
 * STRONG 需要一份含 Google 根、且叶子长期有效的 keybox；池里唯一一份 Google 根
   （`059a99e975644ba3.xml`）的叶证书 **2026-12-04 到期**，到期后会自动回落到没有 Google 根
