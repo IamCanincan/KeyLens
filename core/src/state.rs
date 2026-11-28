@@ -7,7 +7,7 @@
 use std::collections::BTreeMap;
 use std::env;
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, Write};
+use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::io::AsRawFd;
 use std::path::Path;
@@ -113,11 +113,31 @@ extern "C" {
 const LOCK_EX: i32 = 2;
 
 /// 可重入文件锁：父进程持锁时导出 `KL_LOCK_HELD=1`，子进程直接跳过。
-pub struct Lock {
-    _file: Option<File>,
+/// 日志只保留尾部：超过 `max_bytes` 就截断到最近 `keep_bytes`（从整行开头算）。
+/// 模块长期运行、每次注入/换箱都写日志，不收敛的话 `/data` 会慢慢被吃掉。
+pub fn trim_log(path: &Path, max_bytes: u64, keep_bytes: u64) -> io::Result<bool> {
+    let meta = match fs::metadata(path) {
+        Ok(m) => m,
+        Err(_) => return Ok(false),
+    };
+    if meta.len() <= max_bytes {
+        return Ok(false);
+    }
+    let mut f = File::open(path)?;
+    let start = meta.len().saturating_sub(keep_bytes);
+    f.seek(SeekFrom::Start(start))?;
+    let mut tail = Vec::new();
+    f.read_to_end(&mut tail)?;
+    if let Some(pos) = tail.iter().position(|b| *b == b'\n') {
+        tail.drain(..=pos);
+    }
+    fs::write(path, &tail)?;
+    Ok(true)
 }
 
-impl Lock {
+pub struct Lock {
+    _file: Option<File>,
+}impl Lock {
     pub fn acquire(path: &Path) -> io::Result<Lock> {
         if env::var_os("KL_LOCK_HELD").is_some() {
             return Ok(Lock { _file: None });
@@ -146,6 +166,24 @@ mod tests {
         let _ = fs::remove_dir_all(&p);
         fs::create_dir_all(&p).unwrap();
         p
+    }
+
+    #[test]
+    fn trims_log_to_whole_tail_lines() {
+        let dir = tmpdir("trim");
+        let p = dir.join("a.log");
+        let mut body = String::new();
+        for i in 0..200 {
+            body.push_str(&format!("line {i:03} padding padding padding\n"));
+        }
+        fs::write(&p, &body).unwrap();
+        // 只有超过上限才动手；截断后从整行开始，且明显变小。
+        assert!(!trim_log(&p, body.len() as u64 + 1, 100).unwrap());
+        assert!(trim_log(&p, 512, 200).unwrap());
+        let after = read_text(&p).unwrap();
+        assert!(after.len() <= 260, "截断后仍然偏大: {}", after.len());
+        assert!(after.starts_with("line "), "截断落在半行上: {after:?}");
+        assert!(after.ends_with("padding\n"), "末尾不是完整行: {after:?}");
     }
 
     #[test]

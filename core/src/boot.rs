@@ -101,6 +101,9 @@ fn late(paths: &Paths) -> Result<()> {
         Err(e) => log(paths, &format!("inject: {e}"))?,
     }
     log(paths, "boot late done")?;
+    // 日志收敛：出证审计与运行日志都不该无限长（长期运行会吃掉 /data）。
+    let _ = state::trim_log(&paths.file("attest_log"), 512 * 1024, 128 * 1024);
+    let _ = state::trim_log(&paths.file("log"), 512 * 1024, 128 * 1024);
     Ok(())
 }
 

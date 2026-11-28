@@ -170,6 +170,19 @@ pub fn inspect(paths: &Paths) -> Result<Verdict> {
     if google_successors == 0 {
         notes.push("池里没有更晚的 Google 根可以接替，到期当天 STRONG 会掉".into());
     }
+    // 5. 吊销名单的时效：太旧就等于没查（断网设备很常见），只提醒，不当阻塞。
+    let cache_ms = fs::metadata(paths.file("revoke_cache"))
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0);
+    if cache_ms == 0 {
+        notes.push("吊销名单还没下过，联网后管家会自动拉一次".into());
+    } else if now - cache_ms > 24 * 3600 * 1000 {
+        let days = (now - cache_ms) / (24 * 3600 * 1000);
+        notes.push(format!("吊销名单已经 {days} 天没更新（最后一次联网失败？）"));
+    }
 
     Ok(Verdict {
         ready: blockers.is_empty(),
