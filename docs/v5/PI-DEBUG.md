@@ -37,9 +37,18 @@
 | 注入没生效 | `status` 显示 `injected:true`、`lib_state:synced` |
 | GMS 没走我们的 TA | `.kl-attest.log` 每次请求都有 10101/10099 的 generate |
 | keybox 链断了 | `keybox-verify` / `selftest` 都报链完整、根是 CA1 |
+| **keybox 被吊销** | `node tools/keybox-revocation.mjs … --proxy …` 对着 Google 官方吊销名单（2228 条）逐张比序列号：4 张全部 `ok`，命中 0 |
 | isolated 进程被拒（90000+） | `native/keymint_local.cpp` 的 `IsTarget()` 对 90000–99999 仍是 fail-open |
 | 目标名单里没有 GMS | `targets refresh=1` 后 `uids` 含 10101 / 10099 / 10148 |
 | 只有 059a 这份 keybox 有问题 | 换成 8e9c（自制根）后同样是 `NO_INTEGRITY` |
+| 是 v5 回归 | 「把 GMS/Vending 移出名单走真 TEE」的对照实验同样 `NO_INTEGRITY`，且 `.kl-attest.log` 不再增长 |
+
+## 当前最可能的解释
+
+`appRecognitionVerdict=UNEVALUATED` 对**侧载**的检查器是预期的（Google 只认从 Play 安装、
+且签名匹配的包），而 `deviceRecognitionVerdict` 整个缺失说明这次请求压根没进入设备评估。
+要继续查，需要一个 **从 Play 安装**的检查器，或者用户在 Play 商店/游戏里观察到过三绿的
+那个入口。
 
 ## 待办
 
