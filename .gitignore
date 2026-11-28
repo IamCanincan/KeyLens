@@ -18,3 +18,6 @@ _harness/
 identities.json
 /test
 /*_2026-*.md
+
+# 构建产物：运行时树的 webroot 由 tools/build.sh 组装时写入
+module/webroot/index.html
