@@ -241,6 +241,10 @@ pub fn save(paths: &Paths, raw_b64: &str, name_hint: Option<&str>) -> Result<J> 
     if !chain.google_root {
         d.str("warning", "这份 keybox 的根不是 Google Key Attestation CA，STRONG 不会通过");
     }
+    // 保存时就把过期说清楚：hook 会把 not_after 补成 now+1h，事后看状态看不出问题。
+    if chain.not_after * 1000 <= now_ms() {
+        d.str("warning", "这份 keybox 的叶证书已过期，STRONG 不会通过");
+    }
     Ok(d)
 }
 
@@ -257,9 +261,16 @@ fn check_name(name: &str) -> Result<&str> {
     Ok(name)
 }
 
-pub fn use_name(paths: &Paths, name: &str) -> Result<J> {
+pub fn use_name(paths: &Paths, name: &str, force: bool) -> Result<J> {
     let name = check_name(name)?;
     let bytes = read(paths, name)?;
+    // 已过期的 keybox 一旦生效，链里的叶证书立刻过期，STRONG 会直接掉；
+    // 而且 hook 会把 not_after 伪造成 now+1h，事后从状态里看不出问题。
+    if !force && expired(paths, name, now_ms()) {
+        return Err(Error::BadState(format!(
+            "{name} 已过期，启用它会让 STRONG 掉；确认要回滚旧链请加 force=1"
+        )));
+    }
     let not_after = activate(paths, &bytes)?;
     remember(paths, name)?;
     let mut d = J::obj();
@@ -267,6 +278,18 @@ pub fn use_name(paths: &Paths, name: &str) -> Result<J> {
         .str("file", name)
         .int("not_after", not_after);
     Ok(d)
+}
+
+fn expired(paths: &Paths, name: &str, now: i64) -> bool {
+    pool(paths)
+        .into_iter()
+        .find(|e| e.name == name)
+        .and_then(|e| e.not_after)
+        .map(|after| {
+            let ms = if after > 10_000_000_000 { after } else { after * 1000 };
+            ms <= now
+        })
+        .unwrap_or(false)
 }
 
 /// 启用「下一份」：未过期、不是当前活跃、notAfter 最远的。
@@ -287,7 +310,7 @@ pub fn next(paths: &Paths) -> Result<J> {
     match best {
         Some(e) => {
             let name = e.name.clone();
-            let mut d = use_name(paths, &name)?;
+            let mut d = use_name(paths, &name, false)?;
             d.str("rotated", &name);
             Ok(d)
         }
@@ -439,6 +462,24 @@ mod tests {
         assert_eq!(list.len(), 1);
         assert!(list[0].selected);
         assert_eq!(list[0].not_after, Some(1_900_000_000_000));
+    }
+
+    #[test]
+    fn expired_entries_are_locked_out() {
+        let p = paths("exp");
+        let d = p.file("pool_dir");
+        fs::create_dir_all(&d).unwrap();
+        fs::write(d.join("old.xml"), b"<Key/>").unwrap();
+        fs::write(
+            d.join(POOL_MANIFEST),
+            format!("sha-old\t{0}\told.xml\nsha-new\t{1}\tnew.xml\n", 1_600_000_000_000i64, 4_000_000_000_000i64),
+        )
+        .unwrap();
+        fs::write(d.join(POOL_SELECTED), b"old.xml").unwrap();
+        assert!(expired(&p, "old.xml", now_ms()));
+        assert!(!expired(&p, "new.xml", now_ms()));
+        let blocked = matches!(use_name(&p, "old.xml", false), Err(Error::BadState(_)));
+        assert!(blocked, "过期的 keybox 必须被拒绝");
     }
 
     #[test]

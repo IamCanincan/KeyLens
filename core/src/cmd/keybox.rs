@@ -22,7 +22,7 @@ pub fn run(name: &str, args: &Args, paths: &Paths) -> Result<J> {
                 .ok_or_else(|| Error::Usage("keybox-read 需要 name=<池内文件名>".into()))?;
             read(name, paths)
         }
-        "keybox-use" => keybox::use_name(paths, args.req("name")?),
+        "keybox-use" => keybox::use_name(paths, args.req("name")?, args.flag("force")),
         "keybox-verify" => keybox::verify(paths, args.get("name")),
         "keybox-next" => keybox::next(paths),
         "keybox-delete" => keybox::delete(paths, args.req("name")?),

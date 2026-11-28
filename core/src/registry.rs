@@ -51,7 +51,7 @@ pub const COMMANDS: &[Cmd] = &[
     Cmd { name: "keybox-pool", group: "keybox", summary: "keybox 池（选中/启用/到期）", args: &[], writes: &[], page: "keybox" },
     Cmd { name: "keybox-save", group: "keybox", summary: "导入 keybox（data=b64 的 XML）", args: &[arg("data", true, "b64 的 keybox XML"), arg("name", false, "池内名字（默认 sha 前 16 位）")], writes: &["pool_dir", "keybox"], page: "keybox" },
     Cmd { name: "keybox-read", group: "keybox", summary: "读 keybox 原文与解析结果", args: &[arg("name", false, "默认当前选中")], writes: &[], page: "keybox" },
-    Cmd { name: "keybox-use", group: "keybox", summary: "切换到指定 keybox 并热换", args: &[arg("name", true, "池内名字")], writes: &["keybox", "pool_dir"], page: "keybox" },
+    Cmd { name: "keybox-use", group: "keybox", summary: "切换到指定 keybox 并热换（过期的需 force=1）", args: &[arg("name", true, "池内名字"), arg("force", false, "允许启用已过期的 keybox")], writes: &["keybox", "pool_dir"], page: "keybox" },
     Cmd { name: "keybox-next", group: "keybox", summary: "启用下一份可用 keybox", args: &[], writes: &["keybox", "pool_dir"], page: "keybox" },
     Cmd { name: "keybox-delete", group: "keybox", summary: "从池里删除一份 keybox", args: &[arg("name", true, "池内名字")], writes: &["pool_dir"], page: "keybox" },
     Cmd { name: "keybox-verify", group: "keybox", summary: "体检一份 keybox 的证书链（根是否 Google）", args: &[arg("name", false, "池内名字，缺省为当前生效")], writes: &[], page: "keybox" },

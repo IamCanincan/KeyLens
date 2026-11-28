@@ -29,13 +29,27 @@
   补回名单，避免「名单被覆盖后三绿失效」。
 * `status` 补齐界面需要的 `lib_state`/`lib_bytes`/`target_file`/`keybox_file`/`log_file`/
   `props_masking`/`pif`。
+* keybox 池选箱优先 Google 根：`apply_selection` 按「有 Google 根 > 用户选中 > 到期最远」
+  排序，选完把 `selected` 对齐到实际生效的那份。真机上发现池里的 `059a…xml` 一直是
+  Google 根，只是从未被选中——旧结论「三份都没有 Google 根」是错的。
+* 过期 keybox 拒绝启用：`keybox-use` 遇到已过期的池项直接报 `E_BAD_STATE`（hook 会把
+  `not_after` 补成 now+1h，事后从状态里看不出问题），确需回滚旧链要显式加 `force=1`；
+  `keybox-save` 也会对过期叶子给出警告。
+* 自带的 X.509 解析（`core/src/x509.rs`，零依赖）：`keybox-verify` 逐张列出证书链、
+  判断根是不是 `Key Attestation CA1`、给 `strong_ready`；体检的「keybox 链」不再依赖
+  selftest 二进制。
+* `tools/install-device.ps1` 装完会真的重启并等设备换过 `boot_id` 再校验 `lib_state`，
+  修掉「`adb reboot` 是异步的、拿上一轮 `boot_completed` 直接放行」导致的假重启。
 
 #### 验证
 
-* `cargo test` 26 项、`tools/compat-test.mjs` 14 条命令、`tools/ui-selftest.mjs` 14 条读命令全过
+* `cargo test` 33 项（含界面契约对拍：界面 `call()` 必须在注册表、`EXPECT_API` 必须等于
+  契约 api）、`tools/compat-test.mjs` 14 条命令、`tools/ui-selftest.mjs` 14 条读命令全过
   （夹具来自真机 QV7709NLJ7 / XQ-DQ72 / Android 17）。
-* 真机刷入 v5：`core status` 显示已注入、keybox 选中、targets 133（含 GMS/Vending/GSF）；
-  `doctor` bad=1（keybox 链无 Google 根，环境问题）、warn=3。
+* 真机刷入 v5：`core status` 显示已注入、`lib_state=synced`、keybox 选中 Google 根那份
+  （`root_cn=Key Attestation CA1`、`strong_ready=true`）、targets 134；`doctor` 21 项
+  **bad=0**、warn=4（keybox 6 天后到期、旧链、身份与真机不同、zygisk）。
+* 过期 keybox 用例在真机上验证：`keybox-use name=dfe733…xml` 被拒，active 仍是 Google 根那份。
 
 #### 已知
 
