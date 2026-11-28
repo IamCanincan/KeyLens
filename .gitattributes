@@ -1,24 +1,8 @@
-# 换行符策略：脚本与文本文件一律使用 LF
-# 原因：shell / awk 脚本若带 CRLF，Android 上会因 shebang 末尾多出 \r 而无法执行
-#       （表现为 "/system/bin/sh^M: not found"），导致模块入口脚本失效；
-#       在 Windows 上本地打包时尤其容易踩到。
-# 自身也必须是 LF：在 Windows 上若被转成 CRLF，规则里的模式会带上 \r 而失效
-.gitattributes  text eol=lf
-
-*.sh    text eol=lf
-*.awk   text eol=lf
-*.prop  text eol=lf
-*.json  text eol=lf
-*.md    text eol=lf
-*.yml   text eol=lf
-# WebUI 资源：CRLF 会让 WebView 里的行内脚本/样式行为异常，也污染 base64 前的文本内容
-*.html  text eol=lf
-*.css   text eol=lf
-*.js    text eol=lf
-.gitignore  text eol=lf
-LICENSE     text eol=lf
-module/META-INF/com/google/android/update-binary  text eol=lf
-module/META-INF/com/google/android/update-script  text eol=lf
-
-# Rust 源码固定 LF：Windows 上检出成 CRLF 会污染 diff，也可能让 CI 构建出岔
-rust/**   text eol=lf
+﻿# 统一行尾：仓库里的脚本一律 LF（设备上的 sh 不接受 CRLF）
+* text=auto eol=lf
+*.sh text eol=lf
+*.ps1 text eol=crlf
+*.bat text eol=crlf
+*.png binary
+*.so binary
+*.zip binary
