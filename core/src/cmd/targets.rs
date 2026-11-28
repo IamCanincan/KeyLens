@@ -24,7 +24,9 @@ pub fn run(name: &str, args: &Args, paths: &Paths) -> Result<J> {
 /// 名单 + 解析后的 uid 快照。UI 用 `rows` 渲染，脚本用 `packages`/`uids`。
 fn targets_cmd(args: &Args, paths: &Paths) -> Result<J> {
     let mut refresh = "";
-    if args.flag("refresh") {
+    // v4 的界面传 `targets refresh`（位置参数），v5 的脚本传 `refresh=1`；两者都认。
+    let asked = args.flag("refresh") || args.positional().iter().any(|p| p == "refresh");
+    if asked {
         refresh = targets::refresh(paths)?;
     }
     let list = targets::read_list(paths);

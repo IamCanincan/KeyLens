@@ -112,7 +112,12 @@
 * 界面仍走 `webui/src/compat.js`（JSON → v4 kv/TSV）过渡，下一步改成直接吃 JSON。
 * STRONG 需要一份含 Google 根、且叶子长期有效的 keybox；池里唯一一份 Google 根
   （`059a99e975644ba3.xml`）的叶证书 **2026-12-04 到期**，到期后会自动回落到没有 Google 根
-  的那份。三绿的实测还没做：设备有安全锁，Play Integrity 检查器点不了，需要用户解锁一次。
+  的那份。
+* **三绿实测：当前不成立**（`NO_INTEGRITY`，token 里所有字段 `UNEVALUATED`）。已确认
+  注入生效、GMS/Vending 每次请求都走软件 TA、链根是 `Key Attestation CA1`、`selftest=ok`；
+  把这两个包移出名单走真 TEE 的对照实验也得到 `NO_INTEGRITY` ⇒ 不是 v5 回归，更像
+  keybox 被 Google 拒绝或检查器本身读不到 device 结论。排查过程与复现命令见
+  `docs/v5/PI-DEBUG.md`；锁屏状态下也能验收：`tools/three-green.ps1 -NoUnlock -TapRequest`。
 
 ---
 
