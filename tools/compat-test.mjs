@@ -61,5 +61,47 @@ for (const file of readdirSync(fix).filter((f) => f.endsWith('.json')).sort()) {
   checked++;
 }
 if (!checked) { console.log('没有可用夹具'); process.exit(1); }
+
+// 写命令：v4 界面按 0/1 与具体键取值（`saved=1`、`created=1`、`applied=N`），单独钉一遍。
+const WRITES = process.argv[4] || 'tests/fixtures/corejson-writes';
+const WANT = {
+  'autosync-off': { autosync: 'off' },
+  'autosync-on': { autosync: 'on' },
+  'props-off': { props_masking: 'off' },
+  'props-on': { props_masking: 'on' },
+  'props-apply': { applied: '17', mismatch: '0' },
+  'backup-create': { created: '1', name: 'demo', files: '2' },
+  'backup-delete': { deleted: '1', name: 'demo' },
+  'keybox-delete': { __fail: 'E_BAD_STATE' },
+};
+let wchecked = 0;
+if (existsSync(WRITES)) {
+  for (const file of readdirSync(WRITES).filter((f) => f.endsWith('.json')).sort()) {
+    const cmd = file.replace(/\.json$/, '');
+    const want = WANT[cmd];
+    if (!want) continue;
+    let pkt;
+    try { pkt = JSON.parse(readFileSync(join(WRITES, file), 'utf8')); } catch (e) { console.log(`FAIL ${cmd}: JSON 解析失败 ${e.message}`); fail++; continue; }
+    if (want.__fail) {
+      if (pkt.ok || !pkt.error || pkt.error.code !== want.__fail) { console.log(`FAIL ${cmd}: 期望 ${want.__fail} 失败包`); fail++; continue; }
+      console.log(`ok   ${cmd}: 失败包 ${want.__fail}`);
+      wchecked++;
+      continue;
+    }
+    if (!pkt.ok) { console.log(`FAIL ${cmd}: 夹具是失败包`); fail++; continue; }
+    const text = toLegacy(cmd, pkt.data);
+    const have = kvKeys(text);
+    const bad = [];
+    Object.keys(want).forEach((k) => {
+      const line = text.split('\n').find((l) => l.startsWith(k + '='));
+      const v = line ? line.slice(k.length + 1) : undefined;
+      if (v !== want[k]) bad.push(`${k}=${v === undefined ? '缺' : v}（期望 ${want[k]}）`);
+    });
+    if (bad.length) { console.log(`FAIL ${cmd}: ${bad.join('；')}`); fail++; continue; }
+    console.log(`ok   ${cmd}: ${have.size} 键`);
+    wchecked++;
+  }
+}
+
 if (fail) { console.log(`\n${fail} 项失败`); process.exit(1); }
-console.log(`\n兼容层自检通过（${checked} 条）`);
+console.log(`\n兼容层自检通过（${checked} 条读 + ${wchecked} 条写）`);

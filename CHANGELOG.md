@@ -61,7 +61,7 @@
 #### 验证
 
 * `cargo test` 34 项（含界面契约对拍：界面 `call()` 必须在注册表、`EXPECT_API` 必须等于
-  契约 api）、`tools/compat-test.mjs` 14 条命令、`tools/ui-selftest.mjs` 14 条读命令全过
+  契约 api）、`tools/compat-test.mjs` 14 条读命令 + 8 条写命令（含布尔必须发 0/1 的钉子）、`tools/ui-selftest.mjs` 14 条读命令全过
   （夹具来自真机 QV7709NLJ7 / XQ-DQ72 / Android 17）。
 * 真机刷入 v5：`core status` 显示已注入、`lib_state=synced`、keybox 选中 Google 根那份
   （`root_cn=Key Attestation CA1`、`strong_ready=true`）、targets 134；`doctor` 21 项

@@ -15,6 +15,8 @@ function flat(obj, prefix, out) {
     var v = obj[k], key = prefix ? prefix + '_' + k : k;
     if (v && typeof v === 'object' && !Array.isArray(v)) flat(v, key, out);
     else if (Array.isArray(v)) out.push([key, v.join(',')]);
+    // v4 的写命令结果是 0/1（`saved=1`、`created=1`），布尔不能直接 String() 成 "true"。
+    else if (typeof v === 'boolean') out.push([key, v ? 1 : 0]);
     else out.push([key, v]);
   });
   return out;
