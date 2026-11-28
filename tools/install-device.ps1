@@ -61,8 +61,10 @@ if ($Reboot) {
     Wait-ForDevice
     Start-Sleep -Seconds 4
 } else {
-    # Hot path: sync the lib into /data/misc/keystore, then restart keystore2 so the
-    # new .so is mapped; keylens-watch re-injects on the service callback.
+    # Hot path: restart the module's own supervisor (it re-runs boot late and starts
+    # watch + housekeeping), then restart keystore2 so the new .so is the one mapped.
+    adb shell "setsid sh /data/adb/modules/keylens/service.sh >/dev/null 2>&1 < /dev/null &" 2>&1 | Out-Null
+    Start-Sleep -Seconds 3
     adb shell "/data/adb/modules/keylens/bin/keylens-core boot late" 2>&1 | Out-Null
     $old = (adb shell "pidof keystore2" 2>&1 | Out-String).Trim()
     if ($old -match '^\d+') {

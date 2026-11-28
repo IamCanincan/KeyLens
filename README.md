@@ -43,7 +43,9 @@ tools/build.sh     唯一构建入口（WSL）
 - **身份**：Google 机型指纹目录，每日在设备上检查一次，有更新自动套用；同时伪装 `ro.product.*` / `ro.build.*` / vending 字段。
 - **证词保真**：证词记录版本跟随设备声明的 KeyMint HAL 版本；写入 brand/device/product/manufacturer/model 与真机序列号/IMEI；身份保存后即时生效，不用重启。
 - **keybox**：多份池、选中编辑、启停与热换；成功启用的选择跨重启保留，过期或文件丢失时自动选池内到期最晚的一份；体检盯有效期与证书链。
+- **自动维护**：管家每 6 小时清一次过期箱子并重新选箱；换箱后自动重启 GMS/Vending 让它们立刻重新出证。池里放一份长期有效的 Google 根 keybox，三绿到期会自己接上，不用手动维护。
 - **可观测**：出证审计（谁、何时、generate/import、证书张数）、运行日志、体检（21 项）、备份与回滚。
+- **环境自查**：`keylens-core audit` 逐项检查模块留在磁盘和属性里的痕迹是否只有属主可见；真机验收把它当硬断言。
 - **单入口 WebUI**：所有命令都只在 WebUI 里出现；命令层契约与界面由自检闸门双向核对。
 
 ## 安装
@@ -103,6 +105,8 @@ powershell -File tools/three-green.ps1 -NoUnlock -TapRequest
 - 只有证书生成模式，没有「重签真机硬件证词」的 patch 模式。
 - 单一全局身份；没有按 App 分组的 profile。
 - 换 keybox 后，旧应用已存的证书链不会自动重签；体检的「旧链」会点名这类应用，重建其密钥即可。
+- 三绿的持续性取决于 keybox：池里必须有一份长期有效的 Google 根 keybox。只有自制根时会退到
+  BASIC（模块会照常自动选箱、清过期项，但救不回 STRONG）。
 - 证词的 verified boot key/hash 优先取 keybox 叶证书里的 attestation 扩展（签发方当时的真机取值），
   没有该扩展时回落本机种子派生；module hash 仍由种子派生，未从真 TEE 采集。
 

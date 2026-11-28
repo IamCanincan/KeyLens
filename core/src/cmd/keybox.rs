@@ -26,6 +26,7 @@ pub fn run(name: &str, args: &Args, paths: &Paths) -> Result<J> {
         "keybox-verify" => keybox::verify(paths, args.get("name")),
         "keybox-next" => keybox::next(paths),
         "keybox-delete" => keybox::delete(paths, args.req("name")?),
+        "keybox-prune" => Ok(keybox::prune_json(paths)),
         other => unreachable!("keybox::run {other}"),
     }
 }

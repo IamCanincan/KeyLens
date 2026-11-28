@@ -139,7 +139,7 @@ pub fn save(paths: &Paths, raw_b64: &str) -> Result<J> {
     state::write_atomic(&path, body.as_bytes(), "root:root", 0o600, None)
         .map_err(|e| Error::io("写 identity.prop", e))?;
     write_hal_info(paths)?;
-    let restarted = restart_identity_consumers();
+    let restarted = restart_consumers();
 
     let mut d = J::obj();
     d.boolean("saved", true)
@@ -297,8 +297,8 @@ pub fn vintf_attest_version() -> i64 {
     200
 }
 
-/// 身份变了要让 GMS/Vending 重新读证书链。
-fn restart_identity_consumers() -> Vec<String> {
+/// 身份/证书链变了要让 GMS/Vending 重新读证书链（不然它们手里是旧链的缓存）。
+pub fn restart_consumers() -> Vec<String> {
     let mut done = Vec::new();
     for name in ["com.google.android.gms.unstable", "com.android.vending"] {
         for pid in pids_by_cmdline(name) {

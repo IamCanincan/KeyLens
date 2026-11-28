@@ -102,6 +102,11 @@ if ($shim -like '*"ok":true*') { Report 'shim.status' 'PASS' 'ok' } else { Repor
 $rc = Sh ("$MOD/bin/keylens-core bogus-command >/dev/null 2>&1; echo `$?")
 if ($rc -eq '3') { Report 'exit.unknown' 'PASS' '3' } else { Report 'exit.unknown' 'FAIL' ("rc=" + $rc) }
 
+$audit = CoreJson 'audit'
+if ($audit -and $audit.ok -and $audit.data.ok) { Report 'audit.hidden' 'PASS' ('checked=' + [string]$audit.data.checked) }
+elseif ($audit -and $audit.ok) { Report 'audit.hidden' 'FAIL' ('issues=' + [string]$audit.data.issues.Count) }
+else { Report 'audit.hidden' 'WARN' 'audit command unavailable' }
+
 if (-not $Quiet) {
   Write-Host ''
   Write-Host ("total={0} fail={1} warn={2}" -f $script:total, $script:fail, $script:warn)

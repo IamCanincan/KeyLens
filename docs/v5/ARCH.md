@@ -95,10 +95,20 @@ shell 只保留「时序 + 外部程序」这两件事，业务逻辑全在 core
 | 阶段 | 入口 | 内容 |
 | --- | --- | --- |
 | post-fs-data | `module/post-fs-data.sh`（≤15 行） | `keylens-core boot early`：ensure seed、写身份属性（输出 `k=v` 由 shell 逐条 `resetprop`） |
-| late_start | `module/service.sh`（≤50 行） | 等 `sys.boot_completed` → `keylens-core boot late`：HAL/IDS/keybox/名单 → 同步 lib → `keylens-inject`；起 `keylens-watch` |
+| late_start | `module/service.sh`（≤50 行） | 等 `sys.boot_completed` → `keylens-core boot late`：HAL/IDS/keybox/名单 → 同步 lib → `keylens-inject`；起 `keylens-watch` 与「六小时一轮的管家」 |
 | 常驻 | `keylens-watch`（C++，保留） | servicemanager 事件 → 重新注入；`packages.list` 变化 → `keylens-core targets refresh` |
+| 管家 | `service.sh` 里的 `while sleep 21600` | `keybox-prune`（过期且未生效的箱子挪进 `expired/`）+ `boot late`（重新选箱、必要时重注入） |
 
 `boot late` 内部按依赖排序并各自带超时，任一步失败写 `.kl-status` 的 `stage=` 字段，体检据此点名。
+
+**自动维护链**：选箱顺序是「有 Google 根 > 用户选中 > 到期最远」，`keybox-use` / `keybox-next`
+/ 管家换箱成功后都会重启 `com.android.vending` 与 `com.google.android.gms.unstable`，让它们丢掉
+旧链缓存立即重新出证。所以池里只要有一份长期有效的 Google 根 keybox，叶证书到期当天三绿会自己
+接上，不需要用户操作。
+
+**痕迹自查**：`keylens-core audit` 检查 `/data/adb/keylens` 整棵树与 `/data/misc/keystore/.kl-*`
+是否只有属主可访问、属主是否 root/keystore，以及 `getprop` 里有没有指向本模块的属性；
+`verify-device.ps1` 把它当硬断言（真机上靠它抓出 `expired/` 0777、`.lock` 0666 两处暴露）。
 
 > **否决记录（2026-11-28）**：曾实现过 `core.sock` 常驻守护（socket + 线程池 + 单行协议，`tools/dev-daemon.sh` 台架覆盖「走 socket 与就地执行逐字节相同」）。真机实测**没有收益**：`status` 30–36ms（守护）vs 25–44ms（就地），六条命令序列 72–75ms vs 72–86ms——Android 上 fork+exec 只要几毫秒，开销在文件读取与 `selftest` 子进程，不在进程启动。为不为 0 收益增加一个 root 属主的 socket 与「升级后旧二进制继续服务」的风险，已整棵回退。若将来有真正的共享状态（缓存、事件推送）再做。
 
@@ -239,6 +249,8 @@ v5 判定顺序（`route.cpp`，纯函数，主机可单测）：
 | 真机三绿 | 完成 | 2026-11-28 实测 Play 商店「检查完整性」返回 `MEETS_BASIC_INTEGRITY, MEETS_DEVICE_INTEGRITY, MEETS_STRONG_INTEGRITY`。根因是 TA 拒绝 ID 证词（`CANNOT_ATTEST_IDS`：GMS 按真实机型请求、模块预置伪装身份），改成回显调用方请求后通过；验收 `node tools/pi-play.mjs`，细节见 `docs/v5/PI-DEBUG.md` |
 | P2 原生深水区 | 进行中 | 已完成：认证绑定密钥 fail-closed、keybox 池去重/过期锁/摘要修错、看门狗自愈与 keystore2 重启重注入实测、证词 ROT 跟 keybox 走；待做：多模块 GOT（现在只补 keystore2 主可执行文件）、HAL 版本门禁 + 未知事务码回落到真 TEE、AIDL relay（`native/third_party/interfaces` 已入库）。`chars_` 只是进程内缓存，未命中会从 TA 重算，**不算缺口** |
 | P3 前端重写 | 待开 | 按页吃 JSON、去掉 compat |
+| 自动维护 | 完成 | 管家每 6 小时 `keybox-prune` + `boot late`；换箱后重启 GMS/Vending；池里过期项归档到 `keyboxes/expired/`（0700）。只要池里有一份长期有效的 Google 根 keybox，三绿到期自动接上 |
+| 环境隐藏 | 完成 | `keylens-core audit` 自查磁盘/属性痕迹，零问题；`verify-device.ps1` 23 项含该断言。真机上抓出并修掉 `expired/` 0777、`.lock` 0666 |
 
 真机实测（2026-11-28，XQ-DQ72 / Android 17）：
 
@@ -256,7 +268,8 @@ v5 判定顺序（`route.cpp`，纯函数，主机可单测）：
 wsl -d Debian --cd '<repo>' -- sh tools/dev-core.sh test      # 单元 + 契约对拍
 wsl -d Debian --cd '<repo>' -- sh tools/build.sh              # 构建 + 兼容层/界面链路自检
 powershell -File tools/release.ps1                             # 构建 + 装机重启 + 验收
-powershell -File tools/verify-device.ps1                       # 只跑真机验收（22 项）
-powershell -File tools/three-green.ps1                         # 三绿验收（等解锁）
+powershell -File tools/verify-device.ps1                       # 只跑真机验收（23 项，含 audit）
+node tools/pi-play.mjs                                         # 三绿验收（Play 商店「检查完整性」）
+adb shell /data/adb/modules/keylens/bin/keylens-core audit     # 环境隐藏自查
 adb shell /data/adb/modules/keylens/bin/keylens-core doctor    # 体检
 ```

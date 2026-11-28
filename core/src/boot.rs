@@ -62,6 +62,10 @@ fn late(paths: &Paths) -> Result<()> {
     log(paths, "boot late start")?;
     seed_identity(paths)?;
     identity::write_hal_info(paths)?;
+    let pruned = keybox::prune(paths);
+    if !pruned.is_empty() {
+        log(paths, &format!("keybox prune moved={}", pruned.len()))?;
+    }
     let _ = keybox::apply_selection(paths)?;
     match crate::rot::sync(paths, now_ms()) {
         Ok(Some(src)) => log(paths, &format!("rot source={src}"))?,

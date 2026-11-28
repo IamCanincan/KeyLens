@@ -13,12 +13,18 @@ mkdir -p "$HOME_DIR" 2>/dev/null
 exec >>"$LOG" 2>&1
 echo "=== $(date) keylens service start"
 
-# 上一代 watcher 一律收掉，避免双守护同时注入。
+# 上一代 watcher / 管家一律收掉，避免双守护同时注入、两处同时选箱。
 if [ -f "$HOME_DIR/watchdog.pid" ]; then
     kill "$(cat "$HOME_DIR/watchdog.pid" 2>/dev/null)" 2>/dev/null
     rm -f "$HOME_DIR/watchdog.pid"
 fi
+if [ -f "$HOME_DIR/housekeeping.pid" ]; then
+    kill "$(cat "$HOME_DIR/housekeeping.pid" 2>/dev/null)" 2>/dev/null
+    rm -f "$HOME_DIR/housekeeping.pid"
+fi
 for p in $(pidof keylens-watch 2>/dev/null); do kill "$p" 2>/dev/null; done
+# 老版本（做过常驻 socket 实验的构建）留下的文件，顺手清掉。
+rm -f "$HOME_DIR/core.sock" "$HOME_DIR/core.pid"
 
 i=0
 while [ "$(getprop sys.boot_completed)" != "1" ] && [ "$i" -lt 180 ]; do
@@ -43,4 +49,17 @@ done
     done
 ) &
 echo $! >"$HOME_DIR/watchdog.pid"
+
+# 定时管家：每 6 小时做一次「清过期 keybox + 重新选箱」。
+# 三绿依赖 keybox 的叶证书，箱到期后如果不换，STRONG 会静默掉；
+# 这里不需要网络、不需要用户操作，到期当天就会被换到池里最远的那份。
+(
+    while true; do
+        sleep 21600
+        "$CORE" keybox-prune >/dev/null 2>&1
+        "$CORE" boot late >/dev/null 2>&1
+        echo "=== $(date) housekeeping: keybox-prune + boot late"
+    done
+) &
+echo "$!" >"$HOME_DIR/housekeeping.pid"
 echo "=== $(date) keylens service armed"

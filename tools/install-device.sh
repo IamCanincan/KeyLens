@@ -32,7 +32,10 @@ if [ "$reboot_after" = 1 ]; then
     exit 0
 fi
 
-# 热更新：同步库 → 重启 keystore2 → 等重新注入。
+# 热更新：重启模块自己的管家（它会重跑 boot late、拉起 watch 与定时清理）
+# → 再重启 keystore2 让它映射新库 → 等重新注入。
+adb shell 'setsid sh /data/adb/modules/keylens/service.sh >/dev/null 2>&1 < /dev/null &' >/dev/null 2>&1 || true
+sleep 3
 adb shell '/data/adb/modules/keylens/bin/keylens-core boot late' >/dev/null 2>&1 || true
 old=$(adb shell 'pidof keystore2' 2>/dev/null | tr -d '\r\n ')
 [ -n "$old" ] && adb shell "kill -9 $old" >/dev/null 2>&1 || true

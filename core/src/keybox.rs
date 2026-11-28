@@ -7,6 +7,7 @@
 //!      超时就回滚到旧文件，绝不把一份没被接受的 keybox 留在池选里。
 
 use std::fs;
+use std::os::unix::fs::PermissionsExt;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::error::{Error, Result};
@@ -280,6 +281,50 @@ fn check_name(name: &str) -> Result<&str> {
     Ok(name)
 }
 
+/// 把池里已过期的条目挪进 `expired/` 子目录（生效中的那份永远不动），
+/// 返回挪走的文件名。开机做一次，池子不会越攒越多的「已过期、删不掉、看着像可用」。
+pub fn prune(paths: &Paths) -> Vec<String> {
+    let now = now_ms();
+    let d = dir(paths);
+    let dead = d.join("expired");
+    let live = active_name(paths);
+    let mut moved = Vec::new();
+    // 进程 umask 为 0 时 create_dir_all 会给 0777，过期箱子也没必要让别的应用列出来。
+    if fs::create_dir_all(&dead).is_err() {
+        return moved;
+    }
+    let _ = fs::set_permissions(&dead, fs::Permissions::from_mode(0o700));
+    for e in pool(paths) {
+        if Some(&e.name) == live.as_ref() {
+            continue;
+        }
+        let Some(after) = e.not_after else { continue };
+        let ms = if after > 10_000_000_000 { after } else { after * 1000 };
+        if ms > now {
+            continue;
+        }
+        if fs::rename(d.join(&e.name), dead.join(&e.name)).is_ok() {
+            moved.push(e.name);
+        }
+    }
+    if !moved.is_empty() {
+        let rest: Vec<PoolEntry> = pool(paths)
+            .into_iter()
+            .filter(|e| !moved.contains(&e.name))
+            .collect();
+        let _ = write_manifest(paths, &rest);
+    }
+    moved
+}
+
+/// `keybox-prune` 的输出。
+pub fn prune_json(paths: &Paths) -> J {
+    let moved = prune(paths);
+    let mut d = J::obj();
+    d.int("removed", moved.len() as i64).arr_str("files", &moved);
+    d
+}
+
 pub fn use_name(paths: &Paths, name: &str, force: bool) -> Result<J> {
     let name = check_name(name)?;
     let bytes = read(paths, name)?;
@@ -292,10 +337,14 @@ pub fn use_name(paths: &Paths, name: &str, force: bool) -> Result<J> {
     }
     let not_after = activate(paths, &bytes)?;
     remember(paths, name)?;
+    // 换了链，GMS/Vending 手里还是旧链的缓存；重启它们让应用重新出证，
+    // 不然用户要等到「下次装新应用」才看到三绿回来。
+    let restarted = crate::identity::restart_consumers();
     let mut d = J::obj();
     d.boolean("used", true)
         .str("file", name)
-        .int("not_after", not_after);
+        .int("not_after", not_after)
+        .arr_str("restarted", &restarted);
     Ok(d)
 }
 
@@ -528,6 +577,33 @@ mod tests {
         assert!(!expired(&p, "new.xml", now_ms()));
         let blocked = matches!(use_name(&p, "old.xml", false), Err(Error::BadState(_)));
         assert!(blocked, "过期的 keybox 必须被拒绝");
+    }
+
+    #[test]
+    fn prune_moves_expired_but_keeps_live() {
+        let p = paths("prune");
+        let d = p.file("pool_dir");
+        fs::create_dir_all(&d).unwrap();
+        fs::write(d.join("old.xml"), b"<Key old/>").unwrap();
+        fs::write(d.join("live.xml"), b"<Key live/>").unwrap();
+        fs::write(
+            d.join(POOL_MANIFEST),
+            format!("a\t{0}\told.xml\nb\t{1}\tlive.xml\n", 1_600_000_000_000i64, 4_000_000_000_000i64),
+        )
+        .unwrap();
+        // live.xml 内容与生效 keybox 相同 → active，过期了也不能挪。
+        fs::write(p.file("keybox"), b"<Key live/>").unwrap();
+        let moved = prune(&p);
+        assert_eq!(moved, vec!["old.xml".to_string()]);
+        assert!(!d.join("old.xml").exists());
+        assert!(d.join("expired").join("old.xml").exists());
+        let mode = fs::metadata(d.join("expired")).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o700, "expired/ 必须是 0700，别的应用不该能列出");
+        assert!(d.join("live.xml").exists());
+        // manifest 里只该剩下 live。
+        let rest = pool(&p);
+        assert_eq!(rest.len(), 1);
+        assert_eq!(rest[0].name, "live.xml");
     }
 
     #[test]

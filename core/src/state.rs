@@ -111,6 +111,8 @@ impl Lock {
             fs::create_dir_all(parent)?;
         }
         let file = OpenOptions::new().create(true).read(true).write(true).open(path)?;
+        // 进程 umask 为 0 时新建文件会是 0666：锁文件里只有 pid 之类，但没必要给别的应用读。
+        fs::set_permissions(path, fs::Permissions::from_mode(0o600))?;
         let rc = unsafe { flock(file.as_raw_fd(), LOCK_EX) };
         if rc != 0 {
             return Err(io::Error::last_os_error());
@@ -139,6 +141,16 @@ mod tests {
         let kv = read_kv(&p);
         assert_eq!(kv.get("a").map(String::as_str), Some("1"));
         assert_eq!(kv.get("b").map(String::as_str), Some("x y"));
+        assert_eq!(fs::metadata(&p).unwrap().permissions().mode() & 0o777, 0o600);
+    }
+
+    #[test]
+    fn lock_file_is_private() {
+        let dir = tmpdir("lock");
+        let p = dir.join("home.lock");
+        // 测试进程可能以任意 umask 运行；拿锁后文件必须收敛到 0600。
+        env::remove_var("KL_LOCK_HELD");
+        let _lock = Lock::acquire(&p).unwrap();
         assert_eq!(fs::metadata(&p).unwrap().permissions().mode() & 0o777, 0o600);
     }
 

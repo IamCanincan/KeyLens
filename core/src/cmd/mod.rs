@@ -1,6 +1,7 @@
 //! 命令分发与参数解析。命令名与元数据在 `registry`，实现按组拆在子模块里。
 
 pub mod attest;
+pub mod audit;
 pub mod backups;
 pub mod contract;
 pub mod diag;
@@ -115,6 +116,7 @@ pub fn dispatch(name: &str, mut args: Args, paths: &Paths) -> Result<J> {
         "props" | "props-apply" | "props-on" | "props-off" => props::run(name, args, paths),
         n if n.starts_with("keybox-") => keybox::run(name, args, paths),
         "log" | "clear-log" | "doctor" => diag::run(name, args, paths),
+        "audit" => audit::run(paths, args),
         "attest-log" | "boot-hash" => attest::run(name, args, paths),
         n if n == "backups" || n.starts_with("backup-") => backups::run(name, args, paths),
         "autosync-on" | "autosync-off" => settings::run(name, args, paths),

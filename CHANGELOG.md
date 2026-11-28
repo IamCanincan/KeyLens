@@ -9,8 +9,19 @@
 * **单树单核心**：运行时只剩 `module/` 一棵树，业务全部收进 `bin/keylens-core`（Rust，零依赖，
   musl 静态）。`post-fs-data.sh` / `service.sh` / `webui.sh` 退化成四行到四十几行的壳，
   v3/v4 的两套命令层（`module/lib/*.sh`、`native/automation/{webui,common}.sh`）删除。
+* **自动维护（三绿不再需要人管）**：`service.sh` 起一个六小时一轮的管家，跑
+  `keybox-prune`（把过期且未生效的箱子挪进 `keyboxes/expired/`，生效那份永不动）+
+  `boot late`（重新选箱、必要时重注入）。选箱顺序是「有 Google 根 > 用户选中 > 到期最远」，
+  所以只要池里放着一份长期有效的 Google 根 keybox，叶证书到期当天会自动换过去。
+  换箱成功后会重启 `com.android.vending` 与 `com.google.android.gms.unstable`，
+  让它们丢掉旧链缓存、立刻重新出证（否则三绿要等到下一次装新应用才回来）。
+* **环境隐藏自查**：新增 `audit` 命令，逐项检查模块在磁盘上留下的东西——`/data/adb/keylens`
+  整棵树与 `/data/misc/keystore/.kl-*` 是否只有属主可读写、属主是否 root/keystore，
+  以及 `getprop` 里有没有能指向本模块的属性。真机上它抓出了两处真实暴露
+  （`keyboxes/expired/` 是 0777、锁文件是 0666），都已收敛到 0700/0600。
+  `verify-device.ps1` 把它作为一项硬断言。
 * **一条契约**：`keylens-core <命令> k=v` 输出单行 JSON（`api=5`），退出码 0/1/2/3 分别表示
-  业务失败（看 JSON）/ 运行时错 / 参数错 / 未知或未实现。36 条命令的注册表同时生成契约与文档。
+  业务失败（看 JSON）/ 运行时错 / 参数错 / 未知或未实现。38 条命令的注册表同时生成契约与文档。
 * **路径唯一源**：`schema/paths.json` → `tools/gen.mjs` → Rust 常量与 C 头。`/data/misc/keystore`
   与 `/data/adb/keylens` 下的每个文件、属主、SEAndroid 标签只写一次；写盘统一
   `write_atomic`（chown 在 rename 之前），修掉「先 chown 再 mv 导致 hook 永久回落真 TEE」的老坑。
