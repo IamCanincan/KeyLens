@@ -69,6 +69,12 @@ for f in module.prop customize.sh post-fs-data.sh service.sh uninstall.sh webui.
 done
 [ -x "$MOD/bin/keylens-core" ] || { echo "build: keylens-core 不可执行" >&2; exit 1; }
 grep -q '^id=keylens$' "$MOD/module.prop" || { echo "build: module.prop id 不对" >&2; exit 1; }
+# 设备上的 sh 不接受 CRLF：脚本里出现 \r 会让模块在开机阶段静默失败。
+if grep -lU "$(printf '\r')" "$MOD"/*.sh >/dev/null 2>&1; then
+    echo "build: 模块脚本含 CRLF，无法在设备上执行" >&2
+    grep -lU "$(printf '\r')" "$MOD"/*.sh >&2
+    exit 1
+fi
 python3 - "$MOD/bin/keylens-core" <<'PY'
 import struct, sys
 b = open(sys.argv[1], "rb").read(20)
