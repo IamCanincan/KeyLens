@@ -39,6 +39,18 @@ fi
 echo "== WebUI"
 $NODE native/webui/build.mjs
 
+echo "== native"
+NDK=${NDK_HOME:-/opt/android-ndk/android-ndk-r27d}
+if [ -n "${KL_SKIP_NATIVE:-}" ]; then
+    echo "   跳过（KL_SKIP_NATIVE=1），用已有 native/out 产物"
+elif [ ! -d "$NDK" ]; then
+    echo "   跳过：找不到 NDK（$NDK），用已有 native/out 产物"
+elif [ -n "${KL_REBUILD_NATIVE:-}" ] || [ ! -f native/out/libkeylens.so ]; then
+    sh tools/build-native.sh || { echo "build: 原生层构建失败（要沿用旧产物请设 KL_SKIP_NATIVE=1）" >&2; exit 1; }
+else
+    echo "   用已有 native/out 产物（KL_REBUILD_NATIVE=1 强制重建）"
+fi
+
 echo "== 组装 $MOD"
 rm -rf "$OUT"
 mkdir -p "$MOD/bin" "$MOD/lib" "$MOD/webroot"

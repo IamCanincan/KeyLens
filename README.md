@@ -58,11 +58,16 @@ tools/build.sh     唯一构建入口（WSL）
 ## 构建
 
 ```sh
-# 原生层（libkeylens.so / inject / watch / identity；在 WSL 里跑）
-sh tools/build-native.sh          # 或 --only km|hook|inject|watch|identity|selftest
-
-# 整体打包（自动进 WSL）：schema → core（含单测与契约对拍）→ WebUI → 组装 → 自检 → ZIP
+# 整体打包（自动进 WSL）：schema → core（含单测与契约对拍）→ WebUI → 原生层
+# （有 NDK 就重编，KL_SKIP_NATIVE=1 沿用现有产物）→ 组装 → 自检 → ZIP
 wsl -d Debian --cd '<repo>' -- sh tools/build.sh
+
+# 一步到位：构建 → 装机重启 → 真机验收（→ 可选三绿）
+powershell -File tools/release.ps1
+powershell -File tools/release.ps1 -ThreeGreen
+
+# 单独调原生层（在 WSL 里跑）
+sh tools/build-native.sh          # 或 --only km|hook|inject|watch|identity|selftest
 
 # 真机：adb root 直装 dist/module，然后重启
 powershell -File tools/install-device.ps1

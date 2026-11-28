@@ -62,3 +62,44 @@ jobs:
         run: |
           node tools/compat-test.mjs
           node tools/ui-selftest.mjs
+
+  native:
+    # 原生层里有两个产物没法在 CI 复现：
+    #   keylens-watch      需要真机的 libbinder_ndk.so（NDK 的 stub 不导出 AServiceManager_*）
+    #   keylens-km-selftest 需要 aarch64 的 libcrypto.so
+    # 其余四个（TA 静态库 / libkeylens.so / inject / identity）必须能在干净环境里编出来。
+    name: native（TA / hook / inject / identity）
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustup target add aarch64-linux-android
+          cargo install cargo-ndk --locked
+
+      - name: NDK
+        uses: nttld/setup-ndk@v1
+        with:
+          ndk-version: r27d
+          add-to-path: false
+
+      - name: libclang（bindgen 用）
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libclang-dev
+
+      - name: TA 静态库
+        run: sh tools/build-native.sh --only km
+
+      - name: libkeylens.so
+        run: sh tools/build-native.sh --only hook
+
+      - name: inject / identity
+        run: |
+          sh tools/build-native.sh --only inject
+          sh tools/build-native.sh --only identity
+          file native/out/keylens-inject native/out/libkeylens_identity.so
+          ls -l native/out/libkeylens.so

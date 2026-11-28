@@ -15,8 +15,13 @@
   与 `/data/adb/keylens` 下的每个文件、属主、SEAndroid 标签只写一次；写盘统一
   `write_atomic`（chown 在 rename 之前），修掉「先 chown 再 mv 导致 hook 永久回落真 TEE」的老坑。
 * **可重入锁**：写命令统一 flock；`KL_LOCK_HELD=1` 让子进程继承，避免自锁。
-* **构建单入口**：`tools/build.sh`（WSL）串起 schema 自检 → core → WebUI → 组装 → 结构校验
-  → AArch64 ELF 断言 → 兼容层自检 → ZIP → sha256/update.json。
+* **构建单入口**：`tools/build.sh`（WSL）串起 schema 自检 → core（含单测）→ WebUI →
+  原生层（有 NDK 就重编，`KL_SKIP_NATIVE=1` 沿用现有产物，`KL_REBUILD_NATIVE=1` 强制重建）→
+  组装 → 结构校验 → AArch64 ELF 断言 → 兼容层自检 → ZIP → sha256/update.json。
+  本地连跑两遍（其中一遍全量重编原生层）产出的 ZIP sha256 完全一致。
+* **发布链**：`tools/release.ps1` 把「构建 → 装机重启 → 真机验收」串成一条命令，`-ThreeGreen`
+  再接着跑三绿验收；CI 新增 native job，在干净 ubuntu + NDK r27d 上编 TA 静态库 /
+  `libkeylens.so` / inject / identity（watch 与 selftest 依赖设备上的库，明确不跑）。
 * **遗留树收口**：删除 v3 的 `rust/`（6447 行命令层 + `parity.sh` + golden）与 `webui/`（旧前端）、
   v4 的 `native/automation/`（861+526 行脚本）、`tests/` 下 61 套 v3 shell 套件与配套 node 闸、
   `rust-build.yml` / `identity.yml` 两条 v3 workflow。测试只留 `tests/fixtures/`（真机夹具），
