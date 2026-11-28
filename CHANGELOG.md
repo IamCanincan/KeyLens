@@ -10,7 +10,7 @@
   musl 静态）。`post-fs-data.sh` / `service.sh` / `webui.sh` 退化成四行到四十几行的壳，
   v3/v4 的两套命令层（`module/lib/*.sh`、`native/automation/{webui,common}.sh`）删除。
 * **一条契约**：`keylens-core <命令> k=v` 输出单行 JSON（`api=5`），退出码 0/1/2/3 分别表示
-  业务失败（看 JSON）/ 运行时错 / 参数错 / 未知或未实现。35 条命令的注册表同时生成契约与文档。
+  业务失败（看 JSON）/ 运行时错 / 参数错 / 未知或未实现。36 条命令的注册表同时生成契约与文档。
 * **路径唯一源**：`schema/paths.json` → `tools/gen.mjs` → Rust 常量与 C 头。`/data/misc/keystore`
   与 `/data/adb/keylens` 下的每个文件、属主、SEAndroid 标签只写一次；写盘统一
   `write_atomic`（chown 在 rename 之前），修掉「先 chown 再 mv 导致 hook 永久回落真 TEE」的老坑。
@@ -29,6 +29,10 @@
   v4 的 `native/automation/`（861+526 行脚本）、`tests/` 下 61 套 v3 shell 套件与配套 node 闸、
   `rust-build.yml` / `identity.yml` 两条 v3 workflow。测试只留 `tests/fixtures/`（真机夹具），
   闸门统一为 `build.sh` 与 CI 的 `build_ci.yml`。
+* **否决记录**：试过 `core.sock` 常驻守护（socket + 线程池 + 单行协议，台架验证「走 socket 与就地
+  执行逐字节相同」），真机实测无收益——`status` 30–36ms vs 25–44ms、六条命令序列 72–75ms vs
+  72–86ms（开销在文件读取和 `selftest` 子进程，不在进程启动），已整棵回退，不留一个 root 属主
+  socket 当攻击面。结论记在 `docs/v5/ARCH.md` §6。
 
 #### 修复
 
@@ -86,8 +90,8 @@
 
 #### 验证
 
-* `cargo test` 38 项（含界面契约对拍：界面 `call()` 必须在注册表、`EXPECT_API` 必须等于
-  契约 api、keybox ROT 的 DER 解析）、`tools/compat-test.mjs` 14 条读命令 + 8 条写命令（含布尔必须发 0/1 的钉子）、`tools/ui-selftest.mjs` 14 条读命令全过
+* `cargo test` 44 项（含界面契约对拍：界面 `call()` 必须在注册表、`EXPECT_API` 必须等于
+  契约 api、keybox ROT 的 DER 解析、update 渠道解析）、`tools/compat-test.mjs` 14 条读命令 + 8 条写命令（含布尔必须发 0/1 的钉子）、`tools/ui-selftest.mjs` 14 条读命令、`tools/ui-render.mjs` 8 个页面渲染用例全过
   （夹具来自真机 QV7709NLJ7 / XQ-DQ72 / Android 17）。
 * `tools/verify-device.ps1` 把真机验收固化成 23 项检查（文件权限、契约 api/命令数、
   status 的注入/看门狗/库一致/名单/keybox、doctor bad=0、keybox 链、出证日志、shim、

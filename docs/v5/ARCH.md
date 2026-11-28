@@ -100,6 +100,8 @@ shell 只保留「时序 + 外部程序」这两件事，业务逻辑全在 core
 
 `boot late` 内部按依赖排序并各自带超时，任一步失败写 `.kl-status` 的 `stage=` 字段，体检据此点名。
 
+> **否决记录（2026-11-28）**：曾实现过 `core.sock` 常驻守护（socket + 线程池 + 单行协议，`tools/dev-daemon.sh` 台架覆盖「走 socket 与就地执行逐字节相同」）。真机实测**没有收益**：`status` 30–36ms（守护）vs 25–44ms（就地），六条命令序列 72–75ms vs 72–86ms——Android 上 fork+exec 只要几毫秒，开销在文件读取与 `selftest` 子进程，不在进程启动。为不为 0 收益增加一个 root 属主的 socket 与「升级后旧二进制继续服务」的风险，已整棵回退。若将来有真正的共享状态（缓存、事件推送）再做。
+
 ## 7. TA 与拦截层（P0 修复点）
 
 ### 7.1 路由判定（重写）
@@ -229,7 +231,7 @@ v5 判定顺序（`route.cpp`，纯函数，主机可单测）：
 | --- | --- | --- |
 | P0 单树 + schema + 构建 | 完成 | `module/` 单树、`tools/build.sh` 一条命令出包、ZIP/ELF 校验 |
 | 遗留树收口 | 完成 | `rust/`、`webui/`、`native/automation/`、61 套 v3 套件、两条 v3 workflow 已删除；单树只剩 `module/ core/ native/ native/webui/ schema/ tools/ tests/fixtures/` |
-| P1 35 条命令 Rust 化 | 完成 | `cargo test` 38 项（含界面契约对拍）；`tools/compat-test.mjs` 14 读 + 8 写；真机 21 项体检 bad=0 |
+| P1 36 条命令 Rust 化 | 完成 | `cargo test` 44 项（含界面契约对拍、update 渠道解析）；`tools/compat-test.mjs` 14 读 + 8 写；真机 21 项体检 bad=0 |
 | 运行时接线 | 完成 | `boot early/late`、lib 同步、注入、watch 守护、固定目标自愈 |
 | 构建 / 发布链 | 完成 | `tools/build.sh` 单入口（含原生层，可复现：两次构建 ZIP sha256 相同）；`tools/release.ps1` 构建→装机→验收一条命令；CI 两条 job（core+界面、native） |
 | 证词 ROT | 完成 | 优先 keybox 叶证书的 attestation 扩展（`.kl-rot`），缺失回落 seed；真机那份 keybox 无扩展，`rot_present=false` |
