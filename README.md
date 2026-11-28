@@ -21,7 +21,7 @@ v5 把命令层整个收进一个常驻核心里，运行时只剩一棵树：
 
 ```
 module/            运行时（唯一一棵树，就是刷进去的东西）
-  bin/keylens-core     Rust 核心：40 条命令 + 开机编排 + 路由判定
+  bin/keylens-core     Rust 核心：41 条命令 + 开机编排 + 路由判定
   bin/keylens-inject   ptrace 注入器
   bin/keylens-watch    servicemanager / 包变更常驻
   lib/ zygisk/ webroot/
@@ -82,6 +82,9 @@ powershell -File tools/verify-device.ps1
 
 # 不打开 Play，直接问模块「现在能不能出三绿」
 adb shell /data/adb/modules/keylens/bin/keylens-core pi
+
+# 换 keybox：从电脑推一份进去并立即生效（不用在界面里贴 base64）
+powershell -File tools/keybox-import.ps1 -File C:\path\keybox.xml
 
 # 三绿验收（推荐，走 Play 商店自带的检查，需要先解锁）
 node tools/pi-play.mjs

@@ -35,6 +35,10 @@
   超过 24 小时没更新（断网设备的常见盲区）。
 * **日志收敛**：运行日志与出证审计都只保留尾部（超过 512 KB 截到最近 128 KB，按整行切），
   长期运行不会把 `/data` 慢慢吃掉；`boot late` 每轮顺手检查一次。
+* **keybox 文件导入（`keybox-import`）**：`adb push` 一份 XML 到设备后直接
+  `keylens-core keybox-import path=/data/local/tmp/x.xml`，不用再把内容转成 base64 塞进界面；
+  同一份内容按 sha256 复用池里旧条目，导入即生效（同 `keybox-save` 的选箱/热换语义）。
+  `tools/keybox-import.ps1` 把 push → 导入 → 清理 串成一条命令，非 Google 根会打警告。
 * **环境隐藏自查**：新增 `audit` 命令，逐项检查模块在磁盘上留下的东西——`/data/adb/keylens`
   整棵树与 `/data/misc/keystore/.kl-*` 是否只有属主可读写、属主是否 root/keystore，
   以及 `getprop` 里有没有能指向本模块的属性。真机上它抓出了两处真实暴露
@@ -64,7 +68,7 @@
   `doctor` 的「软件库」按「有磁盘副本则比对内容、没副本则以映射为准」判定。
   真正的零落盘（memfd）被 SELinux 否决，证据与理由见 `docs/v5/ARCH.md` §6「否决记录」。
 * **一条契约**：`keylens-core <命令> k=v` 输出单行 JSON（`api=5`），退出码 0/1/2/3 分别表示
-  业务失败（看 JSON）/ 运行时错 / 参数错 / 未知或未实现。40 条命令的注册表同时生成契约与文档。
+  业务失败（看 JSON）/ 运行时错 / 参数错 / 未知或未实现。41 条命令的注册表同时生成契约与文档。
 * **路径唯一源**：`schema/paths.json` → `tools/gen.mjs` → Rust 常量与 C 头。`/data/misc/keystore`
   与 `/data/adb/keylens` 下的每个文件、属主、SEAndroid 标签只写一次；写盘统一
   `write_atomic`（chown 在 rename 之前），修掉「先 chown 再 mv 导致 hook 永久回落真 TEE」的老坑。

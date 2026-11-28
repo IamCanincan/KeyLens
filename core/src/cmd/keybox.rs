@@ -22,6 +22,13 @@ pub fn run(name: &str, args: &Args, paths: &Paths) -> Result<J> {
                 .ok_or_else(|| Error::Usage("keybox-read 需要 name=<池内文件名>".into()))?;
             read(name, paths)
         }
+        "keybox-import" => {
+            let file = args
+                .get("path")
+                .or_else(|| args.positional().first().map(String::as_str))
+                .ok_or_else(|| Error::Usage("keybox-import 需要 path=<设备上的 XML>".into()))?;
+            keybox::save_file(paths, file, args.get("name"))
+        }
         "keybox-use" => keybox::use_name(paths, args.req("name")?, args.flag("force")),
         "keybox-verify" => keybox::verify(paths, args.get("name")),
         "keybox-next" => keybox::next(paths),

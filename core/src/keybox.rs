@@ -215,6 +215,17 @@ fn activate(paths: &Paths, bytes: &[u8]) -> Result<i64> {
 pub fn save(paths: &Paths, raw_b64: &str, name_hint: Option<&str>) -> Result<J> {
     let decoded = crate::b64::decode(raw_b64)
         .ok_or_else(|| Error::Usage("payload 不是合法 base64".into()))?;
+    store(paths, decoded, name_hint)
+}
+
+/// 从设备上的文件导入（`adb push` 之后用），省掉把 XML 塞进 base64 的一步。
+pub fn save_file(paths: &Paths, file: &str, name_hint: Option<&str>) -> Result<J> {
+    let p = std::path::Path::new(file);
+    let bytes = fs::read(p).map_err(|e| Error::io(format!("读 {}", p.display()), e))?;
+    store(paths, bytes, name_hint)
+}
+
+fn store(paths: &Paths, decoded: Vec<u8>, name_hint: Option<&str>) -> Result<J> {
     if decoded.is_empty() {
         return Err(Error::Usage("empty keybox".into()));
     }
@@ -568,6 +579,28 @@ mod tests {
         assert_eq!(list.len(), 1);
         assert!(list[0].selected);
         assert_eq!(list[0].not_after, Some(1_900_000_000_000));
+    }
+
+    #[test]
+    fn save_file_reports_missing_path() {
+        let p = paths("import");
+        match save_file(&p, "/nonexistent/keybox.xml", None) {
+            Ok(_) => panic!("missing file should fail"),
+            Err(crate::error::Error::Io(_)) => {}
+            Err(other) => panic!("unexpected error kind: {other}"),
+        }
+    }
+
+    #[test]
+    fn save_file_rejects_non_keybox_bytes() {
+        let p = paths("import2");
+        let f = p.home.join("plain.xml");
+        fs::write(&f, b"<not-a-keybox/>").unwrap();
+        match save_file(&p, f.to_str().unwrap(), None) {
+            Ok(_) => panic!("non-keybox should fail"),
+            Err(crate::error::Error::Usage(_)) => {}
+            Err(other) => panic!("unexpected error kind: {other}"),
+        }
     }
 
     #[test]

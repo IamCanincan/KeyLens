@@ -50,6 +50,7 @@ pub const COMMANDS: &[Cmd] = &[
 
     Cmd { name: "keybox-pool", group: "keybox", summary: "keybox 池（选中/启用/到期）", args: &[], writes: &[], page: "keybox" },
     Cmd { name: "keybox-save", group: "keybox", summary: "导入 keybox（data=b64 的 XML）", args: &[arg("data", true, "b64 的 keybox XML"), arg("name", false, "池内名字（默认 sha 前 16 位）")], writes: &["pool_dir", "keybox"], page: "keybox" },
+    Cmd { name: "keybox-import", group: "keybox", summary: "从设备文件导入 keybox（path=<XML>）", args: &[arg("path", true, "设备上的 keybox XML 路径"), arg("name", false, "池内名字（默认 sha 前 16 位）")], writes: &["pool_dir", "keybox"], page: "keybox" },
     Cmd { name: "keybox-read", group: "keybox", summary: "读 keybox 原文与解析结果", args: &[arg("name", false, "默认当前选中")], writes: &[], page: "keybox" },
     Cmd { name: "keybox-use", group: "keybox", summary: "切换到指定 keybox 并热换（过期的需 force=1）", args: &[arg("name", true, "池内名字"), arg("force", false, "允许启用已过期的 keybox")], writes: &["keybox", "pool_dir"], page: "keybox" },
     Cmd { name: "keybox-next", group: "keybox", summary: "启用下一份可用 keybox", args: &[], writes: &["keybox", "pool_dir"], page: "keybox" },
@@ -97,7 +98,7 @@ mod tests {
             assert!(seen.insert(c.name), "重复命令 {}", c.name);
             assert!(!c.summary.is_empty());
         }
-        assert_eq!(COMMANDS.len(), 40, "契约仍是 40 条");
+        assert_eq!(COMMANDS.len(), 41, "契约仍是 41 条");
     }
 
     #[test]
