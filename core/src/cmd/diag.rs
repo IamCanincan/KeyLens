@@ -75,6 +75,24 @@ fn file_lines(path: &std::path::Path) -> usize {
         .unwrap_or(0)
 }
 
+/// 生效那份 keybox 快到期时，看池里有没有「更晚、且 Google 根」的接替者。
+/// 有的话到期就是自动换箱（管家六小时一轮），没有就得人去换。
+fn successor_hint(paths: &Paths, active_sec: i64) -> &'static str {
+    let active = fs::read(paths.file("keybox")).unwrap_or_default();
+    let dir = paths.file("pool_dir");
+    for e in crate::keybox::pool(paths) {
+        let Ok(bytes) = fs::read(dir.join(&e.name)) else { continue };
+        if bytes == active {
+            continue;
+        }
+        let chain = crate::x509::analyze_xml(&String::from_utf8_lossy(&bytes));
+        if chain.google_root && chain.not_after > active_sec {
+            return "到期后会自动换到池里那份更晚的 Google 根";
+        }
+    }
+    "池里没有更晚的 Google 根，到期后 STRONG 会掉；现在换一份长期有效的"
+}
+
 fn selftest(paths: &Paths) -> Option<BTreeMap<String, String>> {
     let bin = paths.moddir.join("bin/keylens-km-selftest");
     if !bin.exists() {
@@ -234,13 +252,14 @@ fn doctor(paths: &Paths) -> Result<J> {
             Row::bad("keybox", format!("已过期（{days} 天）"), "换一份 Google 根 keybox")
         } else if days == 0 {
             let hours = (sec - now_s) / 3600;
+            let hint = successor_hint(paths, sec);
             if hours < 1 {
-                Row::warn("keybox", "还有 <1 小时到期", "到期前换 keybox")
+                Row::warn("keybox", "还有 <1 小时到期", hint)
             } else {
-                Row::warn("keybox", format!("还有 {hours} 小时到期"), "到期前换 keybox")
+                Row::warn("keybox", format!("还有 {hours} 小时到期"), hint)
             }
         } else if days <= 7 {
-            Row::warn("keybox", format!("还有 {days} 天到期"), "到期前换 keybox")
+            Row::warn("keybox", format!("还有 {days} 天到期"), successor_hint(paths, sec))
         } else {
             Row::ok("keybox", format!("还有 {days} 天到期"))
         };
