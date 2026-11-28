@@ -220,10 +220,10 @@ v5 判定顺序（`route.cpp`，纯函数，主机可单测）：
 | 项 | 状态 | 备注 |
 | --- | --- | --- |
 | P0 单树 + schema + 构建 | 完成 | `module/` 单树、`tools/build.sh` 一条命令出包、ZIP/ELF 校验 |
-| P1 35 条命令 Rust 化 | 完成 | `cargo test` 26 项；`tools/compat-test.mjs` 14 条；真机 20 项体检 |
+| P1 35 条命令 Rust 化 | 完成 | `cargo test` 30 项；`tools/compat-test.mjs` 14 条；真机 21 项体检 bad=0 |
 | 运行时接线 | 完成 | `boot early/late`、lib 同步、注入、watch 守护、固定目标自愈 |
 | 界面过渡 | 进行中 | `webui/src/compat.js` 把 JSON 翻成 v4 kv/TSV；`EXPECT_API=5` |
-| 真机三绿 | 待 keybox | 路由已生效（GMS 10101 / Vending 10099 出证）；当前 3 份 keybox 均无 Google 根 |
+| 真机三绿 | 部分 | 开机选箱已自动切到 Google 根（`Key Attestation CA1`，selftest `google_root=yes / chain_certs=5`）；体检 bad=0；STRONG 实测待解锁跑 Play Integrity |
 | P2 原生深水区 | 待开 | authToken 策略、chars 持久化、多模块 GOT、HAL 版本门禁、AIDL relay |
 | P3 前端重写 | 待开 | 按页吃 JSON、去掉 compat |
 

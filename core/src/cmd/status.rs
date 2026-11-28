@@ -70,6 +70,9 @@ pub fn run(paths: &Paths) -> Result<J> {
         .find(|e| e.selected)
         .map(|e| e.name.clone())
         .unwrap_or_default();
+    let chain = std::fs::read(paths.file("keybox"))
+        .ok()
+        .map(|b| crate::x509::analyze_xml(&String::from_utf8_lossy(&b)));
     d.obj_with("keybox", |o| {
         o.str("selected", &selected_name)
             .opt_int("not_after", not_after)
@@ -77,7 +80,24 @@ pub fn run(paths: &Paths) -> Result<J> {
                 "days_left",
                 not_after.map(|t| (t - now_ms()).div_euclid(86_400_000)),
             )
-            .uint("pool", entries.len() as u64);
+            .uint("pool", entries.len() as u64)
+            .uint("certs", chain.as_ref().map(|c| c.certs).unwrap_or(0) as u64)
+            .boolean("linked", chain.as_ref().map(|c| c.linked).unwrap_or(false))
+            .boolean("google_root", chain.as_ref().map(|c| c.google_root).unwrap_or(false))
+            .str(
+                "root_cn",
+                chain
+                    .as_ref()
+                    .map(|c| c.root_cn.as_str())
+                    .unwrap_or(""),
+            )
+            .boolean(
+                "strong_ready",
+                chain
+                    .as_ref()
+                    .map(|c| c.google_root && c.linked)
+                    .unwrap_or(false),
+            );
     });
 
     d.obj_with("attest", |o| {

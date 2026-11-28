@@ -33,7 +33,8 @@ export function toLegacy(cmd, data, arg) {
       var injected = !!ks.injected, days = kb.days_left;
       var state = injected ? 'ok' : (ks.running ? 'warn' : 'bad');
       var desc = 'KeyLens · ' + (injected ? '已注入' : '未注入')
-        + (days != null ? ' · keybox ' + days + ' 天' : '');
+        + (days != null ? ' · keybox ' + days + ' 天' : '')
+        + (kb.strong_ready ? ' · 根=' + (kb.root_cn || 'Google') : (kb.certs ? ' · 根非 Google' : ''));
       var entries = (d.targets && d.targets.count) || 0;
       var root = d.targets && d.targets.root ? 1 : 0;
       return kv([

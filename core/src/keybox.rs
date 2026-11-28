@@ -361,10 +361,17 @@ pub fn apply_selection(paths: &Paths) -> Result<Option<String>> {
     };
     let active = paths.file("keybox");
     if fs::read(&active).map(|b| b == bytes).unwrap_or(false) {
+        // 内容已经是这份了：把选中标记对齐，界面上「选中」与「生效」必须一致。
+        if name != "keybox.xml" && name != selected {
+            let _ = remember(paths, &name);
+        }
         return Ok(None);
     }
     state::write_atomic(&active, &bytes, "keystore:keystore", 0o600, Some("keystore_data_file"))
         .map_err(|e| Error::io("写 keybox", e))?;
+    if name != "keybox.xml" {
+        let _ = remember(paths, &name);
+    }
     Ok(Some(name))
 }
 
