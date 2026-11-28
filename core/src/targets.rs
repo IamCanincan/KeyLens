@@ -61,6 +61,14 @@ pub fn installed(third_party_only: bool) -> Option<Vec<(String, i32)>> {
     }
 }
 
+/// 某个包当前安装的 uid（没装返回 None）。给 `pi` 这类自检判断「名单里有没有 GMS」用。
+pub fn uid_of(pkg: &str) -> Option<i32> {
+    installed(false)?
+        .into_iter()
+        .find(|(name, _)| name == pkg)
+        .map(|(_, uid)| uid)
+}
+
 pub fn read_list(paths: &Paths) -> Vec<String> {
     state::read_text(&paths.file("targets"))
         .unwrap_or_default()

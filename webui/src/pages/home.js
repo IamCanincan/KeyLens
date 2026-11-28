@@ -48,6 +48,46 @@ function metrics(status, doctor) {
   return grid;
 }
 
+function readyCard(pi, ctx) {
+  if (!pi) {
+    return card('kl-card-pad', el('p', 'kl-hint', '这版核心还没有 pi 自检，升级后再看。'));
+  }
+  const tone = pi.ready ? 'ok' : 'bad';
+  const box = card('kl-card-pad kl-ready-' + tone);
+  const head = el('div', 'kl-row-between');
+  const pill = el('span', 'kl-chip kl-chip-' + tone);
+  pill.appendChild(icon(pi.ready ? 'check' : 'bad'));
+  pill.appendChild(el('span', null, pi.ready ? '三绿就绪' : '三绿有阻塞'));
+  head.appendChild(pill);
+  head.appendChild(el('span', 'kl-hint', 'keybox ' + (pi.leaf_days_left ?? '—') + ' 天 · 池里 ' + (pi.pool ?? 0) + ' 份'));
+  box.appendChild(head);
+  box.appendChild(el('p', 'kl-hint', pi.summary || ''));
+  for (const b of pi.blockers || []) {
+    const line = el('div', 'kl-problem kl-problem-bad');
+    line.appendChild(icon('bad'));
+    line.appendChild(el('span', null, b));
+    box.appendChild(line);
+  }
+  for (const n of pi.notes || []) {
+    const line = el('div', 'kl-problem kl-problem-warn');
+    line.appendChild(icon('warn'));
+    line.appendChild(el('span', null, n));
+    box.appendChild(line);
+  }
+  const act = el('div', 'kl-actions');
+  act.appendChild(btn('重新自检', {
+    icon: 'check',
+    variant: 'tonal',
+    onClick: async () => {
+      const r = await load('pi', {}, { noCache: true });
+      toast(r.error ? '自检失败：' + r.error : (r.data.ready ? '三绿就绪' : '有阻塞：' + (r.data.blockers || []).join('；')), r.error || !r.data.ready ? 'bad' : 'ok');
+      ctx.refresh();
+    },
+  }));
+  box.appendChild(act);
+  return box;
+}
+
 function quickActions(ctx) {
   const wrap = el('div', 'kl-actions');
   wrap.appendChild(btn('重新体检', {
@@ -100,10 +140,11 @@ function problems(status, doctor) {
 }
 
 export async function render(ctx) {
-  const [st, dr, boot] = await Promise.all([
+  const [st, dr, boot, pi] = await Promise.all([
     load('status', {}, { noCache: true }),
     load('doctor'),
     load('boot-hash'),
+    load('pi'),
   ]);
   if (!st.data) {
     return card('kl-card-pad', el('p', 'kl-hint', '读不到状态：' + st.error));
@@ -114,6 +155,7 @@ export async function render(ctx) {
 
   page.appendChild(hero(status));
   page.appendChild(section('关键指标', metrics(status, doctor)));
+  page.appendChild(section('三绿就绪', readyCard(pi.data, ctx)));
 
   if (boot.data) {
     const bh = card('kl-card-pad');

@@ -119,6 +119,16 @@ if ($audit -and $audit.ok -and $audit.data.ok) { Report 'audit.hidden' 'PASS' ('
 elseif ($audit -and $audit.ok) { Report 'audit.hidden' 'FAIL' ('issues=' + [string]$audit.data.issues.Count) }
 else { Report 'audit.hidden' 'WARN' 'audit command unavailable' }
 
+# 三绿就绪（模块自己看得见的前置条件）：链到 Google 根 + 未过期 + TA 接管 + 名单含 GMS。
+$pi = CoreJson 'pi'
+if ($pi -and $pi.ok) {
+    if ($pi.data.ready) {
+        Report 'pi.ready' 'PASS' ('root=' + [string]$pi.data.root_cn + ' days=' + [string]$pi.data.leaf_days_left)
+    } else {
+        Report 'pi.ready' 'FAIL' (([string[]]$pi.data.blockers) -join '; ')
+    }
+} else { Report 'pi.ready' 'WARN' 'pi command unavailable' }
+
 if (-not $Quiet) {
   Write-Host ''
   Write-Host ("total={0} fail={1} warn={2}" -f $script:total, $script:fail, $script:warn)

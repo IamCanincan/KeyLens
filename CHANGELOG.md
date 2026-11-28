@@ -27,6 +27,10 @@
   所以只要池里放着一份长期有效的 Google 根 keybox，叶证书到期当天会自动换过去。
   换箱成功后会重启 `com.android.vending` 与 `com.google.android.gms.unstable`，
   让它们丢掉旧链缓存、立刻重新出证（否则三绿要等到下一次装新应用才回来）。
+* **三绿就绪自检（`pi`）**：不打开 Play 就能判断「现在能不能出三绿」——生效 keybox 的链是否到
+  Google 根、叶证书还剩几天、是否命中吊销名单、软件 TA 是否已接管、名单里有没有 GMS/Vending、
+  池里有没有更晚的 Google 根接替。结果是一行 JSON（`ready` / `blockers[]` / `notes[]` / `summary`），
+  `verify-device.ps1` 把它作为第 25 项硬断言，WebUI 首页新增「三绿就绪」卡片与一键复检。
 * **环境隐藏自查**：新增 `audit` 命令，逐项检查模块在磁盘上留下的东西——`/data/adb/keylens`
   整棵树与 `/data/misc/keystore/.kl-*` 是否只有属主可读写、属主是否 root/keystore，
   以及 `getprop` 里有没有能指向本模块的属性。真机上它抓出了两处真实暴露
@@ -56,7 +60,7 @@
   `doctor` 的「软件库」按「有磁盘副本则比对内容、没副本则以映射为准」判定。
   真正的零落盘（memfd）被 SELinux 否决，证据与理由见 `docs/v5/ARCH.md` §6「否决记录」。
 * **一条契约**：`keylens-core <命令> k=v` 输出单行 JSON（`api=5`），退出码 0/1/2/3 分别表示
-  业务失败（看 JSON）/ 运行时错 / 参数错 / 未知或未实现。39 条命令的注册表同时生成契约与文档。
+  业务失败（看 JSON）/ 运行时错 / 参数错 / 未知或未实现。40 条命令的注册表同时生成契约与文档。
 * **路径唯一源**：`schema/paths.json` → `tools/gen.mjs` → Rust 常量与 C 头。`/data/misc/keystore`
   与 `/data/adb/keylens` 下的每个文件、属主、SEAndroid 标签只写一次；写盘统一
   `write_atomic`（chown 在 rename 之前），修掉「先 chown 再 mv 导致 hook 永久回落真 TEE」的老坑。

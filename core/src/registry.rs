@@ -61,6 +61,7 @@ pub const COMMANDS: &[Cmd] = &[
     Cmd { name: "attest-log", group: "attest", summary: "出证审计（最近 N 条）", args: &[arg("limit", false, "默认 50")], writes: &[], page: "logs" },
     Cmd { name: "boot-hash", group: "attest", summary: "verified boot key/hash 来源与取值", args: &[], writes: &[], page: "attest" },
     Cmd { name: "doctor", group: "diag", summary: "体检（21 项，含 bad/warn 计数）", args: &[], writes: &[], page: "doctor" },
+Cmd { name: "pi", group: "diag", summary: "三绿就绪自检：链/到期/吊销/TA/名单", args: &[], writes: &[], page: "doctor" },
     Cmd { name: "audit", group: "diag", summary: "环境隐藏自查：模块是否有其他应用可读的文件/属性", args: &[], writes: &[], page: "doctor" },
     Cmd { name: "log", group: "diag", summary: "模块日志尾部", args: &[arg("lines", false, "默认 200")], writes: &[], page: "logs" },
     Cmd { name: "clear-log", group: "diag", summary: "清空模块日志", args: &[], writes: &["log"], page: "logs" },
@@ -96,7 +97,7 @@ mod tests {
             assert!(seen.insert(c.name), "重复命令 {}", c.name);
             assert!(!c.summary.is_empty());
         }
-        assert_eq!(COMMANDS.len(), 39, "契约仍是 39 条");
+        assert_eq!(COMMANDS.len(), 40, "契约仍是 40 条");
     }
 
     #[test]

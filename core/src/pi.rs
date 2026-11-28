@@ -1,0 +1,156 @@
+//! 三绿就绪自检：不打开 Play，也能判断「STRONG 的前置条件」是否齐。
+//!
+//! 判的是模块自己能看见的证据：生效 keybox 的链、到期与吊销状态、软件 TA 是否接管、
+//! 目标名单是否包含 GMS/Vending。真正的判定仍然只有 Play 的检查器说了算，这条命令
+//! 用来在出问题之前先看见「哪里断了」。
+
+use std::fs;
+
+use crate::error::Result;
+use crate::json::J;
+use crate::keybox;
+use crate::paths::Paths;
+use crate::revoke;
+use crate::state;
+use crate::x509;
+
+fn days_left(not_after_sec: i64, now_ms: i64) -> i64 {
+    let now_sec = now_ms / 1000;
+    (not_after_sec - now_sec).div_euclid(86_400)
+}
+
+fn cached_revoked(paths: &Paths, serials: &[String]) -> Vec<String> {
+    let Some(text) = state::read_text(&paths.file("revoke_cache")) else {
+        return Vec::new();
+    };
+    if text.trim().is_empty() {
+        return Vec::new();
+    }
+    let listed = revoke::parse_status_keys(&text);
+    serials
+        .iter()
+        .filter(|s| listed.iter().any(|h| h.eq_ignore_ascii_case(s)))
+        .cloned()
+        .collect()
+}
+
+pub fn run(paths: &Paths) -> Result<J> {
+    let now = revoke::now_ms();
+    let mut blockers: Vec<String> = Vec::new();
+    let mut notes: Vec<String> = Vec::new();
+
+    // 1. 生效 keybox：有没有、链是否到 Google 根、剩几天、是否被吊销。
+    let mut root_cn = String::new();
+    let mut leaves = 0i64;
+    let mut active_not_after_ms = 0i64;
+    match fs::read(paths.file("keybox")) {
+        Ok(bytes) => {
+            let text = String::from_utf8_lossy(&bytes);
+            let chain = x509::analyze_xml(&text);
+            root_cn = chain.root_cn.clone();
+            active_not_after_ms = chain.not_after.saturating_mul(1000);
+            if chain.certs < 2 {
+                blockers.push(format!("keybox 里只有 {} 张证书，链不完整", chain.certs));
+            }
+            if !chain.linked {
+                blockers.push("keybox 证书链不连续（上级 issuer 对不上下级 subject）".into());
+            }
+            if !chain.google_root {
+                blockers.push(format!(
+                    "keybox 根不是 Google Key Attestation CA（当前根 `{root_cn}`），STRONG 不会通过"
+                ));
+            }
+            let d = days_left(chain.not_after, now);
+            leaves = d;
+            if d < 0 {
+                blockers.push(format!("keybox 叶证书已过期 {} 天", -d));
+            } else if d <= 3 {
+                notes.push(format!("keybox 叶证书还有 {d} 天到期，池里没有更晚的就会掉 STRONG"));
+            } else {
+                notes.push(format!("keybox 叶证书还有 {d} 天"));
+            }
+            let hit = cached_revoked(paths, &chain.serials);
+            if !hit.is_empty() {
+                blockers.push(format!("keybox 命中 Google 吊销名单：{}", hit.join(",")));
+            }
+        }
+        Err(_) => blockers.push("还没有生效中的 keybox（先导入一份）".into()),
+    }
+
+    // 2. 软件 TA 是否接管：hook 写出的 .kl-status 里要有 not_after 与 attest_version。
+    let hook = state::read_kv(&paths.file("status"));
+    let ta_loaded = hook.get("not_after").map(|s| !s.is_empty()).unwrap_or(false);
+    let attest_version = hook
+        .get("attest_version")
+        .and_then(|s| s.parse::<i64>().ok())
+        .unwrap_or(0);
+    if !ta_loaded {
+        blockers.push("软件 TA 还没接管（hook 未注入或 keybox 未被接受）".into());
+    } else if attest_version == 0 {
+        notes.push("hook 已接管，但证词版本未知".into());
+    }
+
+    // 3. 目标名单：三绿看的是 GMS / Vending 的证词，名单里没有它们就轮不到我们出证。
+    let uids = state::read_text(&paths.file("target_uids")).unwrap_or_default();
+    let mut missing: Vec<&str> = Vec::new();
+    for pkg in ["com.google.android.gms", "com.android.vending"] {
+        match crate::targets::uid_of(pkg) {
+            Some(uid) => {
+                let want = uid.to_string();
+                if !uids.split_whitespace().any(|u| u == want.as_str()) {
+                    missing.push(pkg);
+                }
+            }
+            None => notes.push(format!("{pkg} 未安装，三绿不适用")),
+        }
+    }
+    if !missing.is_empty() {
+        blockers.push(format!("目标名单里没有 {}", missing.join(", ")));
+    }
+
+    // 4. 池里有没有「更晚的 Google 根」可以接替；没有就要提前换箱。
+    let pool = keybox::pool(paths);
+    let pool_dir = paths.file("pool_dir");
+    let mut google_successors = 0usize;
+    for e in &pool {
+        if e.name == "keybox.xml" {
+            continue;
+        }
+        let later = e.not_after.unwrap_or(0) > active_not_after_ms + 86_400_000;
+        if !later {
+            continue;
+        }
+        let Ok(bytes) = fs::read(pool_dir.join(&e.name)) else {
+            continue;
+        };
+        let chain = x509::analyze_xml(&String::from_utf8_lossy(&bytes));
+        if chain.google_root && chain.linked {
+            google_successors += 1;
+        }
+    }
+    if google_successors == 0 {
+        notes.push("池里没有更晚的 Google 根可以接替，到期当天 STRONG 会掉".into());
+    }
+
+    let ready = blockers.is_empty();
+    let mut d = J::obj();
+    d.boolean("ready", ready)
+        .boolean("strong_ready", ready)
+        .str("root_cn", &root_cn)
+        .int("leaf_days_left", leaves)
+        .boolean("ta_loaded", ta_loaded)
+        .int("attest_version", attest_version)
+        .uint("pool", pool.len() as u64)
+        .uint("successors", google_successors as u64)
+        .arr_str("blockers", &blockers)
+        .arr_str("notes", &notes)
+        .str(
+            "summary",
+            if ready {
+                "前置条件齐：keybox 链到 Google 根、TA 已接管、名单含 GMS/Vending"
+            } else {
+                "前置条件不齐，见 blockers"
+            },
+        );
+    Ok(d)
+}

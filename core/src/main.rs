@@ -14,6 +14,7 @@ mod identity;
 mod json;
 mod keybox;
 mod paths;
+mod pi;
 mod props;
 mod registry;
 mod revoke;
