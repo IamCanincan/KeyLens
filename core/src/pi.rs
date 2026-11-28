@@ -34,7 +34,46 @@ fn cached_revoked(paths: &Paths, serials: &[String]) -> Vec<String> {
         .collect()
 }
 
-pub fn run(paths: &Paths) -> Result<J> {
+/// 一次自检的全部结论。`doctor` 与 `pi` 命令共用，避免两处判定漂移。
+pub struct Verdict {
+    pub ready: bool,
+    pub root_cn: String,
+    pub leaf_days: i64,
+    pub ta_loaded: bool,
+    pub attest_version: i64,
+    pub pool: usize,
+    pub successors: usize,
+    pub blockers: Vec<String>,
+    pub notes: Vec<String>,
+}
+
+impl Verdict {
+    pub fn summary(&self) -> &'static str {
+        if self.ready {
+            "前置条件齐：keybox 链到 Google 根、TA 已接管、名单含 GMS/Vending"
+        } else {
+            "前置条件不齐，见 blockers"
+        }
+    }
+
+    pub fn to_json(&self) -> J {
+        let mut d = J::obj();
+        d.boolean("ready", self.ready)
+            .boolean("strong_ready", self.ready)
+            .str("root_cn", &self.root_cn)
+            .int("leaf_days_left", self.leaf_days)
+            .boolean("ta_loaded", self.ta_loaded)
+            .int("attest_version", self.attest_version)
+            .uint("pool", self.pool as u64)
+            .uint("successors", self.successors as u64)
+            .arr_str("blockers", &self.blockers)
+            .arr_str("notes", &self.notes)
+            .str("summary", self.summary());
+        d
+    }
+}
+
+pub fn inspect(paths: &Paths) -> Result<Verdict> {
     let now = revoke::now_ms();
     let mut blockers: Vec<String> = Vec::new();
     let mut notes: Vec<String> = Vec::new();
@@ -132,25 +171,60 @@ pub fn run(paths: &Paths) -> Result<J> {
         notes.push("池里没有更晚的 Google 根可以接替，到期当天 STRONG 会掉".into());
     }
 
-    let ready = blockers.is_empty();
-    let mut d = J::obj();
-    d.boolean("ready", ready)
-        .boolean("strong_ready", ready)
-        .str("root_cn", &root_cn)
-        .int("leaf_days_left", leaves)
-        .boolean("ta_loaded", ta_loaded)
-        .int("attest_version", attest_version)
-        .uint("pool", pool.len() as u64)
-        .uint("successors", google_successors as u64)
-        .arr_str("blockers", &blockers)
-        .arr_str("notes", &notes)
-        .str(
-            "summary",
-            if ready {
-                "前置条件齐：keybox 链到 Google 根、TA 已接管、名单含 GMS/Vending"
-            } else {
-                "前置条件不齐，见 blockers"
-            },
-        );
-    Ok(d)
+    Ok(Verdict {
+        ready: blockers.is_empty(),
+        root_cn,
+        leaf_days: leaves,
+        ta_loaded,
+        attest_version,
+        pool: pool.len(),
+        successors: google_successors,
+        blockers,
+        notes,
+    })
+}
+
+pub fn run(paths: &Paths) -> Result<J> {
+    Ok(inspect(paths)?.to_json())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn verdict_without_keybox_is_blocked() {
+        let v = Verdict {
+            ready: false,
+            root_cn: String::new(),
+            leaf_days: 0,
+            ta_loaded: false,
+            attest_version: 0,
+            pool: 0,
+            successors: 0,
+            blockers: vec!["还没有生效中的 keybox（先导入一份）".into()],
+            notes: vec![],
+        };
+        assert!(!v.to_json().finish().contains("\"ready\":true"));
+        assert!(!v.ready);
+    }
+
+    #[test]
+    fn verdict_serializes_blockers_and_summary() {
+        let v = Verdict {
+            ready: false,
+            root_cn: "Self CA".into(),
+            leaf_days: 30,
+            ta_loaded: true,
+            attest_version: 200,
+            pool: 2,
+            successors: 1,
+            blockers: vec!["根不是 Google".into()],
+            notes: vec!["还有 30 天".into()],
+        };
+        let s = v.to_json().finish();
+        assert!(s.contains("\"root_cn\":\"Self CA\""));
+        assert!(s.contains("\"blockers\":[\"根不是 Google\"]"));
+        assert!(s.contains("\"notes\":[\"还有 30 天\"]"));
+    }
 }

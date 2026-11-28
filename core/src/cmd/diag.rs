@@ -438,7 +438,18 @@ fn doctor(paths: &Paths) -> Result<J> {
     } else {
         rows.push(Row::warn("zygisk", "未运行", "确认 OnyxZygisk 已启用"));
     }
-    // 21 版本
+    // 21 三绿就绪（模块自己看得见的前置条件；与 `pi` 命令同一套判定）
+    match crate::pi::inspect(paths) {
+        Ok(v) => {
+            if v.ready {
+                rows.push(Row::ok("三绿就绪", "链到 Google 根 · 名单含 GMS/Vending"));
+            } else {
+                rows.push(Row::bad("三绿就绪", v.blockers.join("；"), "先修上面这些，再看本行"));
+            }
+        }
+        Err(_) => rows.push(Row::warn("三绿就绪", "自检失败", "看 keylens.log")),
+    }
+    // 22 版本
     rows.push(Row::ok("版本", version));
 
     let bad_n = rows.iter().filter(|r| r.status == "bad").count();
