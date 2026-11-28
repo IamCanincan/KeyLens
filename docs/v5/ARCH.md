@@ -224,18 +224,28 @@ v5 判定顺序（`route.cpp`，纯函数，主机可单测）：
 | 项 | 状态 | 备注 |
 | --- | --- | --- |
 | P0 单树 + schema + 构建 | 完成 | `module/` 单树、`tools/build.sh` 一条命令出包、ZIP/ELF 校验 |
-| P1 35 条命令 Rust 化 | 完成 | `cargo test` 30 项；`tools/compat-test.mjs` 14 条；真机 21 项体检 bad=0 |
+| P1 35 条命令 Rust 化 | 完成 | `cargo test` 34 项（含界面契约对拍）；`tools/compat-test.mjs` 14 读 + 8 写；真机 21 项体检 bad=0 |
 | 运行时接线 | 完成 | `boot early/late`、lib 同步、注入、watch 守护、固定目标自愈 |
-| 界面过渡 | 进行中 | `webui/src/compat.js` 把 JSON 翻成 v4 kv/TSV；`EXPECT_API=5` |
+| 界面过渡 | 进行中 | `webui/src/compat.js` 把 JSON 翻成 v4 kv/TSV；`EXPECT_API=5`；写命令布尔已按 v4 发 0/1 |
 | 真机三绿 | 部分 | 开机选箱已自动切到 Google 根（`Key Attestation CA1`，selftest `google_root=yes / chain_certs=5`）；体检 bad=0；STRONG 实测待解锁跑 Play Integrity |
-| P2 原生深水区 | 待开 | authToken 策略、chars 持久化、多模块 GOT、HAL 版本门禁、AIDL relay |
+| P2 原生深水区 | 进行中 | 已完成：认证绑定密钥 fail-closed、keybox 池去重/过期锁/摘要修错、看门狗自愈与 keystore2 重启重注入实测；待做：chars 持久化、多模块 GOT、HAL 版本门禁、AIDL relay |
 | P3 前端重写 | 待开 | 按页吃 JSON、去掉 compat |
+
+真机实测（2026-11-28，XQ-DQ72 / Android 17）：
+
+* 命令延迟（设备内 `date +%s%N` 计时）：`status` 63ms、`targets` 71ms、`keybox-pool` 24ms、
+  `attest-log` 22ms、`doctor` 186ms（含 selftest 子进程）。
+* 看门狗：`kill -9 keylens-watch` 后 6 秒内重启，并补跑一次 `boot late`（日志
+  `already injected pid=…`，说明重注入幂等）。
+* keystore2 重启：`kill -9 keystore2` 后新进程被自动重新注入（`inject: ok`），`status.injected=true`。
+* keybox：同内容重复 `keybox-save` 复用了池里的旧条目（不再产生删不掉的重复项），
+  池 3 份、选中/生效一致、`keybox_hash` 与 `sha256sum` 一致。
 
 验证命令：
 
 ```sh
-wsl -d Debian --cd '<repo>' -- sh tools/dev-core.sh test      # 单元
-wsl -d Debian --cd '<repo>' -- sh tools/build.sh              # 构建 + 兼容层自检
-powershell -File tools/install-device.ps1                      # 真机
+wsl -d Debian --cd '<repo>' -- sh tools/dev-core.sh test      # 单元 + 契约对拍
+wsl -d Debian --cd '<repo>' -- sh tools/build.sh              # 构建 + 兼容层/界面链路自检
+powershell -File tools/install-device.ps1                      # 真机（重启并验三重证据）
 adb shell /data/adb/modules/keylens/bin/keylens-core doctor    # 体检
 ```
