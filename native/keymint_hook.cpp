@@ -199,34 +199,106 @@ binder_status_t Redirect(AIBinder* local, transaction_code_t code, AParcel** in,
   return r;
 }
 
+// ---- HAL 版本门禁 ----
+//
+// 拦截层照 KeyMint AIDL v1–v5 的方法集写；未来 HAL 升版后，我们的本地设备对
+// 未知方法只能回 UNSUPPORTED，而 keystore2 会把它当业务错误（不会回落到真 HAL）。
+// 所以先按 `.kl-hal-info` 里由核心从 VINTF 解析出的版本做门禁：超出 1..5 就整条
+// 链路透传，并只记一条日志。版本文件缺失/解析不出时按「支持」处理——宁可照常
+// 接管，也不因为读不到一个辅助文件而静默失效。
+constexpr int32_t kMaxSupportedHal = 5;
+constexpr int32_t kMinSupportedHal = 1;
+
+std::mutex g_ver_mu;
+bool g_ver_checked = false;
+int32_t g_hal_version = -1;
+bool g_hal_unsupported = false;
+
+// 把门禁结论落到 keystore 私有目录，供 `status` 读（hook 跑在 keystore2 进程里，
+// 没有别的 IPC 通道能把它带出来）。写失败不影响功能。
+void WriteHookState(int32_t version) {
+  FILE* f = fopen("/data/misc/keystore/.kl-hook-state", "w");
+  if (!f) return;
+  fprintf(f, "hal_version=%d\nsupported=%d\n", version,
+          version >= kMinSupportedHal && version <= kMaxSupportedHal ? 1 : 0);
+  fclose(f);
+  chmod("/data/misc/keystore/.kl-hook-state", 0600);
+}
+
+// `.kl-hal-info` 的 `attest_version=200` 表示 KeyMint 2.00（大版本 ×100）。
+int32_t ReadHalVersion() {
+  FILE* f = fopen("/data/misc/keystore/.kl-hal-info", "r");
+  if (!f) return -1;
+  char line[256];
+  int32_t v = -1;
+  while (fgets(line, sizeof(line), f)) {
+    int32_t attest = 0;
+    if (sscanf(line, "attest_version=%d", &attest) == 1 && attest > 0) {
+      v = attest / 100;
+    }
+  }
+  fclose(f);
+  return v;
+}
+
+bool HalVersionSupported(AIBinder*) {
+  if (g_ver_checked) return !g_hal_unsupported;
+  std::lock_guard<std::mutex> lk(g_ver_mu);
+  if (g_ver_checked) return !g_hal_unsupported;
+  g_hal_version = ReadHalVersion();
+  g_ver_checked = true;
+  if (g_hal_version > 0) WriteHookState(g_hal_version);
+  if (g_hal_version > 0 &&
+      (g_hal_version < kMinSupportedHal || g_hal_version > kMaxSupportedHal)) {
+    g_hal_unsupported = true;
+    LOGE("keymint HAL v%d outside v%d..v%d, interception disabled (passthrough)",
+         g_hal_version, kMinSupportedHal, kMaxSupportedHal);
+    return false;
+  }
+  if (g_hal_version > 0) {
+    LOGI("keymint HAL v%d, interception enabled", g_hal_version);
+  } else {
+    LOGW("keymint HAL version unknown (.kl-hal-info missing), interception enabled");
+  }
+  return true;
+}
+
 binder_status_t HookedTransact(AIBinder* binder, transaction_code_t code, AParcel** in,
                                AParcel** out, binder_flags_t flags) {
-  if (!g_forwarding && in && *in && IsKeyMintProxy(binder)) {
-    AIBinder* local = LocalFor(binder);
-    if (local) {
-      // 保留一份入参：AIDL relay 认不出的方法（新 HAL 版本、未知参数形状）必须能原样
-      // 回落给真 HAL，而不是把错误回给 keystore2。开销只有一次 parcel 拷贝。
-      AParcel* backup = AParcel_create();
-      bool have_backup = false;
-      if (backup) {
-        have_backup = AParcel_appendFrom(*in, backup, 0, AParcel_getDataSize(*in)) == STATUS_OK;
+  // 任何异常都不能穿回 keystore2：hook 里抛出去等于把 keystore 带崩。
+  try {
+    if (!g_forwarding && in && *in && !g_hal_unsupported && IsKeyMintProxy(binder) &&
+        HalVersionSupported(binder)) {
+      AIBinder* local = LocalFor(binder);
+      if (local) {
+        // 保留一份入参：AIDL relay 认不出的方法（新 HAL 版本、未知参数形状）必须能原样
+        // 回落给真 HAL，而不是把错误回给 keystore2。开销只有一次 parcel 拷贝。
+        AParcel* backup = AParcel_create();
+        bool have_backup = false;
+        if (backup) {
+          have_backup = AParcel_appendFrom(*in, backup, 0, AParcel_getDataSize(*in)) == STATUS_OK;
+        }
+        binder_status_t r = Redirect(local, code, in, out, flags);
+        if (r == STATUS_OK) {
+          if (have_backup) AParcel_delete(backup);
+          return r;
+        }
+        LOGW("relay miss code=%u status=%d, falling back to real HAL", code, static_cast<int>(r));
+        if (have_backup) {
+          AParcel_delete(*in);
+          *in = backup;
+        }
+        if (*out) {
+          AParcel_delete(*out);
+          *out = nullptr;
+        }
+        return g_real_transact(binder, code, in, out, flags);
       }
-      binder_status_t r = Redirect(local, code, in, out, flags);
-      if (r == STATUS_OK) {
-        if (have_backup) AParcel_delete(backup);
-        return r;
-      }
-      LOGW("relay miss code=%u status=%d, falling back to real HAL", code, static_cast<int>(r));
-      if (have_backup) {
-        AParcel_delete(*in);
-        *in = backup;
-      }
-      if (*out) {
-        AParcel_delete(*out);
-        *out = nullptr;
-      }
-      return g_real_transact(binder, code, in, out, flags);
     }
+  } catch (const std::exception& e) {
+    LOGE("hook exception in transact: %s", e.what());
+  } catch (...) {
+    LOGE("hook exception in transact: unknown");
   }
   return g_real_transact(binder, code, in, out, flags);
 }

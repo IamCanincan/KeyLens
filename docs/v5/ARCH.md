@@ -277,7 +277,7 @@ v5 判定顺序（`route.cpp`，纯函数，主机可单测）：
 | P2 原生深水区 | 进行中 | 已完成：认证绑定密钥 fail-closed、keybox 池去重/过期锁/摘要修错、看门狗自愈与 keystore2 重启重注入实测、证词 ROT 跟 keybox 走。待做：多模块 GOT、HAL 版本门禁 + 未知事务码回落、AIDL relay（方案见 `docs/v5/RELAY-PLAN.md`，M0 探针起步）。`chars_` 只是进程内缓存，未命中会从 TA 重算，**不算缺口** |
 | P3 前端重写 | 完成 | MD3 五主页面 + 六二级页；`webui-build --check` 进 CI 与 `build.sh` |
 | 自动维护 | 完成 | 管家每 6 小时 `keybox-prune` + `keybox-revoke-check` + `boot late`；换箱后重启 GMS/Vending；过期满箱归档到 `keyboxes/expired/`（0700）、吊销命中归档到 `keyboxes/revoked/`（0700）。只要池里有一份长期有效的 Google 根 keybox，三绿到期自动接上 |
-| 环境隐藏 | 完成 | `keylens-core audit` 自查磁盘/属性痕迹，零问题；`verify-device.ps1` 26 项含该断言。真机上抓出并修掉 `expired/` 0777、`.lock` 0666、`backups/` 0777 |
+| 环境隐藏 | 完成 | `keylens-core audit` 自查磁盘/属性痕迹，零问题；`verify-device.ps1` 27 项含该断言。真机上抓出并修掉 `expired/` 0777、`.lock` 0666、`backups/` 0777 |
 
 真机实测（2026-11-28，XQ-DQ72 / Android 17）：
 
@@ -295,7 +295,7 @@ v5 判定顺序（`route.cpp`，纯函数，主机可单测）：
 wsl -d Debian --cd '<repo>' -- sh tools/dev-core.sh test      # 单元 + 契约对拍
 wsl -d Debian --cd '<repo>' -- sh tools/build.sh              # 构建 + 兼容层/界面链路自检
 powershell -File tools/release.ps1                             # 构建 + 装机重启 + 验收
-powershell -File tools/verify-device.ps1                       # 只跑真机验收（26 项，含 audit/pi/rkp）
+powershell -File tools/verify-device.ps1                       # 只跑真机验收（27 项，含 audit/pi/rkp/hook）
 node tools/pi-play.mjs                                         # 三绿验收（Play 商店「检查完整性」）
 adb shell /data/adb/modules/keylens/bin/keylens-core pi        # 三绿就绪自检（不打开 Play）
 adb shell /data/adb/modules/keylens/bin/keylens-core audit     # 环境隐藏自查

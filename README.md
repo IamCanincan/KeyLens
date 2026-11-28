@@ -77,7 +77,7 @@ sh tools/pull-device-libs.sh
 # 真机：adb root 直装 dist/module，然后重启
 powershell -File tools/install-device.ps1
 
-# 装完验收（文件权限 / 契约 / 注入 / 体检 / 出证日志 / 三绿就绪 / RKP 现状，共 26 项）
+# 装完验收（文件权限 / 契约 / 注入 / 体检 / 出证日志 / 三绿就绪 / RKP 现状 / HAL 门禁，共 27 项）
 powershell -File tools/verify-device.ps1
 
 # 不打开 Play，直接问模块「现在能不能出三绿」

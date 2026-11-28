@@ -119,6 +119,18 @@ pub fn run(paths: &Paths) -> Result<J> {
         o.boolean("props", !paths.file("props_off").exists());
     });
 
+    // hook 的 HAL 版本门禁结论（它跑在 keystore2 进程里，只能靠这个文件带出来）。
+    let hook = state::read_kv(&paths.file("hook_state"));
+    d.obj_with("hook", |o| {
+        let version = hook.get("hal_version").and_then(|s| s.parse::<i64>().ok());
+        o.opt_int("hal_version", version)
+            .boolean(
+                "supported",
+                hook.get("supported").map(|s| s == "1").unwrap_or(true),
+            )
+            .boolean("present", !hook.is_empty());
+    });
+
     let mut errors: Vec<String> = Vec::new();
     if let Some(v) = status_kv.get("hal_unsupported") {
         errors.push(format!("hal_unsupported={v}"));

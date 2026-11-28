@@ -115,6 +115,14 @@ else
     echo "   跳过（没有 openssl 或主机二进制）"
 fi
 
+echo "== 健壮性自检"
+if [ -x "$HOST_BIN" ]; then
+    sh tools/check-robust.sh "$HOST_BIN" >/dev/null || { echo "build: 健壮性自检失败" >&2; sh tools/check-robust.sh "$HOST_BIN" >&2; exit 1; }
+    echo "   通过"
+else
+    echo "   跳过（缺主机二进制）"
+fi
+
 echo "== TA 测试编译"
 if [ -f native/out/device-libs/libcrypto.so ]; then
     sh tools/check-km-tests.sh >/dev/null || { echo "build: keylens-km 测试编译失败" >&2; sh tools/check-km-tests.sh >&2; exit 1; }

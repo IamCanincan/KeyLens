@@ -25,6 +25,7 @@
     { "id": "seed",           "scope": "ks",   "name": ".kl-seed",           "owner": "keystore:keystore", "mode": "0600", "label": "keystore_data_file" },
     { "id": "keybox",         "scope": "ks",   "name": ".kl-keybox.xml",     "owner": "keystore:keystore", "mode": "0600", "label": "keystore_data_file" },
     { "id": "hal_info",       "scope": "ks",   "name": ".kl-hal-info",       "owner": "keystore:keystore", "mode": "0600", "label": "keystore_data_file" },
+    { "id": "hook_state",     "scope": "ks",   "name": ".kl-hook-state",     "owner": "keystore:keystore", "mode": "0600", "label": "keystore_data_file" },
     { "id": "attest_ids",     "scope": "ks",   "name": ".kl-attest-ids",     "owner": "keystore:keystore", "mode": "0600", "label": "keystore_data_file" },
     { "id": "status",         "scope": "ks",   "name": ".kl-status",         "owner": "keystore:keystore", "mode": "0600", "label": "keystore_data_file" },
     { "id": "target_uids",    "scope": "ks",   "name": ".kl-target-uids",    "owner": "keystore:keystore", "mode": "0600", "label": "keystore_data_file" },

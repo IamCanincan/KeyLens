@@ -49,6 +49,16 @@
   逐份比对池里 keybox 每张证书的序列号；命中又把这份箱子挪进 `keyboxes/revoked/`，
   正在生效的那份只标记、等下一次选箱换掉。这样「用着用着某天突然不绿」不用人来查——
   只要池里还有别的有效箱子，管家会自己换过去。
+* **拦截层加固（崩溃隔离 + HAL 版本门禁）**：`HookedTransact` 整个包在 `try/catch` 里，
+  任何异常都回落到真 HAL——hook 跑在 keystore2 进程内，抛出去就是把 keystore 带崩。
+  另加版本门禁：按核心从 VINTF 解析出的 `.kl-hal-info`（`attest_version=200` → KeyMint v2），
+  只在 v1–v5 接管，超出就整条链路透传并记 `interception disabled`；结论写到
+  `.kl-hook-state`，`status.hook{hal_version,supported,present}` 可查，
+  `verify-device.ps1` 记为一项（版本未知记 WARN）。
+* **健壮性自检（`tools/check-robust.sh`）**：把 targets/identity/keybox/manifest/status/log
+  全喂成二进制垃圾、坏 XML、坏 kv、超长行，再对不可写目录跑写命令，断言「退出码 0..3、
+  输出是 JSON 信封、stderr 无 panic」；18 项已接进 `tools/build.sh`。核心挂在
+  post-fs-data/service 里，输入再烂也不能 panic。
 * **RKP 现状诊断（`rkp`）**：`service list` 里有没有 `IRemotelyProvisionedComponent`
   实例、VINTF（含 `manifest/` 碎片）声明的版本与 fqname、以及拦截层是否碰它。答案固定是
   `intercepted: false`——GOT 补丁只处理 `IKeyMintDevice`，RKP 原样透传给真 HAL。

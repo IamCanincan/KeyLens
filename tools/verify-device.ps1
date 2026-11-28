@@ -79,6 +79,11 @@ if ($s -and $s.ok) {
   else { Report 'status.keybox' 'FAIL' ("strong_ready=false root=" + $d.keybox.root_cn) }
   if ([int]$d.keybox.days_left -le 7) { Report 'status.keybox_expiry' 'WARN' ("days_left=" + $d.keybox.days_left) }
   else { Report 'status.keybox_expiry' 'PASS' ("days_left=" + $d.keybox.days_left) }
+  # HAL 版本门禁：hook 只接 1..5 版的 KeyMint；版本未知（还没发生过一次 Keystore 调用）记 WARN。
+  if ($d.hook.present) {
+    if ($d.hook.supported) { Report 'hook.gate' 'PASS' ("hal=v" + $d.hook.hal_version) }
+    else { Report 'hook.gate' 'FAIL' ("hal=v" + $d.hook.hal_version + " unsupported, interception off") }
+  } else { Report 'hook.gate' 'WARN' 'hook state not written yet (no Keystore call since boot)' }
 } else { Report 'status' 'FAIL' 'status did not return ok' }
 
 $doc = CoreJson 'doctor'
