@@ -2,6 +2,48 @@
 
 ---
 
+### 5.0.0 - 2026-11-28
+
+#### 架构（从底层重写）
+
+* **单树单核心**：运行时只剩 `module/` 一棵树，业务全部收进 `bin/keylens-core`（Rust，零依赖，
+  musl 静态）。`post-fs-data.sh` / `service.sh` / `webui.sh` 退化成四行到四十几行的壳，
+  v3/v4 的两套命令层（`module/lib/*.sh`、`native/automation/{webui,common}.sh`）删除。
+* **一条契约**：`keylens-core <命令> k=v` 输出单行 JSON（`api=5`），退出码 0/1/2/3 分别表示
+  业务失败（看 JSON）/ 运行时错 / 参数错 / 未知或未实现。35 条命令的注册表同时生成契约与文档。
+* **路径唯一源**：`schema/paths.json` → `tools/gen.mjs` → Rust 常量与 C 头。`/data/misc/keystore`
+  与 `/data/adb/keylens` 下的每个文件、属主、SEAndroid 标签只写一次；写盘统一
+  `write_atomic`（chown 在 rename 之前），修掉「先 chown 再 mv 导致 hook 永久回落真 TEE」的老坑。
+* **可重入锁**：写命令统一 flock；`KL_LOCK_HELD=1` 让子进程继承，避免自锁。
+* **构建单入口**：`tools/build.sh`（WSL）串起 schema 自检 → core → WebUI → 组装 → 结构校验
+  → AArch64 ELF 断言 → 兼容层自检 → ZIP → sha256/update.json。
+
+#### 修复
+
+* 位置参数兼容：`webui.sh target-meta com.foo` 与 `keylens-core target-meta pkg=com.foo` 都认。
+* `attest-log` 的包名解析：v4 用 `awk -F'\t'` 读空格分隔的 `packages.list`，包名列恒空；
+  v5 按空白切分建立 uid→包名映射。
+* 首次刷机注入被 SELinux 拒（`avc: denied { execute } … keystore_data_file`）：补
+  `sepolicy.rule`（`allow keystore keystore_data_file file execute`）。
+* 名单自愈：`boot late` 的 `targets refresh` 会把已安装的固定目标（GMS/Vending/GSF 等）
+  补回名单，避免「名单被覆盖后三绿失效」。
+* `status` 补齐界面需要的 `lib_state`/`lib_bytes`/`target_file`/`keybox_file`/`log_file`/
+  `props_masking`/`pif`。
+
+#### 验证
+
+* `cargo test` 26 项、`tools/compat-test.mjs` 14 条命令、`tools/ui-selftest.mjs` 14 条读命令全过
+  （夹具来自真机 QV7709NLJ7 / XQ-DQ72 / Android 17）。
+* 真机刷入 v5：`core status` 显示已注入、keybox 选中、targets 133（含 GMS/Vending/GSF）；
+  `doctor` bad=1（keybox 链无 Google 根，环境问题）、warn=3。
+
+#### 已知
+
+* 界面仍走 `webui/src/compat.js`（JSON → v4 kv/TSV）过渡，下一步改成直接吃 JSON。
+* STRONG 需要一份含 Google 根的 keybox；当前池 3 份都不含 `Key Attestation CA1`。
+
+---
+
 ### 4.0.0 - 未发布
 
 #### 架构

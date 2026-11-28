@@ -1,6 +1,7 @@
 {
-  "version": "v3.0.7",
-  "versionCode": 2026110502,
-  "zipUrl": "https://github.com/IamCanincan/KeyLens/releases/download/v3.0.7/KeyLens-v3.0.7.zip",
+  "version": "v5.0.0",
+  "versionCode": 2026112800,
+  "zipUrl": "https://github.com/IamCanincan/KeyLens/releases/download/v5.0.0/KeyLens-v5.0.0.zip",
+  "sha256": "af3d52fd1f774f385467746159d799bf884c7d3b9b16ef3ec2d419f74042e389",
   "changelog": "https://raw.githubusercontent.com/IamCanincan/KeyLens/main/CHANGELOG.md"
 }

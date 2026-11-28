@@ -208,6 +208,7 @@ fn read_list_opt(paths: &Paths, id: &str) -> Vec<String> {
 /// 名单刷新的唯一入口（service / watcher / WebUI 都走这里）。
 pub fn refresh(paths: &Paths) -> Result<u8> {
     seed_list(paths)?;
+    ensure_fixed(paths)?;
     if !paths.file("ever").exists() {
         let l = read_list(paths);
         if !l.is_empty() {
@@ -216,6 +217,28 @@ pub fn refresh(paths: &Paths) -> Result<u8> {
     }
     autosync(paths)?;
     resolve_uids(paths)
+}
+
+/// 固定目标永远在名单里：GMS/Vending/GSF 被用户手滑删掉、或 v4 的 autosync
+/// 把系统应用移出去之后，三绿会直接掉。已装的固定目标每轮都补回来。
+fn ensure_fixed(paths: &Paths) -> Result<()> {
+    let Some(installed) = installed(false) else {
+        return Ok(());
+    };
+    let mut list = read_list(paths);
+    let mut changed = false;
+    for (pkg, _) in &installed {
+        if FIXED.contains(&pkg.as_str()) && !list.contains(pkg) {
+            list.push(pkg.clone());
+            changed = true;
+        }
+    }
+    if changed {
+        list.sort();
+        list.dedup();
+        write_list(paths, &list)?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]

@@ -1,17 +1,13 @@
-/* KeyLens v4 WebUI transport and data layer. */
+/* KeyLens v5 WebUI transport and data layer. */
+
+import { toLegacy } from './compat.js';
 
 export const QUERY = new URLSearchParams(location.search);
 export const MODDIR = QUERY.get('mod') || '/data/adb/modules/keylens';
 export const SH = 'sh ' + MODDIR + '/webui.sh';
 export const CORE = MODDIR + '/bin/keylens-core';
-/* 热读命令直连 core（一次进程），失败再回落 shell。 */
-const CORE_CMD = {
-  status: 'v4-status', identity: 'v4-identity', targets: 'v4-targets',
-  'target-meta': 'v4-target-meta', props: 'v4-props', backups: 'v4-backups',
-  'keybox-pool': 'v4-keybox-pool', 'boot-hash': 'v4-boot-hash',
-};
 export const DEMO = QUERY.get('demo') === '1';
-export const EXPECT_API = 1;
+export const EXPECT_API = 5;
 
 export const WRITE_CMDS = 'restore-apps remove-apps props-apply props-on props-off '
   + 'identity-save keybox-save keybox-use keybox-delete sync clear-log '
@@ -247,21 +243,30 @@ function execFull(full, cmd) {
   });
 }
 function execCore(cmd, tail = '') {
-  const full = "KEYLENS_MODDIR='" + MODDIR + "' " + CORE + ' ' + CORE_CMD[cmd] + tail;
+  const full = "KEYLENS_MODDIR='" + MODDIR + "' " + CORE + ' ' + cmd + tail;
   return execFull(full, cmd);
+}
+/* core 只吐 JSON 包体；这里把成功的包体翻成 v4 文本，失败的包体还原成退出码+消息。 */
+function fromJson(cmd, text) {
+  var env;
+  try { env = JSON.parse(text); } catch (e) { return null; }
+  if (!env || typeof env !== 'object' || !('ok' in env)) return null;
+  if (env.ok) return { errno: 0, stdout: toLegacy(cmd, env.data) };
+  var code = env.error && env.error.code;
+  var rc = code === 'E_USAGE' ? 2 : (code === 'E_UNKNOWN_COMMAND' ? 2 : 1);
+  return { errno: rc, stdout: '', stderr: String((env.error && env.error.message) || code || '命令失败') };
 }
 function run(cmd, arg, { shellOnly = false } = {}) {
   if (DEMO) return Promise.resolve(demoResult(cmd, arg));
   if (!BRIDGE) return Promise.resolve({ errno: 1, stdout: '', stderr: '桥接未就绪' });
   var tail = arg != null && arg !== '' ? " '" + String(arg).replace(/'/g, "'\\''") + "'" : '';
-  var mapped = CORE_CMD[cmd];
-  if (mapped && !shellOnly) {
-    return execCore(cmd, tail).then(function (r) {
-      if (r.errno === 0 || r.timeout || cmd === 'backups') return r;
-      return execFull(SH + ' ' + cmd + tail, cmd);
-    });
-  }
-  return execFull(SH + ' ' + cmd + tail, cmd);
+  return execCore(cmd, tail).then(function (r) {
+    if (r && r.errno === 0) {
+      var conv = fromJson(cmd, r.stdout);
+      if (conv) return conv;
+    }
+    return r;
+  });
 }
 function kvMissing(cmd, text) {
   var need = KV_REQUIRED[cmd];

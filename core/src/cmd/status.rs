@@ -101,6 +101,28 @@ pub fn run(paths: &Paths) -> Result<J> {
         errors.push(format!("targets_error={v}"));
     }
     d.arr_str("errors", &errors);
+
+    // 旧界面（以及排障）要用的路径与库同步状态。lib_state：synced=模块库与
+    // keystore2 用的那份一致，stale=内容不同（下次 boot late 会同步），
+    // missing=keystore 侧没有，absent=模块侧没有。
+    let lib_mod = paths.file("lib_keylens");
+    let lib_ks = paths.file("keylens_so");
+    let (lib_state, lib_bytes) = match (fs::read(&lib_mod), fs::read(&lib_ks)) {
+        (Ok(a), Ok(b)) if !a.is_empty() && a == b => ("synced", a.len()),
+        (Ok(a), Ok(_)) => ("stale", a.len()),
+        (Ok(a), Err(_)) => ("missing", a.len()),
+        _ => ("absent", 0),
+    };
+    d.str("lib_state", lib_state)
+        .uint("lib_bytes", lib_bytes as u64)
+        .str("target_file", &paths.file("targets").display().to_string())
+        .str("keybox_file", &paths.file("keybox").display().to_string())
+        .str("log_file", &paths.file("log").display().to_string())
+        .boolean("props_masking", !paths.file("props_off").exists())
+        .boolean(
+            "pif",
+            std::path::Path::new("/data/adb/modules/playintegrityfix").exists(),
+        );
     Ok(d)
 }
 

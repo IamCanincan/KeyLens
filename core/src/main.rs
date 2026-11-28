@@ -48,7 +48,7 @@ fn run(argv: &[String]) -> i32 {
     }
     let args = cmd::Args::parse(&argv[1..]);
     let paths = Paths::load();
-    match cmd::dispatch(name, &args, &paths) {
+    match cmd::dispatch(name, args, &paths) {
         Ok(data) => {
             emit_ok(data);
             0

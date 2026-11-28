@@ -288,6 +288,48 @@ pub fn next(paths: &Paths) -> Result<J> {
     }
 }
 
+/// 开机选箱：池子里「选中且未过期」优先，其次 notAfter 最远的未过期项，
+/// 池子全空/全过期时退回用户手放的 `keybox.xml`。只写文件不等待 hook——
+/// 这个阶段 hook 可能还没注入，热换的「等 hook 确认」语义只属于 keybox-use。
+pub fn apply_selection(paths: &Paths) -> Result<Option<String>> {
+    let entries = pool(paths);
+    let now = now_ms() / 1000;
+    let secs = |e: &PoolEntry| -> i64 {
+        e.not_after
+            .map(|v| if v > 10_000_000_000 { v / 1000 } else { v })
+            .unwrap_or(0)
+    };
+    let selected = state::read_text(&dir(paths).join(POOL_SELECTED))
+        .map(|s| s.trim().to_string())
+        .unwrap_or_default();
+    let pick = entries
+        .iter()
+        .find(|e| e.name == selected && secs(e) > now)
+        .or_else(|| {
+            entries
+                .iter()
+                .filter(|e| secs(e) > now)
+                .max_by_key(|e| secs(e))
+        });
+    let (name, bytes) = match pick {
+        Some(e) => (e.name.clone(), read(paths, &e.name)?),
+        None => {
+            let manual = paths.file("keybox"); // 用户手放的 keybox.xml 在同一位置
+            match fs::read(&manual) {
+                Ok(b) if !b.is_empty() => ("keybox.xml".to_string(), b),
+                _ => return Ok(None),
+            }
+        }
+    };
+    let active = paths.file("keybox");
+    if fs::read(&active).map(|b| b == bytes).unwrap_or(false) {
+        return Ok(None);
+    }
+    state::write_atomic(&active, &bytes, "keystore:keystore", 0o600, Some("keystore_data_file"))
+        .map_err(|e| Error::io("写 keybox", e))?;
+    Ok(Some(name))
+}
+
 pub fn delete(paths: &Paths, name: &str) -> Result<J> {
     let name = check_name(name)?;
     if is_active(paths, name) {

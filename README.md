@@ -15,6 +15,28 @@ KeyLens 不再依赖 Tricky Store / TEE Simulator / OhMyKeymint。它把 AOSP �
 - 每次安装生成随机种子，KEK/KAK、keyblob magic 都从种子派生；设备之间不共享任何密钥材料。
 - keybox、目标名单、HAL 信息都由 inotify 事件驱动重载，空闲时没有轮询。
 
+## 架构
+
+v5 把命令层整个收进一个常驻核心里，运行时只剩一棵树：
+
+```
+module/            运行时（唯一一棵树，就是刷进去的东西）
+  bin/keylens-core     Rust 核心：35 条命令 + 开机编排 + 路由判定
+  bin/keylens-inject   ptrace 注入器
+  bin/keylens-watch    servicemanager / 包变更常驻
+  lib/ zygisk/ webroot/
+core/              Rust 核心源码（零依赖、musl 静态）
+native/            注入器、参考 KeyMint TA（keylens-km）、身份模块
+webui/             界面源码（原生 JS，产物内联进 webroot）
+schema/paths.json  所有路径与状态键的唯一源（生成 Rust 常量与 C 头）
+tools/build.sh     唯一构建入口（WSL）
+```
+
+- 界面 → `bin/keylens-core <命令> k=v` → 单行 JSON `{"ok":true,"api":5,…}`；失败时用 `error.code` 与退出码区分「业务失败（0，看 JSON）/ 运行时错（1）/ 参数错（2）/ 未知或未实现（3）」。
+- 路径、属主、SEAndroid 标签只在 `schema/paths.json` 写一次，`tools/gen.mjs` 生成 Rust 常量与 C 头；写盘统一走 `write_atomic`（chown 在 rename 之前），把「先 chown 再 mv 会丢 inotify」的老坑封死。
+- 开机只做两件事：`post-fs-data.sh` 调 `keylens-core boot early`（种子、身份属性），`service.sh` 等开机完成后调 `boot late`（HAL/IDS/keybox/名单/同步 lib/注入），然后守着 `keylens-watch`。
+- 旧界面仍可用：`webui/src/compat.js` 把 JSON 单向翻成 v4 的 kv/TSV 形状；等界面改成直接吃 JSON 后整块删掉。
+
 ## 功能
 
 - **目标名单**：第三方/系统应用两档，整份列表可搜；行只认勾选框；新装第三方应用自动纳入，可关。
@@ -22,7 +44,7 @@ KeyLens 不再依赖 Tricky Store / TEE Simulator / OhMyKeymint。它把 AOSP �
 - **证词保真**：证词记录版本跟随设备声明的 KeyMint HAL 版本；写入 brand/device/product/manufacturer/model 与真机序列号/IMEI；身份保存后即时生效，不用重启。
 - **keybox**：多份池、选中编辑、启停与热换；成功启用的选择跨重启保留，过期或文件丢失时自动选池内到期最晚的一份；体检盯有效期与证书链。
 - **可观测**：出证审计（谁、何时、generate/import、证书张数）、运行日志、体检（21 项）、备份与回滚。
-- **单入口 WebUI**：所有命令都只在 WebUI 里出现；命令层契约与界面由 CI 闸门双向核对。
+- **单入口 WebUI**：所有命令都只在 WebUI 里出现；命令层契约与界面由自检闸门双向核对。
 
 ## 安装
 
@@ -32,6 +54,18 @@ KeyLens 不再依赖 Tricky Store / TEE Simulator / OhMyKeymint。它把 AOSP �
 4. 打开 **体检**：期望 `bad=0`，keybox 链 `5 张 · 根=Key Attestation CA1`。
 
 要求：Android 12+、arm64。`su` 下运行，模块目录 `/data/adb/modules/keylens`，状态文件在 `/data/misc/keystore/.kl-*`。
+
+## 构建
+
+```sh
+# Windows 上（自动进 WSL）：schema → core → WebUI → 组装 → 自检 → ZIP
+wsl -d Debian --cd '<repo>' -- sh tools/build.sh
+
+# 真机：adb root 直装 dist/module，然后重启
+powershell -File tools/install-device.ps1
+```
+
+产物在 `dist/`：`module/`（解包后的树）、`KeyLens-vX.Y.Z.zip`、`sha256sum.txt`、`update.json`。构建末尾会跑结构校验、AArch64 ELF 断言，以及兼容层自检（`tools/compat-test.mjs`、`tools/ui-selftest.mjs`，夹具来自真机）。
 
 ## 已知边界
 
@@ -43,11 +77,12 @@ KeyLens 不再依赖 Tricky Store / TEE Simulator / OhMyKeymint。它把 AOSP �
 
 ## 文档
 
+- `docs/v5/ARCH.md`：v5 架构定稿（单树、契约、路由、构建、阶段）。
+- `docs/v5/survey-*.md`：重构前的现状盘点（native / cmd / webui / build）。
 - `docs/HANDOFF.md`：施工记录、实测量与已知缺口。
-- `docs/DIAGNOSTICS-PLAN.md`：独立设备诊断、证书检查与兼容性测试方案。
 - `docs/OMK-PIF-GAP.md`：与 OMK + PIF 的功能差距及后续优先级。
 - `CHANGELOG.md`：逐版变更。
-- `tests/`：59+ 套命令层自检与 WebUI 契约闸门。
+- `tests/fixtures/`：真机采下来的 core JSON 与 v4 文本夹具，供兼容层自检。
 
 ## License
 

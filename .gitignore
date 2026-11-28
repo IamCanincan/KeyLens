@@ -48,9 +48,19 @@ native/keylens-km/target/
 native/third_party/keymint/target/
 native/out/
 
-# 会话导出与临时台架（体积大，不入库）
-/确认任务完成状态_*.md
-/实现完整方案_*.md
-/继续优化_*.md
+# 锟结话锟斤拷锟斤拷锟斤拷锟斤拷时台锟杰ｏ拷锟斤拷锟斤拷螅锟斤拷锟解）
+/确锟斤拷锟斤拷锟斤拷锟斤拷锟阶刺琠*.md
+/实锟斤拷锟斤拷锟斤拷锟斤拷锟斤拷_*.md
+/锟斤拷锟斤拷锟脚伙拷_*.md
 
 core/target/
+
+# v5 build output / local scratch
+dist/
+_harness/
+identities.json
+/test
+/确锟斤拷锟斤拷锟斤拷锟斤拷锟阶刺琠*.md
+/实锟斤拷锟斤拷锟斤拷锟斤拷锟斤拷_*.md
+/锟斤拷锟斤拷锟脚伙拷_*.md
+/*_2026-*.md

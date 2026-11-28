@@ -1,16 +1,18 @@
 //! 开机阶段：`boot early`（post-fs-data）与 `boot late`（service）。
 //!
-//! P0 只做「无风险的准备」：目录、种子、日志。注入与名单刷新等在 P1 迁进来，
-//! 在那之前由 `lib/legacy.sh` 的 v4 流程继续负责。
+//! 两个阶段都只调 core 自己的模块，shell 里不再有业务逻辑：
+//! early = 目录 + 种子 + 属性；late = 身份产物 + keybox + 名单 + 同步库 + 注入。
 
 use std::fs::{self, OpenOptions};
-use std::io::Write;
+use std::io::{Read, Write};
+use std::process::Command;
 
 use crate::cmd::status::now_ms;
 use crate::error::{Error, Result};
 use crate::json::J;
 use crate::paths::Paths;
 use crate::state;
+use crate::{identity, keybox, props, sys, targets};
 
 pub fn run(args: &crate::cmd::Args, paths: &Paths) -> Result<J> {
     let stage = args
@@ -42,11 +44,36 @@ fn early(paths: &Paths) -> Result<()> {
         fs::create_dir_all(&p).map_err(|e| Error::Io(format!("建目录 {id}: {e}")))?;
     }
     ensure_seed(paths)?;
-    log(paths, "boot early")
+    if !paths.file("props_off").exists() {
+        // 属性在 post-fs-data 里就要就位：晚于 zygote 启动的 resetprop 对已缓存
+        // SystemProperties 的进程无效，而三绿看的是这些进程读到的值。
+        props::apply(paths)?;
+        let bad = props::rows(paths)
+            .iter()
+            .filter(|r| r.status() != "ok")
+            .count();
+        log(paths, &format!("props applied mismatch={bad}"))?;
+    }
+    log(paths, "boot early")?;
+    Ok(())
 }
 
 fn late(paths: &Paths) -> Result<()> {
-    log(paths, "boot late")
+    log(paths, "boot late start")?;
+    seed_identity(paths)?;
+    identity::write_hal_info(paths)?;
+    let _ = keybox::apply_selection(paths)?;
+    match targets::refresh(paths) {
+        Ok(rc) => log(paths, &format!("targets refresh rc={rc}"))?,
+        Err(e) => log(paths, &format!("targets refresh failed: {e}"))?,
+    }
+    sync_lib(paths)?;
+    match inject(paths) {
+        Ok(msg) => log(paths, &msg)?,
+        Err(e) => log(paths, &format!("inject: {e}"))?,
+    }
+    log(paths, "boot late done")?;
+    Ok(())
 }
 
 /// 32 字节随机种子，keystore:keystore / 0600 / keystore_data_file。
@@ -57,12 +84,69 @@ fn ensure_seed(paths: &Paths) -> Result<()> {
         return Ok(());
     }
     let mut buf = [0u8; 32];
-    use std::io::Read;
     fs::File::open("/dev/urandom")
         .and_then(|mut f| f.read_exact(&mut buf))
         .map_err(|e| Error::Io(format!("读 /dev/urandom: {e}")))?;
     state::write_atomic(&seed, &buf, "keystore:keystore", 0o600, Some("keystore_data_file"))
         .map_err(|e| Error::Io(format!("写种子: {e}")))
+}
+
+/// 模块里带一份默认身份；用户改过的文件不覆盖。
+fn seed_identity(paths: &Paths) -> Result<()> {
+    let dst = paths.file("identity");
+    if dst.exists() {
+        return Ok(());
+    }
+    let src = paths.moddir.join("identity.prop");
+    let bytes = match fs::read(&src) {
+        Ok(b) => b,
+        Err(_) => return Ok(()),
+    };
+    state::write_atomic(&dst, &bytes, "root:root", 0o600, None)
+        .map_err(|e| Error::Io(format!("种 identity: {e}")))
+}
+
+/// 把模块里的库同步到 keystore2 私有目录：tmp + rename，避免正在映射旧 inode 的
+/// keystore2 读到半写文件。
+fn sync_lib(paths: &Paths) -> Result<()> {
+    let src = paths.file("lib_keylens");
+    let bytes = fs::read(&src).map_err(|e| Error::Io(format!("读 {}: {e}", src.display())))?;
+    let dst = paths.file("keylens_so");
+    if fs::read(&dst).map(|b| b == bytes).unwrap_or(false) {
+        return Ok(());
+    }
+    let spec = crate::paths::spec("keylens_so").expect("schema 缺 keylens_so");
+    state::write_atomic(&dst, &bytes, &spec.owner, spec.mode, spec.label)
+        .map_err(|e| Error::Io(format!("同步库: {e}")))?;
+    log(paths, "lib synced")?;
+    Ok(())
+}
+
+fn inject(paths: &Paths) -> Result<String> {
+    let pid = sys::find_process("keystore2").ok_or_else(|| Error::BadState("keystore2 未运行".into()))?;
+    let lib = paths.file("keylens_so");
+    if sys::process_mapped(pid, "kl-keylens") {
+        return Ok(format!("already injected pid={pid}"));
+    }
+    let injector = paths.file("bin_inject");
+    if !injector.exists() {
+        return Err(Error::NotFound(format!("注入器缺失 {}", injector.display())));
+    }
+    let mut last = String::new();
+    for attempt in 1..=3 {
+        let out = Command::new(&injector)
+            .arg(pid.to_string())
+            .arg(&lib)
+            .arg("entry")
+            .output()
+            .map_err(|e| Error::Io(format!("执行注入器: {e}")))?;
+        if out.status.success() {
+            return Ok(format!("injected pid={pid} try={attempt}"));
+        }
+        last = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        std::thread::sleep(std::time::Duration::from_secs(2));
+    }
+    Err(Error::BadState(format!("注入失败 pid={pid}: {last}")))
 }
 
 fn log(paths: &Paths, msg: &str) -> Result<()> {

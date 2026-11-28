@@ -1,0 +1,125 @@
+#!/bin/sh
+# 唯一的构建入口：schema 自检 → core（musl 静态）→ WebUI → 组装 → ZIP → 校验 → sha256。
+# 在 WSL 里跑（需要 cargo / node / python3）：
+#   wsl -d Debian --cd 'D:\Github Repositories\KeyLens' -- sh tools/build.sh
+# 产物：dist/module/（解包后的模块树）、dist/KeyLens-vX.Y.Z.zip、dist/update.json
+set -eu
+
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+cd "$ROOT"
+OUT=dist
+MOD="$OUT/module"
+TARGET=aarch64-unknown-linux-musl
+
+version=$(sed -n 's/^version=//p' module/module.prop | head -n1)
+code=$(sed -n 's/^versionCode=//p' module/module.prop | head -n1)
+[ -n "$version" ] && [ -n "$code" ] || { echo "build: module/module.prop 缺 version/versionCode" >&2; exit 1; }
+
+# WSL 里通常没有 node，但能通过 interop 调 Windows 的 node.exe（路径同样可用）。
+if command -v node >/dev/null 2>&1; then NODE=node
+elif command -v node.exe >/dev/null 2>&1; then NODE=node.exe
+else echo "build: 需要 node（或在 WSL 里能调 node.exe）" >&2; exit 1
+fi
+echo "== KeyLens $version ($code)"
+
+echo "== schema 自检"
+$NODE tools/gen.mjs --check
+
+echo "== core ($TARGET)"
+# musl 静态链接用 Rust 自带的 rust-lld：WSL 的 x86 cc/ld 不认 --fix-cortex-a53-843419。
+export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_RUSTFLAGS="-C linker=rust-lld -C link-self-contained=yes"
+cargo build --release --target "$TARGET" --manifest-path core/Cargo.toml --quiet
+CORE="core/target/$TARGET/release/keylens-core"
+
+echo "== WebUI"
+$NODE native/webui/build.mjs
+
+echo "== 组装 $MOD"
+rm -rf "$OUT"
+mkdir -p "$MOD/bin" "$MOD/lib" "$MOD/webroot"
+cp -f module/module.prop module/customize.sh module/post-fs-data.sh module/service.sh \
+      module/uninstall.sh module/webui.sh module/identity.prop module/sepolicy.rule \
+      module/THIRD_PARTY_NOTICES.md "$MOD/"
+cp -rf module/META-INF "$MOD/"
+cp -f "$CORE" "$MOD/bin/keylens-core"
+for b in keylens-inject keylens-watch keylens-km-selftest; do
+    [ -f "native/out/$b" ] || { echo "build: 缺 native/out/$b（先跑 native/build-*.sh）" >&2; exit 1; }
+    cp -f "native/out/$b" "$MOD/bin/$b"
+done
+for so in libkeylens.so libkeylens_identity.so; do
+    [ -f "native/out/$so" ] || { echo "build: 缺 native/out/$so" >&2; exit 1; }
+    cp -f "native/out/$so" "$MOD/lib/$so"
+done
+cp -f native/webui/dist/index.html "$MOD/webroot/index.html"
+mkdir -p "$MOD/zygisk"
+cp -f native/out/libkeylens_identity.so "$MOD/zygisk/arm64-v8a.so"
+chmod 0755 "$MOD/bin/"* "$MOD"/*.sh
+chmod 0644 "$MOD/lib/"*.so "$MOD/zygisk/arm64-v8a.so" "$MOD/identity.prop" "$MOD/webroot/index.html"
+
+echo "== 结构校验"
+for f in module.prop customize.sh post-fs-data.sh service.sh uninstall.sh webui.sh \
+         identity.prop sepolicy.rule bin/keylens-core bin/keylens-inject bin/keylens-watch \
+         lib/libkeylens.so lib/libkeylens_identity.so zygisk/arm64-v8a.so webroot/index.html; do
+    [ -f "$MOD/$f" ] || { echo "build: 缺 $f" >&2; exit 1; }
+done
+[ -x "$MOD/bin/keylens-core" ] || { echo "build: keylens-core 不可执行" >&2; exit 1; }
+grep -q '^id=keylens$' "$MOD/module.prop" || { echo "build: module.prop id 不对" >&2; exit 1; }
+python3 - "$MOD/bin/keylens-core" <<'PY'
+import struct, sys
+b = open(sys.argv[1], "rb").read(20)
+assert b[:4] == b"\x7fELF", "不是 ELF"
+machine = struct.unpack_from("<H", b, 18)[0]
+assert machine == 183, f"不是 AArch64（e_machine={machine}）"
+PY
+
+echo "== 兼容层自检"
+if [ -d tests/fixtures/corejson ]; then
+    "$NODE" tools/compat-test.mjs || { echo "build: 兼容层自检失败" >&2; exit 1; }
+    "$NODE" tools/ui-selftest.mjs || { echo "build: 界面链路自检失败" >&2; exit 1; }
+else
+    echo "   跳过（没有 tests/fixtures/corejson）"
+fi
+
+echo "== 打包"
+ZIP="KeyLens-${version}.zip"
+rm -f "$OUT/$ZIP"
+python3 - "$MOD" "$OUT/$ZIP" <<'PY'
+import os, sys, zipfile
+src, dst = sys.argv[1], sys.argv[2]
+with zipfile.ZipFile(dst, "w", zipfile.ZIP_DEFLATED) as z:
+    for root, dirs, files in os.walk(src):
+        dirs.sort(); files.sort()
+        for name in files:
+            p = os.path.join(root, name)
+            rel = os.path.relpath(p, src)
+            info = zipfile.ZipInfo(rel)
+            mode = os.stat(p).st_mode & 0o777
+            info.external_attr = (mode | 0o100000) << 16
+            info.compress_type = zipfile.ZIP_DEFLATED
+            with open(p, "rb") as fh:
+                z.writestr(info, fh.read())
+print("zip:", dst, os.path.getsize(dst), "bytes")
+PY
+
+echo "== sha256 / update.json"
+python3 - "$OUT" "$ZIP" "$version" "$code" <<'PY'
+import hashlib, json, os, sys
+out, name, ver, code = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
+p = os.path.join(out, name)
+digest = hashlib.sha256(open(p, "rb").read()).hexdigest()
+with open(os.path.join(out, "sha256sum.txt"), "w") as f:
+    f.write(digest + "  " + name + "\n")
+bare = ver.lstrip("v")
+doc = {
+    "version": ver,
+    "versionCode": int(code),
+    "zipUrl": "https://github.com/IamCanincan/KeyLens/releases/download/v" + bare + "/" + name,
+    "sha256": digest,
+    "changelog": "https://raw.githubusercontent.com/IamCanincan/KeyLens/main/CHANGELOG.md",
+}
+json.dump(doc, open(os.path.join(out, "update.json"), "w"), ensure_ascii=False, indent=2)
+json.dump(doc, open("update.json", "w"), ensure_ascii=False, indent=2)
+print("sha256:", digest)
+PY
+
+echo "== 完成：$OUT/$ZIP"

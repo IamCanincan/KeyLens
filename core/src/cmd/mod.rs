@@ -67,17 +67,34 @@ impl Args {
         &self.positional
     }
 
+    /// 把位置参数按契约里声明的顺序绑成命名参数。
+    ///
+    /// v4 的界面/脚本是 `webui.sh target-meta com.foo` 这种位置传法；v5 契约是
+    /// `keylens-core target-meta pkg=com.foo`。两者都认，但命名参数优先。
+    pub fn bind_positional(&mut self, cmd: Option<&'static registry::Cmd>) {
+        let Some(cmd) = cmd else { return };
+        for (i, name) in cmd.args.iter().enumerate() {
+            if let Some(v) = self.positional.get(i) {
+                if !self.kv.contains_key(name.name) {
+                    self.kv.insert(name.name.to_string(), v.clone());
+                }
+            }
+        }
+    }
+
     /// 全部 `k=v`（按 key 排序，便于构造确定性 payload）。
     pub fn kv_pairs(&self) -> impl Iterator<Item = (&str, &str)> {
         self.kv.iter().map(|(k, v)| (k.as_str(), v.as_str()))
     }
 }
 
-pub fn dispatch(name: &str, args: &Args, paths: &Paths) -> Result<J> {
+pub fn dispatch(name: &str, mut args: Args, paths: &Paths) -> Result<J> {
     // 不在契约里的内部命令（boot）单独走，不暴露给 WebUI。
     if name == "boot" {
-        return crate::boot::run(args, paths);
+        return crate::boot::run(&args, paths);
     }
+    args.bind_positional(registry::find(name));
+    let args = &args;
     // 写命令统一持锁；读命令不拿锁（status 在锁被占用时也要能答）。
     let _guard = match registry::find(name) {
         Some(c) if !c.writes.is_empty() => Some(

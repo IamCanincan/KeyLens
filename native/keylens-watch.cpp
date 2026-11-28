@@ -92,7 +92,7 @@ static void RefreshTargets() {
   std::string base = "/data/adb/modules/keylens";
   size_t a = bin.rfind('/');
   if (a != std::string::npos) base = bin.substr(0, a);
-  std::string cmd = ". '" + base + "/common.sh'; kl_refresh_targets >/dev/null 2>&1";
+  std::string cmd = "'" + base + "/bin/keylens-core' targets refresh >/dev/null 2>&1";
   pid_t child = fork();
   if (child == 0) {
     execl("/system/bin/sh", "sh", "-c", cmd.c_str(), static_cast<char*>(nullptr));
