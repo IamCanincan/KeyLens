@@ -214,3 +214,24 @@ v5 判定顺序（`route.cpp`，纯函数，主机可单测）：
 | 构建 | 5 个手跑脚本 + 真机拉 so | 一条命令，CI 出包 |
 | 测试 | 45 套锁 v3、10 套永久 skip | 分层，v3 残留清零 |
 | WebUI | 形状写进命令层 | JSON + contract 驱动 |
+
+## 14. 实施状态（2026-11-28）
+
+| 项 | 状态 | 备注 |
+| --- | --- | --- |
+| P0 单树 + schema + 构建 | 完成 | `module/` 单树、`tools/build.sh` 一条命令出包、ZIP/ELF 校验 |
+| P1 35 条命令 Rust 化 | 完成 | `cargo test` 26 项；`tools/compat-test.mjs` 14 条；真机 20 项体检 |
+| 运行时接线 | 完成 | `boot early/late`、lib 同步、注入、watch 守护、固定目标自愈 |
+| 界面过渡 | 进行中 | `webui/src/compat.js` 把 JSON 翻成 v4 kv/TSV；`EXPECT_API=5` |
+| 真机三绿 | 待 keybox | 路由已生效（GMS 10101 / Vending 10099 出证）；当前 3 份 keybox 均无 Google 根 |
+| P2 原生深水区 | 待开 | authToken 策略、chars 持久化、多模块 GOT、HAL 版本门禁、AIDL relay |
+| P3 前端重写 | 待开 | 按页吃 JSON、去掉 compat |
+
+验证命令：
+
+```sh
+wsl -d Debian --cd '<repo>' -- sh tools/dev-core.sh test      # 单元
+wsl -d Debian --cd '<repo>' -- sh tools/build.sh              # 构建 + 兼容层自检
+powershell -File tools/install-device.ps1                      # 真机
+adb shell /data/adb/modules/keylens/bin/keylens-core doctor    # 体检
+```
