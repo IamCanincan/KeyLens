@@ -37,7 +37,7 @@ if [ -z "${KL_SKIP_TESTS:-}" ]; then
 fi
 
 echo "== WebUI"
-$NODE native/webui/build.mjs
+$NODE tools/webui-build.mjs
 
 echo "== native"
 NDK=${NDK_HOME:-/opt/android-ndk/android-ndk-r27d}
@@ -67,7 +67,7 @@ for so in libkeylens.so libkeylens_identity.so; do
     [ -f "native/out/$so" ] || { echo "build: 缺 native/out/$so" >&2; exit 1; }
     cp -f "native/out/$so" "$MOD/lib/$so"
 done
-cp -f native/webui/dist/index.html "$MOD/webroot/index.html"
+cp -f build/webroot/index.html "$MOD/webroot/index.html"
 # 身份目录：随包发一份，界面先试远端再读本地，离线也能选机型
 [ -f identities.json ] && cp -f identities.json "$MOD/webroot/identities.json"
 mkdir -p "$MOD/zygisk"
@@ -97,13 +97,12 @@ machine = struct.unpack_from("<H", b, 18)[0]
 assert machine == 183, f"不是 AArch64（e_machine={machine}）"
 PY
 
-echo "== 兼容层自检"
+echo "== 界面自检"
+"$NODE" tools/webui-build.mjs --check || { echo "build: WebUI 产物不是最新（跑 node tools/webui-build.mjs）" >&2; exit 1; }
 if [ -d tests/fixtures/corejson ]; then
-    "$NODE" tools/compat-test.mjs || { echo "build: 兼容层自检失败" >&2; exit 1; }
-    "$NODE" tools/ui-selftest.mjs || { echo "build: 界面链路自检失败" >&2; exit 1; }
     "$NODE" tools/ui-render.mjs || { echo "build: 界面渲染自检失败" >&2; exit 1; }
 else
-    echo "   跳过（没有 tests/fixtures/corejson）"
+    echo "   跳过渲染自检（没有 tests/fixtures/corejson）"
 fi
 
 echo "== 吊销名单自检"

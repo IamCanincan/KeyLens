@@ -31,10 +31,10 @@ native/
   keylens-km/           Rust TA（保留原 crate 名，C ABI 在 include/keylens_km.h）
   third_party/          keymint / boringssl / interfaces / frameworks-native / zygisk
   build/                NDK 构建脚本（原 native/build-*.sh）
-native/webui/           前端源码 + build.mjs（v4 界面迁入单树）
+webui/                  前端源码（api/ui/theme/demo + pages/*，MD3）；构建产物 module/webroot/index.html
 schema/                 paths.json（路径/常量唯一源）+ tools/gen.mjs（生成 Rust 常量与 C 头）
 tools/                  build.sh（唯一构建入口）、build-native.sh、install-device.*、自检脚本
-tests/                  fixtures/（真机 JSON 与 v4 文本夹具）；单元与契约测试在 core/src 单测里
+tests/                  fixtures/（真机 core JSON 夹具）；单元与契约测试在 core/src 单测里
 docs/                   HANDOFF.md（v3/v4 历史，不再更新）→ v5/ARCH.md、v5/spec-*.md、v5/survey-*.md
 ```
 
@@ -191,10 +191,13 @@ v5 判定顺序（`route.cpp`，纯函数，主机可单测）：
 
 - 传输不变（KSU `exec` 桥 → `webui.sh` → core）。理由：WebView 里开本地 HTTP 服务需要额外鉴权与
   CORS，收益不抵风险；真正的问题是**命令层把渲染形状写进了输出**，v5 用 JSON + contract 解决。
-- 结构：`webui/src/{app.js, pages/*.js, ui/*.js, contract.js, transport.js, theme.js}`，每页一个文件；
-  渲染只读 `data` 字段，文案集中 `i18n/zh.js`（311 处硬编码中文收敛成一处）。
-- 契约：启动时 `contract` → 校验 `api==5` → 生成表单与字段校验；写命令统一二次确认 + 乐观刷新。
-- 构建：`webui/build.mjs`（esbuild iife + 图标内联）→ `module/webroot/index.html` + `dist/`。
+- 结构：`webui/src/{app,api,ui,theme,demo,style.css}` + `webui/src/pages/{home,targets,identity,evidence,more}.js`；
+  渲染只读 `data` 字段，MD3 设计令牌集中在 `style.css`（`--md-sys-color-*` / shape / elevation / typescale）。
+- 契约：`api.js` 启动时 `contract` → 校验 `api==5` → 页面按命令表渲染；写命令统一二次确认 + 刷新。
+- 构建：`node tools/webui-build.mjs`（esbuild iife + CSS/图标内联）→ `module/webroot/index.html` 与
+  `build/webroot/index.html`；`--check` 供 CI 与 `tools/build.sh` 断言产物不过期。
+- 闸门：`cargo test` 的 `ui_calls_are_declared` / `ui_expects_current_api` 核对「界面 `load()`/`write()`
+  用到的命令都在注册表、`API_EXPECTED == API`」；`node tools/ui-render.mjs` 在影子 DOM 里渲染 35 项断言。
 
 ## 10. 构建与发布
 
@@ -259,10 +262,10 @@ v5 判定顺序（`route.cpp`，纯函数，主机可单测）：
 | 运行时接线 | 完成 | `boot early/late`、lib 同步、注入、watch 守护、固定目标自愈 |
 | 构建 / 发布链 | 完成 | `tools/build.sh` 单入口（含原生层，可复现：两次构建 ZIP sha256 相同）；`tools/release.ps1` 构建→装机→验收一条命令；CI 两条 job（core+界面、native） |
 | 证词 ROT | 完成 | 优先 keybox 叶证书的 attestation 扩展（`.kl-rot`），缺失回落 seed；真机那份 keybox 无扩展，`rot_present=false` |
-| 界面过渡 | 进行中 | `native/webui/src/compat.js` 把 JSON 翻成 v4 kv/TSV；`EXPECT_API=5`；写命令布尔已按 v4 发 0/1 |
+| 界面过渡 | 完成（11-28 替换） | 旧的 `native/webui/` 与 `compat.js` 已删除；新界面 `webui/src/**` 直接吃 JSON 契约，`tools/webui-build.mjs` 出单文件产物，`ui-render` 35 项渲染断言 + 两条跨层单测 |
 | 真机三绿 | 完成 | 2026-11-28 实测 Play 商店「检查完整性」返回 `MEETS_BASIC_INTEGRITY, MEETS_DEVICE_INTEGRITY, MEETS_STRONG_INTEGRITY`。根因是 TA 拒绝 ID 证词（`CANNOT_ATTEST_IDS`：GMS 按真实机型请求、模块预置伪装身份），改成回显调用方请求后通过；验收 `node tools/pi-play.mjs`，细节见 `docs/v5/PI-DEBUG.md` |
-| P2 原生深水区 | 进行中 | 已完成：认证绑定密钥 fail-closed、keybox 池去重/过期锁/摘要修错、看门狗自愈与 keystore2 重启重注入实测、证词 ROT 跟 keybox 走；待做：多模块 GOT（现在只补 keystore2 主可执行文件）、HAL 版本门禁 + 未知事务码回落到真 TEE、AIDL relay（`native/third_party/interfaces` 已入库）。`chars_` 只是进程内缓存，未命中会从 TA 重算，**不算缺口** |
-| P3 前端重写 | 待开 | 按页吃 JSON、去掉 compat |
+| P2 原生深水区 | 进行中 | 已完成：认证绑定密钥 fail-closed、keybox 池去重/过期锁/摘要修错、看门狗自愈与 keystore2 重启重注入实测、证词 ROT 跟 keybox 走。待做：多模块 GOT、HAL 版本门禁 + 未知事务码回落、AIDL relay（方案见 `docs/v5/RELAY-PLAN.md`，M0 探针起步）。`chars_` 只是进程内缓存，未命中会从 TA 重算，**不算缺口** |
+| P3 前端重写 | 完成 | MD3 五主页面 + 六二级页；`webui-build --check` 进 CI 与 `build.sh` |
 | 自动维护 | 完成 | 管家每 6 小时 `keybox-prune` + `keybox-revoke-check` + `boot late`；换箱后重启 GMS/Vending；过期满箱归档到 `keyboxes/expired/`（0700）、吊销命中归档到 `keyboxes/revoked/`（0700）。只要池里有一份长期有效的 Google 根 keybox，三绿到期自动接上 |
 | 环境隐藏 | 完成 | `keylens-core audit` 自查磁盘/属性痕迹，零问题；`verify-device.ps1` 23 项含该断言。真机上抓出并修掉 `expired/` 0777、`.lock` 0666 |
 

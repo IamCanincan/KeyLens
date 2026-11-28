@@ -25,6 +25,13 @@
   逐份比对池里 keybox 每张证书的序列号；命中又把这份箱子挪进 `keyboxes/revoked/`，
   正在生效的那份只标记、等下一次选箱换掉。这样「用着用着某天突然不绿」不用人来查——
   只要池里还有别的有效箱子，管家会自己换过去。
+* **界面全量重写（MD3）**：旧的 v4 界面（`native/webui/`）与其 kv/TSV 兼容层整块删除，换成
+  `webui/src/` 下的原生 JS + Material 3 设计令牌（`--md-sys-color-*`、shape、elevation、typescale），
+  直接读 core 的 JSON 信封。五个主页面（首页 / 名单 / 身份 / 证据 / 更多）+ 六个二级页，
+  keybox 池支持启用、验证、删除、保存、下一份、清理过期、吊销检查；`node tools/webui-build.mjs`
+  把 JS/CSS/图标打成单文件 `module/webroot/index.html`（约 92KB，零外部请求），`--check` 供 CI 断言不过期。
+  两层闸门：`cargo test` 核对界面 `load()`/`write()` 用到的命令都在注册表、
+  `API_EXPECTED == 5`；`node tools/ui-render.mjs` 在影子 DOM 里跑 35 项渲染断言。
 * **一条契约**：`keylens-core <命令> k=v` 输出单行 JSON（`api=5`），退出码 0/1/2/3 分别表示
   业务失败（看 JSON）/ 运行时错 / 参数错 / 未知或未实现。39 条命令的注册表同时生成契约与文档。
 * **路径唯一源**：`schema/paths.json` → `tools/gen.mjs` → Rust 常量与 C 头。`/data/misc/keystore`

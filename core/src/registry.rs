@@ -118,61 +118,63 @@ mod tests {
     }
 
     fn webui_dir() -> std::path::PathBuf {
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../native/webui/src")
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../webui/src")
     }
 
-    /// 界面的 `call('x')` 必须都在注册表里：两边任何一方改名都要当场红。
-    #[test]
-    fn ui_calls_are_declared() {
-        let dir = webui_dir();
-        let mut checked = 0;
-        for entry in std::fs::read_dir(&dir).expect("读不到 native/webui/src") {
-            let path = entry.unwrap().path();
-            if path.extension().and_then(|e| e.to_str()) != Some("js") {
-                continue;
-            }
-            let src = std::fs::read_to_string(&path).unwrap();
-            for part in src.split("call('").skip(1) {
-                let name: String = part.chars().take_while(|c| c.is_ascii_lowercase() || *c == '-').collect();
-                if name.is_empty() {
-                    continue;
+    fn js_files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+        if let Ok(rd) = std::fs::read_dir(dir) {
+            for e in rd.flatten() {
+                let p = e.path();
+                if p.is_dir() {
+                    js_files(&p, out);
+                } else if p.extension().and_then(|x| x.to_str()) == Some("js") {
+                    out.push(p);
                 }
-                assert!(
-                    COMMANDS.iter().any(|c| c.name == name),
-                    "{} 调用了未声明的命令 {}",
-                    path.display(),
-                    name
-                );
-                checked += 1;
             }
         }
-        assert!(checked > 10, "只扫到 {checked} 处 call()，检查扫描逻辑");
     }
 
-    /// bridge.js 的 EXPECT_API 与 KV_REQUIRED 必须和契约一致。
+    /// 界面的 `load('x')` / `write('x')` 必须都在注册表里：两边任何一方改名都要当场红。
     #[test]
-    fn bridge_expects_current_api() {
-        let bridge = std::fs::read_to_string(webui_dir().join("bridge.js")).expect("读不到 bridge.js");
-        let expect = bridge
+    fn ui_calls_are_declared() {
+        let mut files = Vec::new();
+        js_files(&webui_dir(), &mut files);
+        assert!(files.len() > 4, "只找到 {} 个界面 js 文件，检查 webui/src", files.len());
+        let mut checked = 0;
+        for path in files {
+            let src = std::fs::read_to_string(&path).unwrap();
+            for pat in ["load('", "write('"] {
+                for part in src.split(pat).skip(1) {
+                    let name: String = part
+                        .chars()
+                        .take_while(|c| c.is_ascii_lowercase() || *c == '-')
+                        .collect();
+                    if name.is_empty() {
+                        continue;
+                    }
+                    assert!(
+                        COMMANDS.iter().any(|c| c.name == name),
+                        "{} 调用了未声明的命令 {}",
+                        path.display(),
+                        name
+                    );
+                    checked += 1;
+                }
+            }
+        }
+        assert!(checked > 20, "只扫到 {checked} 处 load()/write()，检查扫描逻辑");
+    }
+
+    /// api.js 的 API_EXPECTED 必须与契约一致。
+    #[test]
+    fn ui_expects_current_api() {
+        let api = std::fs::read_to_string(webui_dir().join("api.js")).expect("读不到 webui/src/api.js");
+        let expect = api
             .lines()
-            .find(|l| l.contains("EXPECT_API") && l.contains('='))
+            .find(|l| l.contains("API_EXPECTED") && l.contains('='))
             .and_then(|l| l.split('=').nth(1))
             .map(|s| s.trim().trim_end_matches(';').trim().to_string())
             .unwrap_or_default();
-        assert_eq!(expect, API.to_string(), "bridge.js 的 EXPECT_API 落后于契约（读到 {expect:?}）");
-
-        if let Some(block) = bridge.split("KV_REQUIRED").nth(1) {
-            for line in block.split("};").next().unwrap_or("").lines() {
-                let t = line.trim();
-                if !t.starts_with('\'') {
-                    continue;
-                }
-                let name: String = t.trim_start_matches('\'').chars().take_while(|c| *c != '\'').collect();
-                assert!(
-                    COMMANDS.iter().any(|c| c.name == name),
-                    "KV_REQUIRED 里的 {name} 不在注册表"
-                );
-            }
-        }
+        assert_eq!(expect, API.to_string(), "api.js 的 API_EXPECTED 落后于契约（读到 {expect:?}）");
     }
 }

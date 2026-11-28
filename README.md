@@ -27,7 +27,7 @@ module/            运行时（唯一一棵树，就是刷进去的东西）
   lib/ zygisk/ webroot/
 core/              Rust 核心源码（零依赖、musl 静态）
 native/            注入器、参考 KeyMint TA（keylens-km）、身份模块
-native/webui/      界面源码（原生 JS，产物内联进 webroot）
+webui/             界面源码（原生 JS + MD3，esbuild 打成单文件 webroot/index.html）
 schema/paths.json  所有路径与状态键的唯一源（生成 Rust 常量与 C 头）
 tools/build.sh     唯一构建入口（WSL）
 ```
@@ -35,7 +35,7 @@ tools/build.sh     唯一构建入口（WSL）
 - 界面 → `bin/keylens-core <命令> k=v` → 单行 JSON `{"ok":true,"api":5,…}`；失败时用 `error.code` 与退出码区分「业务失败（0，看 JSON）/ 运行时错（1）/ 参数错（2）/ 未知或未实现（3）」。
 - 路径、属主、SEAndroid 标签只在 `schema/paths.json` 写一次，`tools/gen.mjs` 生成 Rust 常量与 C 头；写盘统一走 `write_atomic`（chown 在 rename 之前），把「先 chown 再 mv 会丢 inotify」的老坑封死。
 - 开机只做两件事：`post-fs-data.sh` 调 `keylens-core boot early`（种子、身份属性），`service.sh` 等开机完成后调 `boot late`（HAL/IDS/keybox/名单/同步 lib/注入），然后守着 `keylens-watch`。
-- 旧界面仍可用：`webui/src/compat.js` 把 JSON 单向翻成 v4 的 kv/TSV 形状；等界面改成直接吃 JSON 后整块删掉。
+- 界面直接吃契约：`webui/src/api.js` 解析 JSON 信封并校验 `api` 版本，页面按 `contract` 里的命令表渲染；`cargo test` 里的跨层闸门会核对「界面调用的每个命令都在注册表里、`API_EXPECTED` 等于契约版本」。
 
 ## 功能
 
@@ -117,7 +117,7 @@ powershell -File tools/three-green.ps1 -NoUnlock -TapRequest
 - `docs/HANDOFF.md`：v3/v4 时期的施工记录，单树收口后不再更新（保留备查）。
 - `docs/OMK-PIF-GAP.md`：与 OMK + PIF 的功能差距及后续优先级。
 - `CHANGELOG.md`：逐版变更。
-- `tests/fixtures/`：真机采下来的 core JSON 与 v4 文本夹具，供兼容层自检。
+- `tests/fixtures/`：真机采下来的 core JSON 夹具，供界面渲染自检与回归对比。
 
 ## License
 

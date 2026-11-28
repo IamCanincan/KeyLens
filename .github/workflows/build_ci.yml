@@ -55,13 +55,13 @@ jobs:
       - name: 构建 WebUI
         run: |
           npm ci --prefix tools/md3e-build
-          node native/webui/build.mjs
-          test -s native/webui/dist/index.html
+          node tools/webui-build.mjs
+          node tools/webui-build.mjs --check
+          test -s module/webroot/index.html
 
       - name: 兼容层自检（真机夹具）
         run: |
-          node tools/compat-test.mjs
-          node tools/ui-selftest.mjs
+          node tools/ui-render.mjs
 
   native:
     # 原生层里有两个产物没法在 CI 复现：

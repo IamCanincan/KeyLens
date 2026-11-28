@@ -1,93 +1,203 @@
-/* 界面渲染自检：在最小 DOM 影子（tools/ui-dom.mjs）里把每页渲染一遍，
- * 用真机夹具冒充 exec 输出。抓两类问题：渲染抛异常、该出现的文字没出现。
+#!/usr/bin/env node
+/* 界面渲染自检：用真机夹具走完新 MD3 界面的每一页，断言关键文字。
  *
- * 用法：node tools/ui-render.mjs [fixturesDir]
- * 说明：这不是浏览器，样式与交互仍以管理器里的 WebUI 为准。
+ *   node tools/ui-render.mjs [--fixtures tests/fixtures/corejson] [--quiet]
+ *
+ * 它不启动浏览器：tools/ui-dom.mjs 提供一层微型 DOM 影子（纯 DOM 组件，
+ * 没有 shadow DOM / 自定义元素依赖），api.js 的 transport 换成夹具回放。
+ * 最后一轮把 transport 摘掉，验证没有管理器通道时的演示数据也能渲染。
  */
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { register } from 'node:module';
+
+import fs from 'node:fs';
+import path from 'node:path';
 import { install } from './ui-dom.mjs';
 
-// screens.js 会 import logo.png（esbuild 内联资源），Node 里用 loader 挡掉
-register(new URL('./png-loader.mjs', import.meta.url));
+const argv = process.argv.slice(2);
+const QUIET = argv.includes('--quiet');
+const FIXTURES = (() => {
+  const i = argv.indexOf('--fixtures');
+  return i >= 0 && argv[i + 1] ? argv[i + 1] : 'tests/fixtures/corejson';
+})();
 
-const fix = process.argv[2] || 'tests/fixtures/corejson';
-const fixW = process.argv[3] || 'tests/fixtures/corejson-writes';
+const WRITE_FIXTURES = path.join(path.dirname(FIXTURES), 'corejson-writes');
 
 install(globalThis);
-const { document } = globalThis;
+globalThis.__KL_NO_AUTOBOOT__ = true;
 
-// app.js 在导入时就会找这三个节点，这里先摆好
-for (const id of ['bar', 'view', 'nav']) {
-  const el = document.createElement('div');
-  el.id = id;
-  document.body.appendChild(el);
+const api = await import('../webui/src/api.js');
+const demo = await import('../webui/src/demo.js');
+
+/* ---------- 夹具回放 ---------- */
+
+const readFixture = (dir, cmd) => {
+  const file = path.join(dir, cmd + '.json');
+  if (!fs.existsSync(file)) return null;
+  return fs.readFileSync(file, 'utf8').trim();
+};
+
+function argvOf(full) {
+  const parts = String(full).trim().split(/\s+/);
+  const i = parts.findIndex((p) => p.endsWith('webui.sh'));
+  if (i < 0) return { cmd: '', args: {} };
+  const cmd = parts[i + 1] || '';
+  const args = {};
+  for (const p of parts.slice(i + 2)) {
+    const eq = p.indexOf('=');
+    if (eq > 0) args[p.slice(0, eq)] = p.slice(eq + 1);
+    else if (p) args[p] = true;
+  }
+  return { cmd, args };
 }
 
-// 自定义元素必须先注册（app.js 也是先 import './ui.js'，screens.js 自己不注册）
-await import('../native/webui/src/ui.js');
+const EXEC_LOG = [];
 
-function fixtureFor(cmd) {
-  try { return readFileSync(join(fix, `${cmd}.json`), 'utf8'); } catch { /* 写命令夹具在另一个目录 */ }
-  try { return readFileSync(join(fixW, `${cmd}.json`), 'utf8'); } catch { return ''; }
-}
-function fakeExec(full, a, b) {
-  const cb = typeof a === 'function' ? a : b;
-  const m = /keylens-core (\S+)/.exec(full);
-  const out = m ? fixtureFor(m[1]) : '';
-  const res = out ? { errno: 0, stdout: out, stderr: '' } : { errno: 1, stdout: '', stderr: 'no fixture' };
-  if (cb) { setTimeout(() => cb(res), 0); return undefined; }
-  return res;
+function fixtureExec(full) {
+  EXEC_LOG.push(String(full).replace(/^sh \S+webui\.sh /, ''));
+  const { cmd, args } = argvOf(full);
+  /* 夹具只有第三方列表（apps.json 是 user 档）；系统档用演示数据，避免两档一样 */
+  const fixture = cmd === 'apps' && (args.mode === 'system' || args.filter === 'system')
+    ? null
+    : readFixture(WRITE_FIXTURES, cmd) || readFixture(FIXTURES, cmd);
+  const text = fixture || demo.demoJson(cmd, args);
+  if (text) return { errno: 0, stdout: text, stderr: '' };
+  return { errno: 3, stdout: '', stderr: '没有夹具：' + cmd };
 }
 
-const bridge = await import('../native/webui/src/bridge.js');
-bridge.attachBridge({ obj: { exec: fakeExec }, kind: 'render', label: 'fixture', seen: [] });
-await bridge.checkContract();
-// 页面数据由 app.js 的 ensure() 预热，这里照做一遍
-for (const k of ['status', 'env', 'backend', 'lists', 'system', 'props', 'boot', 'doctor', 'attest', 'identity', 'keyboxpool', 'log', 'backups']) await bridge.ensure(k);
+/* ---------- 断言 ---------- */
 
-const screens = await import('../native/webui/src/screens.js');
-const settle = (ms = 250) => new Promise((r) => setTimeout(r, ms));
+let pass = 0;
+const fails = [];
 
-const CASES = [
-  ['home', () => screens.renderHome(), [/KeyLens/, /已注入|注入/, /目标|名单/]],
-  ['func', () => screens.renderFunc(), [/目标|名单|身份|keybox|证词/]],
-  ['func/targets', () => screens.renderFuncSub('targets'), [/第三方|系统|名单/]],
-  ['func/config', () => screens.renderFuncSub('config'), [/身份|指纹|补丁/]],
-  ['func/keybox', () => screens.renderFuncSub('keybox'), [/keybox|证书|池/]],
-  ['func/props', () => screens.renderFuncSub('props'), [/属性/]],
-  ['log', () => screens.renderLog(), [/日志|log/i]],
-  ['settings', () => screens.renderSettings(), [/设置|备份/]],
-];
-
-let fail = 0;
-for (const [name, make, expects] of CASES) {
-  let node = null;
-  try {
-    node = make();
-    if (!node) throw new Error('返回了空节点');
-    document.body.appendChild(node);
-    await settle();
-    const text = node.textContent;
-    if (!text || text.length < 8) throw new Error('渲染后没有文字');
-    for (const re of expects) {
-      if (!re.test(text)) throw new Error(`缺少期望文字 ${re}（渲染出 ${text.length} 字）`);
-    }
-    console.log(`ok   ${name}: ${text.length} 字`);
-    if (process.env.KL_RENDER_DEBUG) console.log(`     文本：${JSON.stringify(text.slice(0, 240))}`);
-  } catch (e) {
-    fail++;
-    console.log(`FAIL ${name}: ${e && e.message}`);
-    if (node) console.log(`     渲染文本：${JSON.stringify(String(node.textContent).slice(0, 160))}`);
-    if (process.env.KL_RENDER_DEBUG && e && e.stack) console.log(e.stack.split('\n').slice(0, 5).join('\n'));
-  } finally {
-    if (node && node.parentNode) node.parentNode.removeChild(node);
+function check(name, ok, detail) {
+  if (ok) {
+    pass++;
+    if (!QUIET) console.log('ok   ' + name + (detail ? '  ' + detail : ''));
+  } else {
+    fails.push(name + (detail ? '  ' + detail : ''));
+    console.log('FAIL ' + name + (detail ? '  ' + detail : ''));
   }
 }
 
-if (fail) {
-  console.log(`\n${fail} 项失败`);
+const viewText = () => {
+  const v = globalThis.document.getElementById('kl-view');
+  return v ? v.textContent : '';
+};
+const bodyText = () => globalThis.document.body.textContent;
+
+const tick = (ms = 0) => new Promise((r) => setTimeout(r, ms));
+
+async function until(fn, ms = 3000) {
+  const t0 = Date.now();
+  while (Date.now() - t0 < ms) {
+    if (fn()) return true;
+    await tick(25);
+  }
+  return fn();
+}
+
+function findByText(node, needle) {
+  const out = [];
+  const walk = (n) => {
+    if (n.nodeType === 1) {
+      const t = n.textContent || '';
+      if (t.includes(needle) && !n.children.some((c) => (c.textContent || '').includes(needle))) out.push(n);
+    }
+    for (const c of n.children || []) walk(c);
+  };
+  walk(node);
+  return out;
+}
+
+/* ---------- 跑页 ---------- */
+
+api.setTransport(fixtureExec);
+const app = await import('../webui/src/app.js');
+await app.boot();
+await tick(10);
+
+const CASES = [
+  ['home', ['运行中', '目标名单', '体检']],
+  ['targets', ['第三方', '自动同步', '个包']],
+  ['identity', ['指纹', '指纹伪装', '属性伪装']],
+  ['evidence', ['keybox', '启用', '保存新 keybox']],
+  ['more', ['体检', '备份', '日志', '更新', '设置', '关于']],
+  ['more/doctor', ['keystore2', 'keybox链']],
+  ['more/backups', ['备份']],
+  ['more/logs', ['boot late']],
+  ['more/settings', ['主题', '属性伪装']],
+  ['more/about', ['契约', '命令']],
+];
+
+for (const [route, needles] of CASES) {
+  await app.show(route);
+  await tick(20);
+  const text = viewText();
+  for (const needle of needles) {
+    check('page ' + route + ' · ' + needle, text.includes(needle), text.length + ' 字');
+  }
+}
+
+/* 链详情：点「验证」（图标按钮，文字在 aria-label 上），弹层里应逐张列出 CN */
+await app.show('evidence');
+await tick(20);
+{
+  const btns = globalThis.document.getElementById('kl-view').querySelectorAll('button');
+  const target = btns.find((b) => (b.getAttribute('aria-label') || '').includes('验证'));
+  check('evidence · 有验证按钮', !!target, btns.length + ' 个按钮');
+  if (target) {
+    target.click();
+    const ok = await until(() => bodyText().includes('Droid CA3'), 2000);
+    check('evidence · 链详情逐张 CN', ok && bodyText().includes('Key Attestation CA1'));
+  }
+}
+
+/* 写命令往返：名单页关掉自动同步 → autosync-off → toast */
+await app.show('targets');
+await tick(20);
+{
+  const sw = globalThis.document.getElementById('kl-view').querySelectorAll('.kl-switch-row')[0];
+  check('targets · 自动同步开关存在', !!sw);
+  if (sw) {
+    sw.click();
+    const ok = await until(() => bodyText().includes('已关闭自动同步'), 2000);
+    check('targets · 写命令 autosync-off 往返', ok, bodyText().slice(0, 40));
+  }
+
+  /* 逐包加入：必须是位置参数（restore-apps <pkg>），不能拼成 pkg= */
+  const view = globalThis.document.getElementById('kl-view');
+  const sysTab = view.querySelectorAll('button').find((b) => (b.textContent || '').startsWith('系统'));
+  check('targets · 有系统 tab', !!sysTab);
+  if (sysTab) {
+    sysTab.click();
+    await until(() => viewText().includes('com.android.settings'), 2000);
+  }
+  const addBtn = globalThis.document.getElementById('kl-view').querySelectorAll('button').find((b) => (b.textContent || '').includes('加入'));
+  check('targets · 有逐包加入按钮', !!addBtn);
+  if (addBtn) {
+    addBtn.click();
+    const ok = await until(() => bodyText().includes('已加入'), 2000);
+    const line = EXEC_LOG.filter((l) => l.startsWith('restore-apps')).pop() || '';
+    check('targets · restore-apps 用位置参数', ok && /^restore-apps [a-z0-9_.]+$/.test(line), line);
+  }
+}
+
+/* 演示模式：摘掉 transport，页面应仍能渲染（离线截图用） */
+api.setTransport(null);
+api.invalidate();
+await app.show('home');
+await tick(20);
+check('demo · 首页渲染', viewText().includes('运行中'), viewText().length + ' 字');
+await app.show('more/doctor');
+await tick(20);
+check('demo · 体检渲染', viewText().includes('定时管家'));
+
+/* ---------- 汇总 ---------- */
+
+const total = pass + fails.length;
+console.log('');
+if (fails.length) {
+  console.log('界面渲染自检失败：' + fails.length + '/' + total);
+  for (const f of fails) console.log('  - ' + f);
   process.exit(1);
 }
-console.log('\n界面渲染自检通过');
+console.log('界面渲染自检通过（' + total + ' 项）');

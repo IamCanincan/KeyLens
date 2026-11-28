@@ -1,0 +1,191 @@
+/* 身份：给调用方看的那套设备信息（指纹、厂商、型号、补丁级别、伪装开关）。 */
+
+import { load, write, identities, b64 } from '../api.js';
+import {
+  el, card, section, chip, btn, icon, iconBtn, toast, field, switchRow, sheet, closeDialog,
+  pageHead, empty,
+} from '../ui.js';
+
+const TEXT_KEYS = [
+  ['FINGERPRINT', '指纹', true],
+  ['MANUFACTURER', '厂商', false],
+  ['MODEL', '型号', false],
+  ['SECURITY_PATCH', '安全补丁', false],
+  ['OS_VERSION', '系统版本号', false],
+  ['OS_PATCH', '系统补丁级别', false],
+  ['VENDOR_PATCH', '厂商补丁级别', false],
+  ['BOOT_PATCH', '启动补丁级别', false],
+  ['DEVICE_INITIAL_SDK_INT', '初始 SDK', false],
+];
+const SPOOFS = [
+  ['spoofBuild', '指纹伪装', '把 ro.build.* 换成上面的指纹'],
+  ['spoofProps', '属性伪装', '替换 vbmeta / 调试状态等 17 个启动属性'],
+  ['spoofVendingBuild', '商店指纹', '只对 Play 商店换指纹'],
+];
+
+const draft = { loaded: false, values: {}, spoofs: {}, label: '' };
+
+export function resetDraft() {
+  draft.loaded = false;
+  draft.values = {};
+  draft.spoofs = {};
+}
+
+function fieldsMap(data) {
+  const map = {};
+  for (const f of (data && data.fields) || []) map[f.key] = f.value;
+  return map;
+}
+
+function seedDraft(data) {
+  const map = fieldsMap(data);
+  draft.values = {};
+  for (const [k] of TEXT_KEYS) draft.values[k] = map[k] !== undefined ? map[k] : '';
+  draft.spoofs = {};
+  for (const [k] of SPOOFS) draft.spoofs[k] = String(map[k] !== undefined ? map[k] : 'true') === 'true';
+  draft.label = (data && data.model) || '';
+  draft.loaded = true;
+}
+
+function payload() {
+  const lines = [];
+  for (const [k] of TEXT_KEYS) lines.push(k + '=' + (draft.values[k] || ''));
+  lines.push('PROP_OVERRIDES=');
+  for (const [k] of SPOOFS) lines.push(k + '=' + (draft.spoofs[k] ? 'true' : 'false'));
+  return lines.join('\n');
+}
+
+async function save(ctx) {
+  const text = payload();
+  if (!draft.values.FINGERPRINT || draft.values.FINGERPRINT.split('/').length < 3) {
+    toast('指纹格式不对，至少要 brand/product/device:…', 'bad');
+    return;
+  }
+  const r = await write('identity-save', { data: b64(text) });
+  if (!r.ok) {
+    toast('保存失败：' + r.error, 'bad');
+    return;
+  }
+  toast('身份已保存，GMS 会重新读取', 'ok');
+  resetDraft();
+  ctx.refresh();
+}
+
+function picker(ctx) {
+  const box = el('div', 'kl-picker');
+  const head = el('p', 'kl-hint', '来自模块随包的 fingerprints 目录，离线可用');
+  box.appendChild(head);
+  const list = el('div', 'kl-pick-list');
+  box.appendChild(list);
+  identities().then((entries) => {
+    if (!entries.length) {
+      list.appendChild(empty('没有可用的目录项', '检查 webroot/identities.json 是否随包'));
+      return;
+    }
+    for (const e of entries) {
+      const item = el('button', 'kl-pick-item');
+      item.type = 'button';
+      const l = el('div', 'kl-pick-text');
+      l.appendChild(el('span', 'kl-pick-name', e.label || e.id || '未命名'));
+      l.appendChild(el('span', 'kl-pick-sub', e.FINGERPRINT || ''));
+      item.appendChild(l);
+      item.appendChild(icon('chevron'));
+      item.addEventListener('click', () => {
+        closeDialog();
+        applyEntry(e);
+        ctx.refresh();
+      });
+      list.appendChild(item);
+    }
+  });
+  return box;
+}
+
+function applyEntry(e) {
+  draft.loaded = true;
+  draft.label = e.label || draft.label;
+  for (const [k] of TEXT_KEYS) {
+    if (e[k] !== undefined && e[k] !== null && e[k] !== '') draft.values[k] = String(e[k]);
+  }
+  for (const [k] of SPOOFS) {
+    if (e[k] !== undefined) draft.spoofs[k] = e[k] === true || e[k] === 'true';
+  }
+}
+
+export async function render(ctx) {
+  const id = await load('identity', {}, { noCache: true });
+  if (!id.data) {
+    return card('kl-card-pad', el('p', 'kl-hint', '读不到身份：' + id.error));
+  }
+  if (!draft.loaded) seedDraft(id.data);
+
+  const page = el('div', 'kl-page');
+  page.appendChild(pageHead('身份伪装', '出证时写进证词的设备信息', [
+    iconBtn('refresh', { label: '重读', onClick: ctx.refresh }),
+  ]));
+
+  /* 当前身份卡 */
+  const cur = card('kl-hero kl-hero-ok');
+  const top = el('div', 'kl-hero-top');
+  top.appendChild(el('span', 'kl-hero-pill', id.data.model || draft.values.MODEL || '未知机型'));
+  if (id.data.manufacturer) top.appendChild(chip(id.data.manufacturer));
+  cur.appendChild(top);
+  cur.appendChild(el('p', 'kl-fingerprint mono', draft.values.FINGERPRINT || '—'));
+  const meta = el('div', 'kl-hero-meta');
+  meta.appendChild(chip('补丁 ' + (draft.values.SECURITY_PATCH || '—')));
+  meta.appendChild(chip('SDK ' + (draft.values.DEVICE_INITIAL_SDK_INT || '—')));
+  cur.appendChild(meta);
+  page.appendChild(cur);
+
+  /* 伪装开关 */
+  const swBox = card('kl-card-pad');
+  for (const [k, label, hint] of SPOOFS) {
+    swBox.appendChild(switchRow(label, draft.spoofs[k], (on) => {
+      draft.spoofs[k] = on;
+    }, hint));
+  }
+  page.appendChild(section('伪装项', swBox));
+
+  /* 编辑表单 */
+  const form = card('kl-card-pad');
+  form.appendChild(field({
+    label: '指纹（brand/product/device:类型/构建号/时间戳:类型/签名）',
+    value: draft.values.FINGERPRINT,
+    mono: true,
+    multiline: true,
+    rows: 2,
+    spellcheck: false,
+    onInput: (e) => {
+      draft.values.FINGERPRINT = e.target.value.trim();
+    },
+  }));
+  const grid = el('div', 'kl-form-grid');
+  for (const [k, label] of TEXT_KEYS) {
+    if (k === 'FINGERPRINT') continue;
+    grid.appendChild(field({
+      label,
+      value: draft.values[k],
+      mono: k !== 'MANUFACTURER' && k !== 'MODEL' ? true : false,
+      onInput: (e) => {
+        draft.values[k] = e.target.value.trim();
+      },
+    }));
+  }
+  form.appendChild(grid);
+  page.appendChild(section('明细', form));
+
+  const actions = el('div', 'kl-actions');
+  actions.appendChild(btn('从目录选择', {
+    icon: 'list',
+    variant: 'tonal',
+    onClick: () => sheet({ title: '选择指纹', content: picker(ctx) }),
+  }));
+  actions.appendChild(btn('保存并生效', { icon: 'save', variant: 'filled', onClick: () => save(ctx) }));
+  page.appendChild(actions);
+
+  const note = el('p', 'kl-foot');
+  note.textContent = '保存后会重启 GMS 与 Play 商店让它们重新出证；真机序列号 / IMEI 始终取自本机。';
+  page.appendChild(note);
+
+  return page;
+}
