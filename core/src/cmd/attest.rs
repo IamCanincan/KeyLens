@@ -2,7 +2,7 @@
 
 use std::fs;
 
-use crate::cmd::diag::boot_values;
+use crate::cmd::diag::{boot_source, boot_values};
 use crate::cmd::Args;
 use crate::error::{Error, Result};
 use crate::json::J;
@@ -79,10 +79,10 @@ fn packages_by_uid() -> std::collections::BTreeMap<i64, String> {
 
 fn boot_hash(paths: &Paths) -> Result<J> {
     let (_key, hash) = boot_values(paths);
-    let current = fs::read_to_string("/proc/cmdline").ok();
-    let current = current
-        .as_deref()
-        .and_then(|_| crate::sys::read_prop_file("/system/build.prop", "ro.boot.vbmeta.digest"))
+    let source = boot_source(paths);
+    let cache = crate::state::read_kv(&paths.file("boot_cache"));
+    let configured = cache.get("boothash").cloned().unwrap_or_default();
+    let current = crate::sys::read_prop_file("/system/build.prop", "ro.boot.vbmeta.digest")
         .or_else(|| getprop("ro.boot.vbmeta.digest"))
         .unwrap_or_default();
     let status = if !hash.is_empty() && hash == current {
@@ -95,8 +95,8 @@ fn boot_hash(paths: &Paths) -> Result<J> {
     }
     let mut d = J::obj();
     d.str("mode", "auto")
-        .str("source", "seed")
-        .str("configured", "")
+        .str("source", source)
+        .str("configured", &configured)
         .str("effective", &hash)
         .str("current", &current)
         .str("status", status);

@@ -289,6 +289,165 @@ pub fn analyze_xml(xml: &str) -> Chain {
     }
 }
 
+/// KeyDescription 里 teeEnforced 的 RootOfTrust 字段（来自 keybox 叶证书的
+/// attestation 扩展 OID 1.3.6.1.4.1.11129.2.1.17）。比 seed 派生更接近真机：
+/// 这些值是 keybox 厂商当初签发时记录的 verified boot 取值。
+pub struct Rot {
+    pub vb_key: Vec<u8>,
+    pub vb_hash: Vec<u8>,
+    pub device_locked: bool,
+    pub state: u8,
+    pub os_version: Option<u64>,
+    pub os_patch: Option<u64>,
+    pub vendor_patch: Option<u64>,
+    pub boot_patch: Option<u64>,
+}
+
+const OID_KEY_DESC: &[u8] = &[0x2b, 0x06, 0x01, 0x04, 0x01, 0xd6, 0x79, 0x02, 0x01, 0x11];
+
+/// 带高标签号支持的 TLV 走查：(tag, constructed, value_start, value_len)。
+type Node = (u32, bool, usize, usize);
+
+fn read_len(b: &[u8], i: usize) -> Option<(usize, usize)> {
+    let first = *b.get(i)?;
+    if first & 0x80 == 0 {
+        return Some((first as usize, i + 1));
+    }
+    let n = (first & 0x7f) as usize;
+    if n == 0 || n > 4 {
+        return None;
+    }
+    let mut v = 0usize;
+    for k in 0..n {
+        v = (v << 8) | *b.get(i + 1 + k)? as usize;
+    }
+    Some((v, i + 1 + n))
+}
+
+fn node_at(b: &[u8], p: usize) -> Option<Node> {
+    let first = *b.get(p)?;
+    let constructed = first & 0x20 != 0;
+    let mut i = p + 1;
+    let mut tag = (first & 0x1f) as u32;
+    if tag == 0x1f {
+        tag = 0;
+        let mut guard = 0;
+        loop {
+            let byte = *b.get(i)?;
+            i += 1;
+            tag = (tag << 7) | (byte & 0x7f) as u32;
+            if byte & 0x80 == 0 {
+                break;
+            }
+            guard += 1;
+            if guard > 5 {
+                return None;
+            }
+        }
+    }
+    let (len, start) = read_len(b, i)?;
+    if start + len > b.len() {
+        return None;
+    }
+    Some((tag, constructed, start, len))
+}
+
+fn nodes(b: &[u8], start: usize, len: usize) -> Vec<Node> {
+    let end = start + len;
+    let mut p = start;
+    let mut out = Vec::new();
+    while p < end {
+        match node_at(b, p) {
+            Some(n) => {
+                p = n.2 + n.3;
+                out.push(n);
+            }
+            None => break,
+        }
+    }
+    out
+}
+
+fn be_uint(b: &[u8]) -> u64 {
+    let mut v = 0u64;
+    for byte in b.iter().take(8) {
+        v = (v << 8) | *byte as u64;
+    }
+    v
+}
+
+/// 从证书 DER 里取指定 OID 的扩展值。
+fn extension(der: &[u8], oid: &[u8]) -> Option<Vec<u8>> {
+    let cert = node_at(der, 0)?;
+    let tbs = nodes(der, cert.2, cert.3).into_iter().next()?;
+    let wrap = nodes(der, tbs.2, tbs.3).into_iter().find(|n| n.0 == 3)?;
+    let seq = nodes(der, wrap.2, wrap.3).into_iter().next()?;
+    for ext in nodes(der, seq.2, seq.3) {
+        let fields = nodes(der, ext.2, ext.3);
+        let id = fields.first().copied()?;
+        if id.0 != 6 {
+            continue;
+        }
+        if &der[id.2..id.2 + id.3] != oid {
+            continue;
+        }
+        let val = fields.into_iter().find(|f| f.0 == 4)?;
+        return Some(der[val.2..val.2 + val.3].to_vec());
+    }
+    None
+}
+
+/// 解析 KeyDescription，取 teeEnforced 里的 RootOfTrust。缺 verifiedBootKey /
+/// verifiedBootHash（或长度不是 32）就返回 None，让调用方回落到 seed 派生。
+pub fn parse_key_description(der: &[u8]) -> Option<Rot> {
+    let root = node_at(der, 0)?;
+    let tee = nodes(der, root.2, root.3).into_iter().find(|n| n.0 == 7)?;
+    let mut rot = Rot {
+        vb_key: Vec::new(),
+        vb_hash: Vec::new(),
+        device_locked: false,
+        state: 0,
+        os_version: None,
+        os_patch: None,
+        vendor_patch: None,
+        boot_patch: None,
+    };
+    for entry in nodes(der, tee.2, tee.3) {
+        let Some(inner) = nodes(der, entry.2, entry.3).into_iter().next() else {
+            continue;
+        };
+        let val = &der[inner.2..inner.2 + inner.3];
+        match entry.0 {
+            704 => rot.vb_key = val.to_vec(),
+            705 => rot.device_locked = val.iter().any(|b| *b != 0),
+            706 => rot.state = val.last().copied().unwrap_or(0),
+            707 => rot.vb_hash = val.to_vec(),
+            702 => rot.os_version = Some(be_uint(val)),
+            718 => rot.os_patch = Some(be_uint(val)),
+            719 => rot.vendor_patch = Some(be_uint(val)),
+            720 => rot.boot_patch = Some(be_uint(val)),
+            _ => {}
+        }
+    }
+    if rot.vb_key.len() == 32 && rot.vb_hash.len() == 32 {
+        Some(rot)
+    } else {
+        None
+    }
+}
+
+/// 从整份 keybox XML 里找第一张带 attestation 扩展的证书，解析出 RootOfTrust。
+pub fn keybox_rot(xml: &str) -> Option<Rot> {
+    for der in keybox_certs(xml) {
+        if let Some(ext) = extension(&der, OID_KEY_DESC) {
+            if let Some(rot) = parse_key_description(&ext) {
+                return Some(rot);
+            }
+        }
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -329,5 +488,73 @@ mod tests {
         // 太短的证书体被 keybox_certs 的长度门槛挡掉，这里只验提取函数。
         assert_eq!(pem_or_b64(&pem).unwrap(), der);
         assert!(keybox_certs(&xml).is_empty());
+    }
+
+    fn len_bytes(n: usize) -> Vec<u8> {
+        if n < 0x80 {
+            vec![n as u8]
+        } else if n < 0x100 {
+            vec![0x81, n as u8]
+        } else {
+            vec![0x82, (n >> 8) as u8, (n & 0xff) as u8]
+        }
+    }
+
+    fn tlv(tag: u8, body: &[u8]) -> Vec<u8> {
+        let mut v = vec![tag];
+        v.extend(len_bytes(body.len()));
+        v.extend_from_slice(body);
+        v
+    }
+
+    /// 构造 [n] 这种高标签号上下文标记。
+    fn ctx(num: u32, body: &[u8]) -> Vec<u8> {
+        let mut digits = Vec::new();
+        let mut v = num;
+        loop {
+            digits.push((v & 0x7f) as u8);
+            v >>= 7;
+            if v == 0 {
+                break;
+            }
+        }
+        digits.reverse();
+        let mut out = vec![0xbfu8];
+        for (i, d) in digits.iter().enumerate() {
+            let last = i + 1 == digits.len();
+            out.push(if last { *d } else { *d | 0x80 });
+        }
+        out.extend(len_bytes(body.len()));
+        out.extend_from_slice(body);
+        out
+    }
+
+    #[test]
+    fn key_description_rot() {
+        let key = [0xAAu8; 32];
+        let hash = [0xBBu8; 32];
+        let mut tee = Vec::new();
+        tee.extend(ctx(704, &tlv(0x04, &key)));
+        tee.extend(ctx(705, &tlv(0x01, &[0xff])));
+        tee.extend(ctx(706, &tlv(0x0a, &[0x00])));
+        tee.extend(ctx(707, &tlv(0x04, &hash)));
+        tee.extend(ctx(718, &tlv(0x02, &[0x03, 0x17, 0x73])));
+        let kd = tlv(0x30, &tlv(0xa7, &tee));
+        let rot = parse_key_description(&kd).expect("应当解析出 RootOfTrust");
+        assert_eq!(rot.vb_key, key.to_vec());
+        assert_eq!(rot.vb_hash, hash.to_vec());
+        assert!(rot.device_locked);
+        assert_eq!(rot.state, 0);
+        assert_eq!(rot.os_patch, Some(202611));
+        assert_eq!(rot.os_version, None);
+    }
+
+    #[test]
+    fn key_description_needs_both_hashes() {
+        let key = [0xAAu8; 32];
+        let mut tee = Vec::new();
+        tee.extend(ctx(704, &tlv(0x04, &key)));
+        let kd = tlv(0x30, &tlv(0xa7, &tee));
+        assert!(parse_key_description(&kd).is_none());
     }
 }

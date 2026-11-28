@@ -78,7 +78,8 @@ powershell -File tools/install-device.ps1
 - 只有证书生成模式，没有「重签真机硬件证词」的 patch 模式。
 - 单一全局身份；没有按 App 分组的 profile。
 - 换 keybox 后，旧应用已存的证书链不会自动重签；体检的「旧链」会点名这类应用，重建其密钥即可。
-- 证词的 module hash、verified boot key/hash 仍由本机种子派生，未从真 TEE 采集。
+- 证词的 verified boot key/hash 优先取 keybox 叶证书里的 attestation 扩展（签发方当时的真机取值），
+  没有该扩展时回落本机种子派生；module hash 仍由种子派生，未从真 TEE 采集。
 
 ## 文档
 

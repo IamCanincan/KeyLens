@@ -148,10 +148,14 @@ v5 判定顺序（`route.cpp`，纯函数，主机可单测）：
 
 ## 8. 证词保真
 
-- `verified boot key/hash`、`deviceLocked`、`osVersion`、`patchLevel` 来源优先级：
-  ① 显式配置 `attest.rot.*`；② **从 keybox 叶证书的 attestation 扩展解析**（`1.3.6.1.4.1.11129.2.1.17`，
-  取 `verifiedBootKey/verifiedBootHash/deviceLocked/osVersion/patchLevel`）；③ 系统属性
-  （`ro.boot.vbmeta.digest` 等）；④ seed 派生（兜底，体检标 `rot=seed` 警告）。
+- `verified boot key/hash`、`deviceLocked`、osVersion、patchLevel 来源优先级：
+  ① 显式配置（`boot.cache`）；② **从 keybox 叶证书的 attestation 扩展解析**（`1.3.6.1.4.1.11129.2.1.17`，
+  取 `verifiedBootKey/verifiedBootHash/deviceLocked/osVersion/patchLevel`）；③ seed 派生（兜底，体检标 `rot=seed` 警告）。
+  实现：`core/src/x509.rs` 解析 DER（`keybox_rot`），`core/src/rot.rs` 落 `.kl-rot`（k=v，keystore 属主 0600），
+  开机的 `boot late` 与每次 `keybox-use` 都重算一次；证词侧 `native/keylens-km/src/lib.rs` 的 `load_rot()` 读它，
+  缺失才回落 seed。换到没有扩展的 keybox 时旧文件会被删掉，避免 A 箱的 ROT 挂到 B 箱上。
+  真机那份 5841B 的 Google 根 keybox 恰好不带该扩展（`keybox-verify` 的 `rot_present=false`），
+  所以当前仍走显式配置/seed；有扩展的 keybox 会在 `boot-hash` 里显示 `source=keybox`。
 - 身份（brand/device/product/manufacturer/model/serial/imei）仍来自 `.kl-attest-ids`；序列号只对
   带 `serial` 的 keybox 生效。
 - 已知不做（写进 README 边界）：旧链自动重签、patch 模式、per-app profile、多用户、x86_64、

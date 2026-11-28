@@ -16,6 +16,7 @@ mod keybox;
 mod paths;
 mod props;
 mod registry;
+mod rot;
 mod sha256;
 mod state;
 mod sys;

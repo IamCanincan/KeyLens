@@ -367,6 +367,25 @@ pub fn verify(paths: &Paths, name: Option<&str>) -> Result<J> {
             a.push_raw(&o.finish());
         }
     });
+    // 叶证书里的 attestation 扩展决定证词里的 ROT 取值；没有它就回落 seed。
+    match crate::rot::from_keybox_xml(&text) {
+        Some(rot) => {
+            d.boolean("rot_present", true)
+                .str("rot_key", &rot.vb_key)
+                .str("rot_hash", &rot.vb_hash)
+                .boolean("rot_locked", rot.device_locked)
+                .int("rot_state", rot.state as i64);
+            if let Some(v) = rot.os_version {
+                d.int("rot_os_version", v as i64);
+            }
+            if let Some(v) = rot.os_patch {
+                d.int("rot_os_patch", v as i64);
+            }
+        }
+        None => {
+            d.boolean("rot_present", false);
+        }
+    }
     Ok(d)
 }
 
@@ -414,6 +433,8 @@ pub fn apply_selection(paths: &Paths) -> Result<Option<String>> {
         if name != "keybox.xml" && name != selected {
             let _ = remember(paths, &name);
         }
+        // 内容没变也要重新落一次 ROT：用户可能删过 .kl-rot。
+        let _ = crate::rot::sync(paths, now_ms());
         return Ok(None);
     }
     state::write_atomic(&active, &bytes, "keystore:keystore", 0o600, Some("keystore_data_file"))
@@ -421,6 +442,7 @@ pub fn apply_selection(paths: &Paths) -> Result<Option<String>> {
     if name != "keybox.xml" {
         let _ = remember(paths, &name);
     }
+    let _ = crate::rot::sync(paths, now_ms());
     Ok(Some(name))
 }
 

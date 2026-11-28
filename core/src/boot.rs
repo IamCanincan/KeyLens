@@ -63,6 +63,11 @@ fn late(paths: &Paths) -> Result<()> {
     seed_identity(paths)?;
     identity::write_hal_info(paths)?;
     let _ = keybox::apply_selection(paths)?;
+    match crate::rot::sync(paths, now_ms()) {
+        Ok(Some(src)) => log(paths, &format!("rot source={src}"))?,
+        Ok(None) => log(paths, "rot source=seed (keybox 无 attestation 扩展)")?,
+        Err(e) => log(paths, &format!("rot sync failed: {e}"))?,
+    }
     match targets::refresh(paths) {
         Ok(state) => log(paths, &format!("targets refresh {state}"))?,
         Err(e) => log(paths, &format!("targets refresh failed: {e}"))?,

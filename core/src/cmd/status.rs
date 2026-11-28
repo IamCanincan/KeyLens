@@ -108,7 +108,13 @@ pub fn run(paths: &Paths) -> Result<J> {
                 .unwrap_or(0),
         )
         .uint("ids", ids as u64)
-        .str("rot", status_kv.get("rot").map(String::as_str).unwrap_or("seed"))
+        .str(
+            "rot",
+            status_kv
+                .get("rot")
+                .map(String::as_str)
+                .unwrap_or_else(|| crate::cmd::diag::boot_source(paths)),
+        )
         .str("stage", status_kv.get("stage").map(String::as_str).unwrap_or("ok"));
         o.boolean("props", !paths.file("props_off").exists());
     });

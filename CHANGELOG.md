@@ -61,12 +61,25 @@
 * 摘要算错：`backend-info` 的 `keybox_hash` 与池里的 `sha` 曾用「文件字节的十六进制」
   冒充 sha256（界面上显示成 `3c3f786d6c207665`，即 `<xml ver`），现在统一走
   `sha256::digest_hex()`。
+* **证词的 ROT 跟着 keybox 走**：新增 `core/src/x509.rs` 的 `keybox_rot()` 与 `core/src/rot.rs`，
+  从叶证书的 attestation 扩展（`1.3.6.1.4.1.11129.2.1.17`）解出 `verifiedBootKey` /
+  `verifiedBootHash` / `deviceLocked` / `verifiedBootState` / osVersion / patchLevel，落到
+  `.kl-rot`（keystore 属主 0600）；TA 的 `load_rot()` 优先读它，没有才回落 seed 派生。
+  `boot late` 与每次 `keybox-use` 都会重算，换到不带扩展的 keybox 时旧文件会被删掉，
+  避免 A 箱的 ROT 挂到 B 箱上。`boot-hash` 的 `source` 现在是 `cache|keybox|seed`，
+  `keybox-verify` 多出 `rot_present`/`rot_key`/`rot_hash`/`rot_locked`/`rot_state`。
+  实测：真机那份 5841B 的 Google 根 keybox 不带该扩展（`rot_present=false`），
+  所以本机仍走显式配置；装上有扩展的 keybox 后 `boot-hash` 会显示 `source=keybox`。
 
 #### 验证
 
-* `cargo test` 34 项（含界面契约对拍：界面 `call()` 必须在注册表、`EXPECT_API` 必须等于
-  契约 api）、`tools/compat-test.mjs` 14 条读命令 + 8 条写命令（含布尔必须发 0/1 的钉子）、`tools/ui-selftest.mjs` 14 条读命令全过
+* `cargo test` 38 项（含界面契约对拍：界面 `call()` 必须在注册表、`EXPECT_API` 必须等于
+  契约 api、keybox ROT 的 DER 解析）、`tools/compat-test.mjs` 14 条读命令 + 8 条写命令（含布尔必须发 0/1 的钉子）、`tools/ui-selftest.mjs` 14 条读命令全过
   （夹具来自真机 QV7709NLJ7 / XQ-DQ72 / Android 17）。
+* `tools/verify-device.ps1` 把真机验收固化成 23 项检查（文件权限、契约 api/命令数、
+  status 的注入/看门狗/库一致/名单/keybox、doctor bad=0、keybox 链、出证日志、shim、
+  未知命令退出码），装完必跑；最近一次 `total=23 fail=0 warn=5`（warn 是环境项：
+  keybox 6 天到期、旧链、身份与真机不同、zygisk 未运行）。
 * 真机刷入 v5：`core status` 显示已注入、`lib_state=synced`、keybox 选中 Google 根那份
   （`root_cn=Key Attestation CA1`、`strong_ready=true`）、targets 134；`doctor` 21 项
   **bad=0**、warn=4（keybox 6 天后到期、旧链、身份与真机不同、zygisk）。
@@ -75,7 +88,9 @@
 #### 已知
 
 * 界面仍走 `webui/src/compat.js`（JSON → v4 kv/TSV）过渡，下一步改成直接吃 JSON。
-* STRONG 需要一份含 Google 根的 keybox；当前池 3 份都不含 `Key Attestation CA1`。
+* STRONG 需要一份含 Google 根、且叶子长期有效的 keybox；池里唯一一份 Google 根
+  （`059a99e975644ba3.xml`）的叶证书 **2026-12-04 到期**，到期后会自动回落到没有 Google 根
+  的那份。三绿的实测还没做：设备有安全锁，Play Integrity 检查器点不了，需要用户解锁一次。
 
 ---
 

@@ -483,21 +483,43 @@ fn days_in_month(y: i64, m: i64) -> i64 {
     }
 }
 
-/// 供 attest 命令复用：verify boot 的期望值（boot.cache 优先，缺失现算）。
+/// 供 attest 命令复用：verify boot 的期望值。
+/// 优先级：boot.cache 里用户显式配置的 > keybox 叶证书的 attestation 扩展 > seed 派生。
 pub fn boot_values(paths: &Paths) -> (String, String) {
     let cache = crate::state::read_kv(&paths.file("boot_cache"));
+    let explicit_key = cache.get("bootkey").cloned().filter(|s| !s.is_empty());
+    let explicit_hash = cache.get("boothash").cloned().filter(|s| !s.is_empty());
+    if let (Some(k), Some(h)) = (explicit_key.clone(), explicit_hash.clone()) {
+        return (k, h);
+    }
+    let rot = crate::rot::load(paths);
     let seed = fs::read(paths.file("seed")).unwrap_or_default();
-    let key = cache
-        .get("bootkey")
-        .cloned()
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| sha256::derive_hex(&seed, "bootkey"));
-    let hash = cache
-        .get("boothash")
-        .cloned()
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| sha256::derive_hex(&seed, "boothash"));
+    let key = explicit_key.unwrap_or_else(|| {
+        rot.as_ref()
+            .map(|r| r.vb_key.clone())
+            .unwrap_or_else(|| sha256::derive_hex(&seed, "bootkey"))
+    });
+    let hash = explicit_hash.unwrap_or_else(|| {
+        rot.as_ref()
+            .map(|r| r.vb_hash.clone())
+            .unwrap_or_else(|| sha256::derive_hex(&seed, "boothash"))
+    });
     (key, hash)
+}
+
+/// 当前 ROT 的来源：`cache`（boot.cache 显式配置）/ `keybox` / `seed`。
+pub fn boot_source(paths: &Paths) -> &'static str {
+    let cache = crate::state::read_kv(&paths.file("boot_cache"));
+    let has_cache = ["bootkey", "boothash"]
+        .iter()
+        .all(|k| cache.get(*k).map(|v| !v.is_empty()).unwrap_or(false));
+    if has_cache {
+        return "cache";
+    }
+    if crate::rot::load(paths).is_some() {
+        return "keybox";
+    }
+    "seed"
 }
 
 #[cfg(test)]

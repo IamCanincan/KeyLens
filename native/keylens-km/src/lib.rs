@@ -207,6 +207,55 @@ fn crypto_impls() -> crypto::Implementation {
 pub const SEED_PATH: &str = "/data/misc/keystore/.kl-seed";
 pub const HAL_INFO_PATH: &str = "/data/misc/keystore/.kl-hal-info";
 pub const ATTEST_IDS_PATH: &str = "/data/misc/keystore/.kl-attest-ids";
+/// 由 core 从 keybox 叶证书的 attestation 扩展解出的 ROT（schema/paths.json 的 `rot`）。
+pub const ROT_PATH: &str = "/data/misc/keystore/.kl-rot";
+
+struct Rot {
+    key: [u8; 32],
+    hash: [u8; 32],
+    locked: bool,
+    state: VerifiedBootState,
+}
+
+fn from_hex32(text: &str) -> Option<[u8; 32]> {
+    let text = text.trim();
+    if text.len() != 64 {
+        return None;
+    }
+    let mut out = [0u8; 32];
+    for (i, chunk) in out.iter_mut().enumerate() {
+        let hi = (text.as_bytes()[i * 2] as char).to_digit(16)?;
+        let lo = (text.as_bytes()[i * 2 + 1] as char).to_digit(16)?;
+        *chunk = (hi * 16 + lo) as u8;
+    }
+    Some(out)
+}
+
+/// 读 `.kl-rot`；字段不全或长度不对就当没有，调用方回落 seed 派生。
+fn load_rot() -> Option<Rot> {
+    let text = fs::read_to_string(ROT_PATH).ok()?;
+    let mut key = None;
+    let mut hash = None;
+    let mut locked = true;
+    let mut state = 0i32;
+    for line in text.lines() {
+        let Some((k, v)) = line.split_once('=') else { continue };
+        match k.trim() {
+            "vb_key" => key = from_hex32(v),
+            "vb_hash" => hash = from_hex32(v),
+            "device_locked" => locked = v.trim() != "0",
+            "state" => state = v.trim().parse().unwrap_or(0),
+            _ => {}
+        }
+    }
+    let state = match state {
+        1 => VerifiedBootState::SelfSigned,
+        2 => VerifiedBootState::Unverified,
+        3 => VerifiedBootState::Failed,
+        _ => VerifiedBootState::Verified,
+    };
+    Some(Rot { key: key?, hash: hash?, locked, state })
+}
 
 fn load_seed() -> Result<Vec<u8>, String> {
     let data = fs::read(SEED_PATH).map_err(|e| format!("seed {SEED_PATH}: {e}"))?;
@@ -361,11 +410,17 @@ pub fn build_ta(keybox_xml: &str) -> Result<(KeyMintTa, i64, [u8; 8], i32, i32),
         os_patchlevel: os_patch,
         vendor_patchlevel: vendor_patch,
     });
+    // 证词里的 ROT 跟着生效的 keybox 走：叶证书的 attestation 扩展记录了签发方
+    // 当时看到的 verified boot 取值，比 seed 派生更自洽；没有扩展才回落到 seed。
+    let rot = load_rot();
     ta.set_boot_info(BootInfo {
-        verified_boot_key: boot_key,
-        device_boot_locked: true,
-        verified_boot_state: VerifiedBootState::Verified,
-        verified_boot_hash: boot_hash,
+        verified_boot_key: rot.as_ref().map(|r| r.key.to_vec()).unwrap_or(boot_key),
+        device_boot_locked: rot.as_ref().map(|r| r.locked).unwrap_or(true),
+        verified_boot_state: rot
+            .as_ref()
+            .map(|r| r.state)
+            .unwrap_or(VerifiedBootState::Verified),
+        verified_boot_hash: rot.as_ref().map(|r| r.hash.to_vec()).unwrap_or(boot_hash),
         boot_patchlevel: boot_patch,
     })
     .map_err(|e| format!("set_boot_info: {e:?}"))?;
