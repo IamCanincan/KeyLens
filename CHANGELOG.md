@@ -25,6 +25,9 @@
 * **发布链**：`tools/release.ps1` 把「构建 → 装机重启 → 真机验收」串成一条命令，`-ThreeGreen`
   再接着跑三绿验收；CI 新增 native job，在干净 ubuntu + NDK r27d 上编 TA 静态库 /
   `libkeylens.so` / inject / identity（watch 与 selftest 依赖设备上的库，明确不跑）。
+  `tools/install-device.ps1` 默认改为**热更新**：推文件 → 重新 `boot late`（同步库）→
+  只重启 keystore2 让它映射新库 → 轮询 `injected`，不整机重启；改 `post-fs-data.sh` /
+  `sepolicy.rule` 这类只在开机生效的文件才用 `-Reboot`。
 * **遗留树收口**：删除 v3 的 `rust/`（6447 行命令层 + `parity.sh` + golden）与 `webui/`（旧前端）、
   v4 的 `native/automation/`（861+526 行脚本）、`tests/` 下 61 套 v3 shell 套件与配套 node 闸、
   `rust-build.yml` / `identity.yml` 两条 v3 workflow。测试只留 `tests/fixtures/`（真机夹具），
