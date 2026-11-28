@@ -1,0 +1,359 @@
+//! keybox 池与热换。
+//!
+//! 关键不变量（2026-11-17 三红事故的教训）：
+//!   1. 发布 `.kl-keybox.xml` 时必须「同目录临时文件 → chmod/chown/chcon → rename」，
+//!      hook 只监听 keystore 目录的 `IN_MOVED_TO`；
+//!   2. 只有 hook 真的接受（`.kl-status` 里出现新的 `not_after`）才算成功，
+//!      超时就回滚到旧文件，绝不把一份没被接受的 keybox 留在池选里。
+
+use std::fs;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use crate::error::{Error, Result};
+use crate::gen::paths::{POOL_MANIFEST, POOL_SELECTED};
+use crate::json::J;
+use crate::paths::Paths;
+use crate::sha256;
+use crate::state;
+
+#[derive(Clone, Debug)]
+pub struct PoolEntry {
+    pub name: String,
+    pub sha: String,
+    pub not_after: Option<i64>,
+    pub selected: bool,
+    pub size: u64,
+}
+
+fn dir(paths: &Paths) -> std::path::PathBuf {
+    paths.file("pool_dir")
+}
+
+pub fn pool(paths: &Paths) -> Vec<PoolEntry> {
+    let d = dir(paths);
+    let selected = state::read_text(&d.join(POOL_SELECTED))
+        .unwrap_or_default()
+        .trim()
+        .to_string();
+    let mut out = Vec::new();
+    if let Some(text) = state::read_text(&d.join(POOL_MANIFEST)) {
+        for line in text.lines() {
+            let cols: Vec<&str> = line.split('\t').collect();
+            if cols.len() < 3 {
+                continue;
+            }
+            let name = cols[2].trim().to_string();
+            if name.is_empty() || name.contains('/') || name.contains("..") {
+                continue;
+            }
+            let path = d.join(&name);
+            if !path.is_file() {
+                continue;
+            }
+            out.push(PoolEntry {
+                not_after: cols[1].trim().parse::<i64>().ok(),
+                sha: cols[0].trim().to_string(),
+                size: fs::metadata(&path).map(|m| m.len()).unwrap_or(0),
+                selected: !selected.is_empty() && (selected == name),
+                name,
+            });
+        }
+    }
+    if out.is_empty() {
+        // 没有 manifest（手工丢进来的文件）也要能看到。
+        if let Ok(rd) = fs::read_dir(&d) {
+            for e in rd.flatten() {
+                let p = e.path();
+                if p.extension().map(|x| x == "xml").unwrap_or(false) {
+                    let name = p.file_name().unwrap_or_default().to_string_lossy().to_string();
+                    out.push(PoolEntry {
+                        not_after: None,
+                        sha: String::new(),
+                        size: fs::metadata(&p).map(|m| m.len()).unwrap_or(0),
+                        selected: !selected.is_empty() && selected == name,
+                        name,
+                    });
+                }
+            }
+        }
+    }
+    out.sort_by(|a, b| a.name.cmp(&b.name));
+    out
+}
+
+fn now_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
+}
+
+pub fn show(paths: &Paths) -> Result<J> {
+    let entries = pool(paths);
+    let active = active_not_after(paths);
+    let mut d = J::obj();
+    d.uint("count", entries.len() as u64)
+        .opt_int("active_not_after", active);
+    d.arr_with("entries", |arr| {
+        for e in &entries {
+            let days = e.not_after.map(|t| (t - now_ms()).div_euclid(86_400_000));
+            let mut o = J::obj();
+            o.str("name", &e.name)
+                .str("sha", &e.sha)
+                .uint("bytes", e.size)
+                .opt_int("not_after", e.not_after)
+                .opt_int("days_left", days)
+                .boolean("selected", e.selected)
+                .boolean("active", is_active(paths, &e.name))
+                .str(
+                    "status",
+                    match days {
+                        Some(d) if d < 0 => "expired",
+                        Some(d) if d <= 7 => "soon",
+                        _ => "valid",
+                    },
+                );
+            arr.push_raw(&o.finish());
+        }
+    });
+    Ok(d)
+}
+
+fn is_active(paths: &Paths, name: &str) -> bool {
+    let active = paths.file("keybox");
+    let p = dir(paths).join(name);
+    match (fs::read(&active), fs::read(&p)) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => false,
+    }
+}
+
+fn active_not_after(paths: &Paths) -> Option<i64> {
+    state::read_kv(&paths.file("status"))
+        .get("not_after")
+        .and_then(|s| s.parse::<i64>().ok())
+}
+
+fn remember(paths: &Paths, name: &str) -> Result<()> {
+    let tmp = dir(paths).join(format!(".selected.{}", std::process::id()));
+    state::write_atomic(&tmp, format!("{name}\n").as_bytes(), "root:root", 0o600, None)
+        .map_err(|e| Error::io("写 selected", e))?;
+    fs::rename(&tmp, dir(paths).join(POOL_SELECTED)).map_err(|e| Error::io("发布 selected", e))
+}
+
+fn write_manifest(paths: &Paths, entries: &[PoolEntry]) -> Result<()> {
+    let mut body = String::new();
+    for e in entries {
+        body.push_str(&format!(
+            "{}\t{}\t{}\n",
+            e.sha,
+            e.not_after.map(|v| v.to_string()).unwrap_or_default(),
+            e.name
+        ));
+    }
+    let tmp = dir(paths).join(format!(".manifest.{}", std::process::id()));
+    state::write_atomic(&tmp, body.as_bytes(), "root:root", 0o600, None)
+        .map_err(|e| Error::io("写 manifest", e))?;
+    fs::rename(&tmp, dir(paths).join(POOL_MANIFEST)).map_err(|e| Error::io("发布 manifest", e))
+}
+
+/// 把一份 keybox 发布到 keystore 目录，并等 hook 接受。
+fn activate(paths: &Paths, bytes: &[u8]) -> Result<i64> {
+    let active = paths.file("keybox");
+    let backup = fs::read(&active).ok();
+    let _ = fs::remove_file(paths.file("status"));
+    state::write_atomic(&active, bytes, "keystore:keystore", 0o600, Some("keystore_data_file"))
+        .map_err(|e| Error::io("写 keybox", e))?;
+    for _ in 0..25 {
+        std::thread::sleep(Duration::from_secs(1));
+        if let Some(v) = active_not_after(paths) {
+            return Ok(v);
+        }
+    }
+    // 回滚，别留一份没被接受的 keybox。
+    match backup {
+        Some(old) => {
+            let _ = state::write_atomic(
+                &active,
+                &old,
+                "keystore:keystore",
+                0o600,
+                Some("keystore_data_file"),
+            );
+        }
+        None => {
+            let _ = fs::remove_file(&active);
+        }
+    }
+    Err(Error::BadState(
+        "keybox 未被 hook 接受（结构/证书无效，或 hook 未注入）".into(),
+    ))
+}
+
+/// keybox-save：`data=<b64 的 XML>`（也接受位置参数）。
+pub fn save(paths: &Paths, raw_b64: &str, name_hint: Option<&str>) -> Result<J> {
+    let decoded = crate::b64::decode(raw_b64)
+        .ok_or_else(|| Error::Usage("payload 不是合法 base64".into()))?;
+    if decoded.is_empty() {
+        return Err(Error::Usage("empty keybox".into()));
+    }
+    let text = String::from_utf8_lossy(&decoded);
+    for tag in ["<Key", "<PrivateKey", "<CertificateChain"] {
+        if !text.contains(tag) {
+            return Err(Error::Usage(format!("keybox 缺少 {tag}")));
+        }
+    }
+    fs::create_dir_all(dir(paths)).map_err(|e| Error::io("建池目录", e))?;
+    let not_after = activate(paths, &decoded)?;
+    let sha = sha256::hex(&decoded);
+    let base = match name_hint {
+        Some(h) if !h.is_empty() => {
+            let h = h.trim_end_matches(".xml");
+            check_name(h)?;
+            h.to_string()
+        }
+        _ => sha[..sha.len().min(16)].to_string(),
+    };
+    let name = format!("{base}.xml");
+    let dst = dir(paths).join(&name);
+    state::write_atomic(&dst, &decoded, "root:root", 0o600, None)
+        .map_err(|e| Error::io("写池文件", e))?;
+    let mut entries = pool(paths);
+    entries.retain(|e| e.name != name && e.sha != sha);
+    entries.push(PoolEntry {
+        name: name.clone(),
+        sha,
+        not_after: Some(not_after),
+        selected: true,
+        size: decoded.len() as u64,
+    });
+    write_manifest(paths, &entries)?;
+    remember(paths, &name)?;
+    let mut d = J::obj();
+    d.boolean("saved", true)
+        .str("file", &name)
+        .uint("bytes", decoded.len() as u64)
+        .int("not_after", not_after);
+    Ok(d)
+}
+
+pub fn read(paths: &Paths, name: &str) -> Result<Vec<u8>> {
+    let e = check_name(name)?;
+    let p = dir(paths).join(e);
+    fs::read(&p).map_err(|_| Error::NotFound(format!("pool entry missing: {name}")))
+}
+
+fn check_name(name: &str) -> Result<&str> {
+    if name.is_empty() || name.contains('/') || name.contains("..") {
+        return Err(Error::Usage("bad name".into()));
+    }
+    Ok(name)
+}
+
+pub fn use_name(paths: &Paths, name: &str) -> Result<J> {
+    let name = check_name(name)?;
+    let bytes = read(paths, name)?;
+    let not_after = activate(paths, &bytes)?;
+    remember(paths, name)?;
+    let mut d = J::obj();
+    d.boolean("used", true)
+        .str("file", name)
+        .int("not_after", not_after);
+    Ok(d)
+}
+
+/// 启用「下一份」：未过期、不是当前活跃、notAfter 最远的。
+pub fn next(paths: &Paths) -> Result<J> {
+    let entries = pool(paths);
+    let now = now_ms() / 1000;
+    let mut best: Option<&PoolEntry> = None;
+    for e in &entries {
+        let Some(after) = e.not_after else { continue };
+        let sec = if after > 10_000_000_000 { after / 1000 } else { after };
+        if sec <= now || is_active(paths, &e.name) {
+            continue;
+        }
+        if best.map(|b| sec > b.not_after.unwrap_or(0) / 1000).unwrap_or(true) {
+            best = Some(e);
+        }
+    }
+    match best {
+        Some(e) => {
+            let name = e.name.clone();
+            let mut d = use_name(paths, &name)?;
+            d.str("rotated", &name);
+            Ok(d)
+        }
+        None => Err(Error::NotFound("没有未过期的备用 keybox".into())),
+    }
+}
+
+pub fn delete(paths: &Paths, name: &str) -> Result<J> {
+    let name = check_name(name)?;
+    if is_active(paths, name) {
+        return Err(Error::BadState("active keybox cannot be deleted".into()));
+    }
+    let p = dir(paths).join(name);
+    if !p.exists() {
+        return Err(Error::NotFound(format!("pool entry missing: {name}")));
+    }
+    fs::remove_file(&p).map_err(|e| Error::io("删池文件", e))?;
+    let mut entries = pool(paths);
+    entries.retain(|e| e.name != name);
+    write_manifest(paths, &entries)?;
+    if state::read_text(&dir(paths).join(POOL_SELECTED))
+        .map(|s| s.trim() == name)
+        .unwrap_or(false)
+    {
+        let _ = fs::remove_file(dir(paths).join(POOL_SELECTED));
+    }
+    let mut d = J::obj();
+    d.boolean("deleted", true).str("file", name);
+    Ok(d)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::env;
+
+    fn paths(tag: &str) -> Paths {
+        let root = env::temp_dir().join(format!("kl-kb-{tag}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("keystore")).unwrap();
+        fs::create_dir_all(root.join("home")).unwrap();
+        Paths {
+            moddir: root.clone(),
+            home: root.join("home"),
+            ks: root.join("keystore"),
+        }
+    }
+
+    #[test]
+    fn pool_reads_manifest_and_selection() {
+        let p = paths("pool");
+        let d = p.file("pool_dir");
+        fs::create_dir_all(&d).unwrap();
+        fs::write(d.join("a.xml"), b"<Key/>").unwrap();
+        fs::write(
+            d.join(POOL_MANIFEST),
+            format!("sha1\t{}\ta.xml\n", 1_900_000_000_000i64),
+        )
+        .unwrap();
+        fs::write(d.join(POOL_SELECTED), b"a.xml").unwrap();
+        let list = pool(&p);
+        assert_eq!(list.len(), 1);
+        assert!(list[0].selected);
+        assert_eq!(list[0].not_after, Some(1_900_000_000_000));
+    }
+
+    #[test]
+    fn delete_refuses_active() {
+        let p = paths("del");
+        let d = p.file("pool_dir");
+        fs::create_dir_all(&d).unwrap();
+        fs::write(d.join("a.xml"), b"<Key/>").unwrap();
+        fs::write(p.file("keybox"), b"<Key/>").unwrap();
+        assert!(delete(&p, "a.xml").is_err());
+    }
+}

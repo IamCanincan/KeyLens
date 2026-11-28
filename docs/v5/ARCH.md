@@ -1,0 +1,216 @@
+# v5 架构（从底层重构）
+
+状态：设计定稿，实现进行中。基线提交 `e3cb215`（v4 工作树快照），可随时回滚对照。
+
+## 1. 目标与不变量
+
+目标：把 v3 三家控制台与 v4 自托管 KeyMint 合成**一棵树、一个核心、一条构建链**，验收是真机
+Play Integrity 三绿（BASIC / DEVICE / STRONG）+ 体检 `bad=0` + 全部闸绿 + 一条命令出包。
+
+不变量（任何阶段都不得回归）：
+
+1. 注入后 keystore2 正常启动、正常响应非目标应用；注入失败时系统仍可用（fail-safe 而不是 fail-open）。
+2. 名单内应用的 `generateKey/importKey/begin/update/finish/deleteKey/upgradeKey/getKeyCharacteristics`
+   由模块内 TA 服务；名单外应用**一个字节都不经过** TA。
+3. keybox 热换、开机自愈（keystore2 重启后重新注入）、卸载干净。
+4. 真机 `selftest` 链 5 张、根为 Key Attestation CA1；体检 21 项 `bad=0`。
+
+## 2. 目录布局（单树）
+
+```
+module/                 运行时树，原样刷入 /data/adb/modules/keylens
+  module.prop  customize.sh  post-fs-data.sh  service.sh  uninstall.sh
+  bin/      keylens-core  keylens-inject  keylens-watch
+  lib/      libkeylens.so  libkeylens_identity.so
+  webroot/  index.html（构建产物，不入库）
+core/                   Rust 核心：唯一命令实现 + 启动编排 + 状态读写
+  src/main.rs  src/registry.rs  src/cmd/*.rs  src/state/*.rs  src/gen/*.rs
+native/
+  intercept/            inject.cpp  hook.cpp  route.cpp  targets.cpp  wire.cpp
+  identity/identity.cpp Zygisk 身份伪装
+  keylens-km/           Rust TA（保留原 crate 名，C ABI 在 include/keylens_km.h）
+  third_party/          keymint / boringssl / interfaces / frameworks-native / zygisk
+  build/                NDK 构建脚本（原 native/build-*.sh）
+webui/                  前端源码 + build.mjs（原 native/webui 重写）
+schema/                 contract.json（命令注册表）、paths.json（路径/常量）、gen.mjs
+tools/                  build.mjs（唯一构建入口）与各闸
+tests/                  主机单元/集成套件 + 真机套件
+docs/                   HANDOFF.md（历史）→ v5/ARCH.md、v5/spec-*.md、v5/survey-*.md
+```
+
+旧 `module/lib/*.sh`、`module/backends/`、`rust/src/read_cmds.rs` 的 v3 命令层全部删除；v3 里仍然
+有用的逻辑（keybox 池、属性表、身份目录）在 `core` 里重写，不搬运 shell。
+
+## 3. 分层与依赖方向
+
+```
+schema/paths.json ──gen──▶ core/src/gen/paths.rs
+                  ──gen──▶ native/keylens-km/include/keylens_paths.h
+                  ──gen──▶ module/lib/paths.sh（仅供解释器脚本用，≤10 行）
+schema/contract.json ──gen─▶ core/src/gen/commands.rs（名称/参数/读写/输出 schema）
+                     ──gen─▶ docs/v5/COMMANDS.md、webui/src/contract.gen.js
+```
+
+依赖只能向下：`webui → contract.json → core`，`native ← paths.h`。
+**禁止**再出现同一常量在 C++/Rust TA/Rust core/shell 各写一遍（现状 4 份），也禁止命令层与 shell
+双实现（现状 17/35 条双实现）。
+
+## 4. 命令契约
+
+- 二进制：`/data/adb/modules/keylens/bin/keylens-core <command> [k=v ...]`。
+- 入口壳：`module/webui.sh` 只有三行 `exec "$MODDIR/bin/keylens-core" "$@"`；KSU 的 `exec` 桥不变。
+- 输出：**JSON 单对象**，UTF-8，无日志污染（日志走 stderr 或日志文件）。
+  - 成功：`{"ok":true,"api":5,"data":{...}}`
+  - 失败：`{"ok":false,"api":5,"error":{"code":"E_NOT_FOUND","message":"…","hint":"…"}}`
+- 退出码只有一个含义：`0` 成功（含业务失败，业务失败在 JSON 里）、`2` 参数错误、`3` 未知命令。
+  不再用「exit 2 有三种含义」的旧约定。
+- `keylens-core contract` 输出全部命令的自描述 JSON：`name/args/reads/writes/write/out/page`，
+  WebUI 启动时校验 `api` 并据此渲染；缺字段即报错，不再靠 `KV_REQUIRED` 手写表。
+- 参数只允许 `k=v` 形式（位置参数只保留 `contract`、`doctor` 这类无参命令），值里含空格的用 JSON 字符串。
+
+命令清单以 `schema/contract.json` 为准，分八组：状态/诊断（status、env、doctor、log、attest-log）、
+名单（targets、target-meta、apps、icons、restore-apps、remove-apps）、身份（identity、identity-save、
+props、props-apply、props-on、props-off）、keybox（keybox-pool、keybox-save、keybox-read、keybox-use、
+keybox-next、keybox-delete、boot-hash）、备份（backups、backup-create、backup-restore、backup-delete）、
+自更新（update-fetch、update-install）、杂项（clear-log、autosync-on、autosync-off、backend-info）。
+
+## 5. 状态与路径
+
+唯一真源 `schema/paths.json`，生成三份常量。运行时目录不变（保持与 v4 设备状态兼容）：
+
+- `/data/adb/keylens/`：`targets`、`ever`、`identity.prop`、`props.json`、`keyboxes/{manifest.tsv,selected,*.xml}`、
+  `backups/`、`autosync_off`、`keylens.log`、`env.cache`、`boot.cache`、`.lock`。
+- `/data/misc/keystore/`（`keystore:keystore 0600`，label `keystore_data_file`）：`.kl-seed`、
+  `.kl-keybox.xml`、`.kl-hal-info`、`.kl-attest-ids`、`.kl-target-uids`、`.kl-status`、`.kl-attest.log`、
+  `.kl-keylens.so`。
+- 写盘统一走 `write_atomic(path, bytes, owner, mode)`：同目录 tmp → chmod → **chown** → rename →
+  fsync(dir)。顺序是踩坑换来的：`chown` 在 `rename` 前，否则 hook 收不到 `IN_MOVED_TO`（见
+  `native/automation/common.sh` 2026-11-17 三红事故注释）。
+- 锁：`/data/adb/keylens/.lock` 上的 `flock`，可重入（子进程继承 `KL_LOCK_HELD=1`）。所有写命令在锁内。
+
+## 6. 启动编排
+
+shell 只保留「时序 + 外部程序」这两件事，业务逻辑全在 core：
+
+| 阶段 | 入口 | 内容 |
+| --- | --- | --- |
+| post-fs-data | `module/post-fs-data.sh`（≤15 行） | `keylens-core boot early`：ensure seed、写身份属性（输出 `k=v` 由 shell 逐条 `resetprop`） |
+| late_start | `module/service.sh`（≤50 行） | 等 `sys.boot_completed` → `keylens-core boot late`：HAL/IDS/keybox/名单 → 同步 lib → `keylens-inject`；起 `keylens-watch` |
+| 常驻 | `keylens-watch`（C++，保留） | servicemanager 事件 → 重新注入；`packages.list` 变化 → `keylens-core targets refresh` |
+
+`boot late` 内部按依赖排序并各自带超时，任一步失败写 `.kl-status` 的 `stage=` 字段，体检据此点名。
+
+## 7. TA 与拦截层（P0 修复点）
+
+### 7.1 路由判定（重写）
+
+现状：`IsTarget()` 只看 `AIBinder_getCallingUid()`，且 isolated `app∈[90000,99999]` 无条件放行（fail-open），
+uid 0 / 2000 恒在名单，名单读失败静默降级为「更多应用被拦截」。
+
+v5 判定顺序（`route.cpp`，纯函数，主机可单测）：
+
+1. `blob` 自带 magic 且校验通过 → **归 TA**（检查 `owner_uid`：`caller==owner` 或 caller 为 keystore2 内部
+   uid，否则拒绝并记审计）。
+2. 方法属于「生成类」（generateKey/importKey）→ 解析 `caller_uid`：
+   - app uid 命中名单 → TA；
+   - isolated uid（`app∈[90000,99999]`）→ 读 `/proc/<pid>/cmdline` 得包名，**包名在名单**才 TA，否则
+     拒绝（可配置 `allow_isolated=deny|by-package`，默认 `by-package`）；
+   - uid 0 / 2000 默认**不**进名单，只有 `targets --include-root` 显式打开。
+3. 其它方法 → 转发真 HAL，除非 `blob` 已判为 ours。
+4. 名单文件读失败 → **fail-closed**（全部转发真 HAL），并在 `.kl-status` 写 `targets_error=…`。
+
+### 7.2 生命周期与认证（P0）
+
+- `deleteAllKeys`：TA 与真 HAL **都**执行，再回成功；`deviceLocked` / `earlyBootEnded` 同时更新 TA 状态位。
+- `begin` 的 `authToken`/`timeStampToken`/`confirmationToken` 不再丢弃：策略可配
+  `auth_policy=forward|accept|reject`，默认 `forward`（认证绑定密钥仍走真 TEE，保证可用性），
+  `accept` 时 TA 认为授权已满足并记录审计（保真模式，明确写进体检警告）。
+- `updateAad` 实现（会话内累积，`finish` 前有效；对每次 update 的 AAD 做长度校验）。
+- `chars_` 从进程内存迁到 **keyblob 后缀**（chars 段），`getKeyCharacteristics` 直接读 blob，keystore2
+  重启不再 `KEY_NOT_FOUND`。
+- keyblob v2 头部：`magic(8) | ver(2) | flags(2) | owner_uid(4) | app_id(4) | alg(4) | …`
+  （具体偏移见 `docs/v5/spec-native.md`；旧 v1 blob 仍可读，读到时原地升级）。
+
+### 7.3 拦截层
+
+- GOT 补丁从「只补 keystore2 主可执行文件」扩到**所有导入 `AIBinder_transact` 的模块**（跳过
+  libbinder_ndk 自身，避免递归），仍以内联 hook 作为兜底（可选，默认关）。
+- **版本门禁**：启动时解析 `/vendor/etc/vintf/manifest/*keymint*.xml` 的 `version`，只对已验证的
+  KeyMint AIDL 版本（1/2/3/4/5）启用拦截；未知版本一律透传并在 `.kl-status` 写 `hal_unsupported=<ver>`，
+  不再「静默失效」。
+- 中期目标：用 AIDL 生成的 `BnKeyMintDevice` relay 替换手写 parcel（`AParcel_appendFrom` 拼头），
+  输入是 `native/third_party/interfaces`（已入库 240 个 .aidl 文件）。在 relay 落地前，手写路径必须
+  逐 method 有单测 fixture（parcel 字节级）。
+
+## 8. 证词保真
+
+- `verified boot key/hash`、`deviceLocked`、`osVersion`、`patchLevel` 来源优先级：
+  ① 显式配置 `attest.rot.*`；② **从 keybox 叶证书的 attestation 扩展解析**（`1.3.6.1.4.1.11129.2.1.17`，
+  取 `verifiedBootKey/verifiedBootHash/deviceLocked/osVersion/patchLevel`）；③ 系统属性
+  （`ro.boot.vbmeta.digest` 等）；④ seed 派生（兜底，体检标 `rot=seed` 警告）。
+- 身份（brand/device/product/manufacturer/model/serial/imei）仍来自 `.kl-attest-ids`；序列号只对
+  带 `serial` 的 keybox 生效。
+- 已知不做（写进 README 边界）：旧链自动重签、patch 模式、per-app profile、多用户、x86_64、
+  Android 10/11。
+
+## 9. WebUI
+
+- 传输不变（KSU `exec` 桥 → `webui.sh` → core）。理由：WebView 里开本地 HTTP 服务需要额外鉴权与
+  CORS，收益不抵风险；真正的问题是**命令层把渲染形状写进了输出**，v5 用 JSON + contract 解决。
+- 结构：`webui/src/{app.js, pages/*.js, ui/*.js, contract.js, transport.js, theme.js}`，每页一个文件；
+  渲染只读 `data` 字段，文案集中 `i18n/zh.js`（311 处硬编码中文收敛成一处）。
+- 契约：启动时 `contract` → 校验 `api==5` → 生成表单与字段校验；写命令统一二次确认 + 乐观刷新。
+- 构建：`webui/build.mjs`（esbuild iife + 图标内联）→ `module/webroot/index.html` + `dist/`。
+
+## 10. 构建与发布
+
+- 唯一入口：`node tools/build.mjs [--release]`，步骤：schema 生成自检 → Rust core（musl，静态）→
+  WebUI → native（WSL/NDK，见下）→ 组装 `dist/module/` → `dist/KeyLens-vX.zip` → 结构校验 →
+  `sha256` → `dist/update.json` 片段。
+- native 交叉编译在 WSL 里跑（Windows 无链接器），脚本固定 `NDK=/opt/android-ndk`、不用 `/home/Can`
+  绝对路径；core 用 `aarch64-unknown-linux-musl` 静态链接（真机已验证可用）。
+- CI：`build.yml` = 主机测试 + schema/contract 闸 + Rust 单测；`release.yml` = ubuntu 容器（NDK r27 +
+  rust targets）跑 `tools/build.mjs --release`，上传 ZIP 与 sha256。删除 v3-only 的打包 job 与
+  `module-bin`/`rust-golden` 的静默 skip（缺前置物即失败）。
+- 版本单源：`module/module.prop` 的 `version`/`versionCode`，构建时注入 ZIP 内 `module.prop`，同时生成
+  `update.json`；`doc-consistency` 校验 README/CHANGELOG/update.json 三处一致。
+
+## 11. 测试
+
+| 层 | 位置 | 内容 | 门槛 |
+| --- | --- | --- | --- |
+| 单元 | `core/src/**/tests` | 路由判定、keyblob v2、CBOR、keybox 解析、DER ROT、命令 schema | `cargo test` 全绿 |
+| 集成 | `tests/core/*.sh` | 沙箱根（`KEYLENS_HOME`/`KEYLENS_KS` 指向临时目录）跑每条命令，断言 JSON 形状 | 每条命令至少 1 正例 1 反例 |
+| 契约 | `tests/contract` | `contract.json` ↔ core 输出 ↔ WebUI 消费字段三方一致 | 不一致即失败 |
+| 证词 | `native/keylens-km` selftest | 链 5 张、根 CN、leaf_days、attest-ids 正反例 | 真机 + 主机各一次 |
+| 真机 | `tests/device/*.sh` | 注入、名单、keybox 热换、体检、三绿 | 10 套，CI skip、发布前手跑 |
+| 结构 | `tools/check-*.mjs` | ZIP 条目/权限/重名、doc 一致性、无 v3 残留 | 全绿 |
+
+## 12. 迁移与回滚
+
+阶段化，每阶段结束都必须「61 套旧闸仍在跑（未删的）+ 新闸绿 + 真机可装」：
+
+- **P0 基础**（本次）：单树合并、schema、core 骨架（contract + status/env）、webui.sh 三行壳、
+  `tools/build.mjs` 出包、CI 改造。旧命令暂由 `lib/legacy.sh` 兜底，`--strict` 构建下禁用它。
+- **P1 核心**：35 条命令全部 Rust 化，删除 legacy 兜底与 v3 命令层；集成套件补齐。
+- **P2 原生**：路由/生命周期/chars/版本门禁；真机装一次，跑体检 + 三绿。
+- **P3 前端**：按页重写，contract 驱动。
+- **P4 收口**：文档、CHANGELOG、发布、边界说明；全量真机验收。
+
+回滚点：每个阶段一个 commit；设备侧 `adb shell` 保留旧 ZIP（`/data/adb/keylens-backup/`），
+`uninstall.sh` 删除所有 `.kl-*` 与 `/data/adb/keylens`。
+
+## 13. 与 v4 的差异一览（复盘用）
+
+| 维度 | v4 现状 | v5 |
+| --- | --- | --- |
+| 命令层 | shell 861 行 + Rust 11 条，17/35 双实现，api 三处不一致 | Rust 单实现，contract 生成，api=5 |
+| 常量 | 路径 4 份、派生 4 份 | `schema/paths.json` 生成 |
+| 目标判定 | isolated fail-open、uid 0/2000 恒真、读失败降级 | 显式 deny、按包名、fail-closed |
+| 认证 | token 丢弃、deleteAllKeys 分裂 | 策略化 + TA 状态同步 |
+| chars | 进程内存，重启丢 | blob 持久化 |
+| 拦截 | 单 GOT 槽、无版本门禁 | 多模块 + 版本门禁 + relay 路线 |
+| ROT | seed 派生 | keybox 解析优先 |
+| 构建 | 5 个手跑脚本 + 真机拉 so | 一条命令，CI 出包 |
+| 测试 | 45 套锁 v3、10 套永久 skip | 分层，v3 残留清零 |
+| WebUI | 形状写进命令层 | JSON + contract 驱动 |

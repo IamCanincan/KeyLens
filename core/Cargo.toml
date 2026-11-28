@@ -1,0 +1,22 @@
+[package]
+name = "keylens-core"
+version = "5.0.0"
+edition = "2021"
+rust-version = "1.75"
+description = "KeyLens 统一命令核心（v5）"
+license = "MIT"
+
+[[bin]]
+name = "keylens-core"
+path = "src/main.rs"
+
+# 目标机是 Android arm64，宿主机只用来跑单测与生成契约。
+# 零外部依赖：离线可构建、musl 静态链接、无 C 运行时假设。
+[dependencies]
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"

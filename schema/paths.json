@@ -1,0 +1,45 @@
+{
+  "version": 1,
+  "roots": {
+    "moddir": "/data/adb/modules/keylens",
+    "home": "/data/adb/keylens",
+    "ks": "/data/misc/keystore"
+  },
+  "files": [
+    { "id": "targets",        "scope": "home", "name": "targets",            "owner": "root:root", "mode": "0600" },
+    { "id": "ever",           "scope": "home", "name": "ever",               "owner": "root:root", "mode": "0600" },
+    { "id": "identity",       "scope": "home", "name": "identity.prop",      "owner": "root:root", "mode": "0600" },
+    { "id": "installed_last", "scope": "home", "name": "installed-last",     "owner": "root:root", "mode": "0600" },
+    { "id": "autosync_off",   "scope": "home", "name": "autosync_off",       "owner": "root:root", "mode": "0600" },
+    { "id": "props_off",      "scope": "home", "name": "props_off",          "owner": "root:root", "mode": "0600" },
+    { "id": "log",            "scope": "home", "name": "keylens.log",        "owner": "root:root", "mode": "0600" },
+    { "id": "env_cache",      "scope": "home", "name": "env.cache",          "owner": "root:root", "mode": "0600" },
+    { "id": "boot_cache",     "scope": "home", "name": "boot.cache",         "owner": "root:root", "mode": "0600" },
+    { "id": "watchdog_pid",   "scope": "home", "name": "watchdog.pid",       "owner": "root:root", "mode": "0600" },
+    { "id": "lock",           "scope": "home", "name": ".lock",              "owner": "root:root", "mode": "0600" },
+    { "id": "update_cache",   "scope": "home", "name": "update.cache",       "owner": "root:root", "mode": "0600" },
+    { "id": "pool_dir",       "scope": "home", "name": "keyboxes",           "owner": "root:root", "mode": "0700", "kind": "dir" },
+    { "id": "backups_dir",    "scope": "home", "name": "backups",            "owner": "root:root", "mode": "0700", "kind": "dir" },
+
+    { "id": "seed",           "scope": "ks",   "name": ".kl-seed",           "owner": "keystore:keystore", "mode": "0600", "label": "keystore_data_file" },
+    { "id": "keybox",         "scope": "ks",   "name": ".kl-keybox.xml",     "owner": "keystore:keystore", "mode": "0600", "label": "keystore_data_file" },
+    { "id": "hal_info",       "scope": "ks",   "name": ".kl-hal-info",       "owner": "keystore:keystore", "mode": "0600", "label": "keystore_data_file" },
+    { "id": "attest_ids",     "scope": "ks",   "name": ".kl-attest-ids",     "owner": "keystore:keystore", "mode": "0600", "label": "keystore_data_file" },
+    { "id": "status",         "scope": "ks",   "name": ".kl-status",         "owner": "keystore:keystore", "mode": "0600", "label": "keystore_data_file" },
+    { "id": "target_uids",    "scope": "ks",   "name": ".kl-target-uids",    "owner": "keystore:keystore", "mode": "0600", "label": "keystore_data_file" },
+    { "id": "attest_log",     "scope": "ks",   "name": ".kl-attest.log",     "owner": "keystore:keystore", "mode": "0600", "label": "keystore_data_file" },
+    { "id": "keylens_so",     "scope": "ks",   "name": ".kl-keylens.so",     "owner": "keystore:keystore", "mode": "0600", "label": "keystore_data_file" },
+
+    { "id": "bin_core",       "scope": "moddir", "name": "bin/keylens-core",          "owner": "root:root", "mode": "0755" },
+    { "id": "bin_inject",     "scope": "moddir", "name": "bin/keylens-inject",        "owner": "root:root", "mode": "0755" },
+    { "id": "bin_watch",      "scope": "moddir", "name": "bin/keylens-watch",         "owner": "root:root", "mode": "0755" },
+    { "id": "lib_keylens",    "scope": "moddir", "name": "lib/libkeylens.so",         "owner": "root:root", "mode": "0644" },
+    { "id": "lib_identity",   "scope": "moddir", "name": "lib/libkeylens_identity.so", "owner": "root:root", "mode": "0644" },
+    { "id": "webroot",        "scope": "moddir", "name": "webroot/index.html",        "owner": "root:root", "mode": "0644" }
+  ],
+  "pool": {
+    "manifest": "manifest.tsv",
+    "selected": "selected"
+  },
+  "status_keys": ["stage", "not_after", "attest_version", "attest_ids", "pid", "rot", "targets_error", "hal_unsupported"]
+}

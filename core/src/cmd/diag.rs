@@ -1,0 +1,512 @@
+//! 诊断类：日志尾、清日志、体检 21 项。
+//!
+//! 体检的输出形状从「kv + TSV 混排」改成 JSON 数组，但**判定与文案沿用 v4**，
+//! 这样 WebUI 只需要换渲染，不需要重新推敲每一项的语义。
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::process::Command;
+
+use crate::cmd::status::now_ms;
+use crate::cmd::Args;
+use crate::error::{Error, Result};
+use crate::json::J;
+use crate::paths::Paths;
+use crate::props;
+use crate::sha256;
+
+struct Row {
+    name: &'static str,
+    status: &'static str,
+    detail: String,
+    hint: &'static str,
+}
+
+impl Row {
+    fn ok(name: &'static str, detail: impl Into<String>) -> Row {
+        Row { name, status: "ok", detail: detail.into(), hint: "" }
+    }
+    fn warn(name: &'static str, detail: impl Into<String>, hint: &'static str) -> Row {
+        Row { name, status: "warn", detail: detail.into(), hint }
+    }
+    fn bad(name: &'static str, detail: impl Into<String>, hint: &'static str) -> Row {
+        Row { name, status: "bad", detail: detail.into(), hint }
+    }
+}
+
+pub fn run(name: &str, args: &Args, paths: &Paths) -> Result<J> {
+    match name {
+        "log" => log_cmd(args, paths),
+        "clear-log" => clear_log(paths),
+        "doctor" => doctor(paths),
+        other => unreachable!("diag::run {other}"),
+    }
+}
+
+fn log_cmd(args: &Args, paths: &Paths) -> Result<J> {
+    let lines = args.int_or("lines", 60)?.clamp(1, 400) as usize;
+    let path = paths.file("log");
+    let text = match fs::read(&path) {
+        Ok(b) => String::from_utf8_lossy(&b).to_string(),
+        Err(_) => return Err(Error::NotFound(format!("日志不可读：{}", path.display()))),
+    };
+    let tail: Vec<&str> = text.lines().rev().take(lines).collect::<Vec<_>>().into_iter().rev().collect();
+    let mut d = J::obj();
+    d.uint("lines", tail.len() as u64).str("file", &path.to_string_lossy());
+    d.arr_str("text", &tail.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+    Ok(d)
+}
+
+fn clear_log(paths: &Paths) -> Result<J> {
+    let path = paths.file("log");
+    fs::write(&path, b"").map_err(|e| Error::io("清空日志", e))?;
+    let mut d = J::obj();
+    d.boolean("cleared", true).str("file", &path.to_string_lossy());
+    Ok(d)
+}
+
+fn module_prop(paths: &Paths) -> BTreeMap<String, String> {
+    crate::state::read_kv(&paths.moddir.join("module.prop"))
+}
+
+fn file_lines(path: &std::path::Path) -> usize {
+    fs::read_to_string(path)
+        .map(|t| t.lines().filter(|l| !l.trim().is_empty()).count())
+        .unwrap_or(0)
+}
+
+fn selftest(paths: &Paths) -> Option<BTreeMap<String, String>> {
+    let bin = paths.moddir.join("bin/keylens-km-selftest");
+    if !bin.exists() {
+        return None;
+    }
+    let keybox = paths.file("keybox");
+    if !keybox.exists() {
+        return None;
+    }
+    let out = Command::new(&bin).arg(&keybox).output().ok()?;
+    let text = String::from_utf8_lossy(&out.stdout).to_string();
+    let mut map = BTreeMap::new();
+    for line in text.lines() {
+        if let Some((k, v)) = line.split_once('=') {
+            map.insert(k.trim().to_string(), v.trim().to_string());
+        }
+    }
+    Some(map)
+}
+
+fn doctor(paths: &Paths) -> Result<J> {
+    let mut rows: Vec<Row> = Vec::with_capacity(21);
+    let prop = module_prop(paths);
+    let version = prop.get("version").cloned().unwrap_or_default();
+    let now_s = now_ms() / 1000;
+
+    // 1 权限
+    match crate::sys::self_uid() {
+        Some(0) => rows.push(Row::ok("权限", "以 root 运行")),
+        _ => rows.push(Row::bad("权限", "当前不是 root", "从管理器打开 WebUI")),
+    }
+    // 2 模块身份
+    match prop.get("id").map(String::as_str) {
+        Some("keylens") => rows.push(Row::ok("模块身份", format!("id=keylens · {version}"))),
+        other => rows.push(Row::bad(
+            "模块身份",
+            format!("id={}", other.unwrap_or("读不到")),
+            "重装 KeyLens 模块",
+        )),
+    }
+    // 3 种子
+    let seed_bytes = fs::metadata(paths.file("seed")).map(|m| m.len() as i64).unwrap_or(0);
+    if seed_bytes >= 32 {
+        rows.push(Row::ok("种子", format!("{seed_bytes} 字节")));
+    } else {
+        rows.push(Row::bad(
+            "种子",
+            "缺失或不足 32 字节",
+            "重装模块或删除 /data/misc/keystore/.kl-seed 后运行 service",
+        ));
+    }
+    // 4 软件库
+    let modlib = paths.moddir.join("lib/libkeylens.so");
+    let live = paths.file("keylens_so");
+    if !modlib.exists() || !live.exists() {
+        rows.push(Row::bad("软件库", "库文件缺失", "重装模块"));
+    } else if fs::read(&modlib).ok() == fs::read(&live).ok() {
+        rows.push(Row::ok("软件库", "模块库与正在使用的库一致"));
+    } else {
+        rows.push(Row::warn(
+            "软件库",
+            "当前库与模块库不一致",
+            "重启 keystore2 或重启手机",
+        ));
+    }
+    // 5 证词版本
+    let hal = crate::state::read_kv(&paths.file("hal_info"));
+    let halv = hal.get("attest_version").cloned().unwrap_or_default();
+    let status = crate::state::read_kv(&paths.file("status"));
+    let tv = status.get("attest_version").cloned().unwrap_or_default();
+    let patch = hal
+        .get("os_patch")
+        .filter(|s| s.len() == 6)
+        .map(|s| format!("{}-{}", &s[..4], &s[4..]))
+        .unwrap_or_default();
+    if halv.is_empty() {
+        rows.push(Row::warn("证词版本", "未写入", "运行 service 或重启手机"));
+    } else if !tv.is_empty() && tv != halv {
+        let tvn = tv.parse::<i64>().unwrap_or(0) / 100;
+        let hvn = halv.parse::<i64>().unwrap_or(0) / 100;
+        rows.push(Row::warn(
+            "证词版本",
+            format!("库 v{tvn} · 文件 v{hvn}"),
+            "重启 keystore2 让新版本生效",
+        ));
+    } else {
+        let mut s = format!("v{}", halv.parse::<i64>().unwrap_or(0) / 100);
+        if !patch.is_empty() {
+            s.push_str(&format!(" · 补丁 {patch}"));
+        }
+        rows.push(Row::ok("证词版本", s));
+    }
+    // 6 设备标识
+    let idsn = file_lines(&paths.file("attest_ids"));
+    let tids = status.get("attest_ids").cloned().unwrap_or_default();
+    if idsn >= 6 {
+        let detail = if tids.is_empty() {
+            format!("{idsn} 项（含序列号）")
+        } else if tids.parse::<usize>().ok() == Some(idsn) {
+            format!("{idsn} 项（含序列号）· TA 已读到")
+        } else {
+            format!("文件 {idsn} 项 · TA 读到 {tids} 项")
+        };
+        if !tids.is_empty() && tids.parse::<usize>().ok() != Some(idsn) {
+            rows.push(Row::warn("设备标识", detail, "重启 keystore2 让新标识生效"));
+        } else {
+            rows.push(Row::ok("设备标识", detail));
+        }
+    } else if idsn > 0 {
+        rows.push(Row::warn("设备标识", format!("{idsn} 项"), "序列号/IMEI 可能读不到"));
+    } else {
+        rows.push(Row::warn("设备标识", "未写入", "运行 service 或重启手机"));
+    }
+    // 7 keystore2
+    let kpid = crate::sys::find_process("keystore2");
+    let maps = kpid
+        .and_then(|p| fs::read_to_string(format!("/proc/{p}/maps")).ok())
+        .unwrap_or_default();
+    match kpid {
+        Some(p) if maps.contains("kl-keylens") => {
+            rows.push(Row::ok("keystore2", format!("pid={p} · 已注入")))
+        }
+        Some(p) => rows.push(Row::bad(
+            "keystore2",
+            format!("pid={p} · 未注入"),
+            "运行 service 或重启手机",
+        )),
+        None => rows.push(Row::bad("keystore2", "进程不在", "检查 keystore2 是否正常")),
+    }
+    // 8 旧名残留
+    let mut old = String::new();
+    if std::path::Path::new("/data/adb/modules/keylens_keymint").exists() {
+        old.push_str("旧模块目录");
+    }
+    if paths.ks.join(".kl-keymint.so").exists() {
+        old.push_str(" 旧库文件");
+    }
+    if maps.contains("kl-keymint") {
+        old.push_str(" 旧注入");
+    }
+    if old.is_empty() {
+        rows.push(Row::ok("旧名残留", "clean"));
+    } else {
+        rows.push(Row::warn("旧名残留", old.trim().to_string(), "重启后由 service 清理"));
+    }
+    // 9 keybox
+    let kb = paths.file("keybox");
+    if !kb.exists() {
+        rows.push(Row::bad("keybox", "文件缺失", "到 keybox 页安装一份"));
+    } else if status.get("not_after").filter(|s| !s.is_empty()).is_none() {
+        rows.push(Row::warn("keybox", "有文件但没有状态", "确认 hook 已注入"));
+    } else {
+        let ms = status.get("not_after").unwrap().parse::<i64>().unwrap_or(0);
+        let sec = if ms > 10_000_000_000 { ms / 1000 } else { ms };
+        let days = (sec - now_s).div_euclid(86_400);
+        let row = if days < 0 {
+            Row::bad("keybox", format!("已过期（{days} 天）"), "换一份 Google 根 keybox")
+        } else if days == 0 {
+            let hours = (sec - now_s) / 3600;
+            if hours < 1 {
+                Row::warn("keybox", "还有 <1 小时到期", "到期前换 keybox")
+            } else {
+                Row::warn("keybox", format!("还有 {hours} 小时到期"), "到期前换 keybox")
+            }
+        } else if days <= 7 {
+            Row::warn("keybox", format!("还有 {days} 天到期"), "到期前换 keybox")
+        } else {
+            Row::ok("keybox", format!("还有 {days} 天到期"))
+        };
+        rows.push(row);
+    }
+    // 10 keybox链 / 11 标识校验
+    let st = selftest(paths);
+    match &st {
+        Some(m) if m.get("selftest").map(String::as_str) == Some("ok") => {
+            let certs = m.get("chain_certs").cloned().unwrap_or_default();
+            let root = m.get("root_cn").cloned().unwrap_or_else(|| "?".into());
+            rows.push(Row::ok("keybox链", format!("{certs} 张 · 根={root} · 链接完整")));
+            let im = m.get("ids_match").map(String::as_str).unwrap_or("");
+            let ir = m.get("ids_reject").map(String::as_str).unwrap_or("");
+            if !im.is_empty() {
+                if im == "ok" && ir == "ok" {
+                    rows.push(Row::ok("标识校验", "匹配的请求通过 · 伪造品牌被拒"));
+                } else {
+                    rows.push(Row::bad(
+                        "标识校验",
+                        format!("match={} reject={}", if im.is_empty() { "?" } else { im }, if ir.is_empty() { "?" } else { ir }),
+                        "检查 .kl-attest-ids 或重启 keystore2",
+                    ));
+                }
+            }
+        }
+        Some(m) => {
+            let certs = m.get("chain_certs").cloned().unwrap_or_default();
+            let linked = m.get("chain_linked").cloned().unwrap_or_default();
+            let google = m.get("google_root").cloned().unwrap_or_default();
+            if !linked.is_empty() {
+                rows.push(Row::bad(
+                    "keybox链",
+                    format!("{certs} 张 · linked={} · google={}", if linked.is_empty() { "?" } else { &linked }, if google.is_empty() { "?" } else { &google }),
+                    "换一份完整链的 Google 根 keybox",
+                ));
+            } else {
+                rows.push(Row::bad("keybox链", "自检失败", "看 keylens.log 或换 keybox"));
+            }
+        }
+        None => rows.push(Row::warn("keybox链", "自检工具缺失", "重装模块")),
+    }
+    // 12 旧链（换 keybox 前后出证的 uid 差）
+    if let (Ok(log), Ok(meta)) = (fs::read_to_string(paths.file("attest_log")), fs::metadata(&kb)) {
+        let kcut = meta
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|d| d.as_secs() as i64)
+            .unwrap_or(0);
+        if kcut > 0 {
+            let mut old_u: Vec<String> = Vec::new();
+            let mut new_u: Vec<String> = Vec::new();
+            for line in log.lines() {
+                let c: Vec<&str> = line.split('\t').collect();
+                if c.len() < 4 || !matches!(c[3], "generate" | "import") {
+                    continue;
+                }
+                if c[0].parse::<i64>().unwrap_or(0) < kcut {
+                    old_u.push(c[1].to_string());
+                } else {
+                    new_u.push(c[1].to_string());
+                }
+            }
+            let stale = old_u.iter().filter(|u| !new_u.contains(u)).count();
+            if stale > 0 {
+                rows.push(Row::warn(
+                    "旧链",
+                    format!("{stale} 个应用只有换 keybox 前的出证"),
+                    "旧别名可能仍带旧链；重装该应用或清其数据可重建",
+                ));
+            } else {
+                rows.push(Row::ok("旧链", "没有换 keybox 前的残留"));
+            }
+        }
+    }
+    // 13 keybox池
+    let pooln = file_lines(&paths.file("pool_dir").join("manifest.tsv"));
+    if pooln > 0 {
+        rows.push(Row::ok("keybox池", format!("{pooln} 份")));
+    } else {
+        rows.push(Row::warn("keybox池", "池子为空", "用 host 工具或本页安装 keybox"));
+    }
+    // 14 目标名单
+    let list = fs::read_to_string(paths.file("targets")).unwrap_or_default();
+    let n = list.lines().filter(|l| !l.trim().is_empty()).count();
+    if n == 0 {
+        rows.push(Row::warn("目标名单", "名单为空", "到目标名单页加入应用"));
+    } else if !list.lines().any(|l| l.trim() == "com.google.android.gms") {
+        rows.push(Row::warn(
+            "目标名单",
+            format!("{n} 个包 · GMS 不在名单里"),
+            "到目标名单页加入 com.google.android.gms",
+        ));
+    } else {
+        rows.push(Row::ok("目标名单", format!("{n} 个包")));
+    }
+    // 15 属性
+    let bad: Vec<String> = props::rows(paths)
+        .into_iter()
+        .filter(|r| r.status() != "ok")
+        .map(|r| r.name)
+        .collect();
+    if bad.is_empty() {
+        rows.push(Row::ok("属性", "17 项与期望一致"));
+    } else {
+        rows.push(Row::warn(
+            "属性",
+            format!("{} 项与期望不符", bad.len()),
+            "到属性伪装页立即应用",
+        ));
+    }
+    // 16 身份一致性
+    let id = crate::state::read_kv(&paths.file("identity"));
+    let idman = id.get("MANUFACTURER").cloned().unwrap_or_default();
+    let idmodel = id.get("MODEL").cloned().unwrap_or_default();
+    let real_man = crate::sys::read_prop_file("/system/build.prop", "ro.product.manufacturer")
+        .or_else(|| getprop("ro.product.manufacturer"))
+        .unwrap_or_default();
+    if !idman.is_empty() && !real_man.is_empty() && idman != real_man {
+        rows.push(Row::warn(
+            "身份一致性",
+            format!("身份 {idmodel} / {idman} · 真机 {real_man}"),
+            "Play 可能不核对，检测方可交叉核对原生字段",
+        ));
+    } else {
+        rows.push(Row::ok("身份一致性", "与真机一致"));
+    }
+    // 17 补丁时效
+    let sp = id.get("SECURITY_PATCH").cloned().unwrap_or_default();
+    if sp.is_empty() {
+        rows.push(Row::warn("补丁时效", "没有 SECURITY_PATCH", "在身份页补齐"));
+    } else if let Some(age) = patch_age_days(&sp, now_s) {
+        if age > 180 {
+            rows.push(Row::warn("补丁时效", format!("身份补丁 {sp} · 已 {age} 天"), "换一份更新的身份"));
+        } else {
+            rows.push(Row::ok("补丁时效", format!("{sp} · {age} 天")));
+        }
+    } else {
+        rows.push(Row::ok("补丁时效", &sp));
+    }
+    // 18 审计
+    rows.push(Row::ok(
+        "审计",
+        format!("{} 条出证记录", file_lines(&paths.file("attest_log"))),
+    ));
+    // 19 watchdog
+    let wpid = fs::read_to_string(paths.file("watchdog_pid"))
+        .ok()
+        .and_then(|s| s.trim().parse::<i32>().ok());
+    match wpid.filter(|p| pid_alive(*p)) {
+        Some(p) => rows.push(Row::ok("watchdog", format!("pid={p}"))),
+        None => rows.push(Row::warn("watchdog", "未运行", "重启手机或运行 service")),
+    }
+    // 20 zygisk
+    if crate::sys::find_process("zygiskd64-keylens").is_some() {
+        rows.push(Row::ok("zygisk", "keylens 进程在跑"));
+    } else if crate::sys::find_process("zygiskd64-keylens_keymint").is_some() {
+        rows.push(Row::warn("zygisk", "还是旧 keylens_keymint 进程", "重启手机"));
+    } else {
+        rows.push(Row::warn("zygisk", "未运行", "确认 OnyxZygisk 已启用"));
+    }
+    // 21 版本
+    rows.push(Row::ok("版本", version));
+
+    let bad_n = rows.iter().filter(|r| r.status == "bad").count();
+    let warn_n = rows.iter().filter(|r| r.status == "warn").count();
+    let mut d = J::obj();
+    d.uint("checks", rows.len() as u64)
+        .uint("bad", bad_n as u64)
+        .uint("warn", warn_n as u64)
+        .uint("skip", 0u64)
+        .boolean("healthy", bad_n == 0);
+    d.arr_with("rows", |arr| {
+        for r in &rows {
+            let mut o = J::obj();
+            o.str("name", r.name)
+                .str("status", r.status)
+                .str("detail", &r.detail)
+                .str("hint", r.hint);
+            arr.push_raw(&o.finish());
+        }
+    });
+    Ok(d)
+}
+
+fn getprop(name: &str) -> Option<String> {
+    let out = Command::new("getprop").arg(name).output().ok()?;
+    let v = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    if v.is_empty() { None } else { Some(v) }
+}
+
+fn pid_alive(pid: i32) -> bool {
+    std::path::Path::new(&format!("/proc/{pid}")).exists()
+}
+
+/// SECURITY_PATCH（YYYY-MM-DD / YYYYMMDD）→ 距离今天的天数。
+fn patch_age_days(sp: &str, now_s: i64) -> Option<i64> {
+    let digits: String = sp.chars().filter(|c| c.is_ascii_digit()).collect();
+    if digits.len() < 6 {
+        return None;
+    }
+    let y: i64 = digits[0..4].parse().ok()?;
+    let m: i64 = digits[4..6].parse().ok()?;
+    if !(1..=12).contains(&m) {
+        return None;
+    }
+    let d: i64 = if digits.len() >= 8 { digits[6..8].parse().ok()? } else { 1 };
+    // 民用历法 → 天：不想引 chrono，按 1970 起的闰年规则算。
+    let mut days = 0i64;
+    for year in 1970..y {
+        days += if is_leap(year) { 366 } else { 365 };
+    }
+    for month in 1..m {
+        days += days_in_month(y, month);
+    }
+    days += d - 1;
+    Some((now_s / 86_400) - days)
+}
+
+fn is_leap(y: i64) -> bool {
+    (y % 4 == 0 && y % 100 != 0) || y % 400 == 0
+}
+
+fn days_in_month(y: i64, m: i64) -> i64 {
+    match m {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 => {
+            if is_leap(y) {
+                29
+            } else {
+                28
+            }
+        }
+        _ => 0,
+    }
+}
+
+/// 供 attest 命令复用：verify boot 的期望值（boot.cache 优先，缺失现算）。
+pub fn boot_values(paths: &Paths) -> (String, String) {
+    let cache = crate::state::read_kv(&paths.file("boot_cache"));
+    let seed = fs::read(paths.file("seed")).unwrap_or_default();
+    let key = cache
+        .get("bootkey")
+        .cloned()
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| sha256::derive_hex(&seed, "bootkey"));
+    let hash = cache
+        .get("boothash")
+        .cloned()
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| sha256::derive_hex(&seed, "boothash"));
+    (key, hash)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn patch_age_counts_days() {
+        // 2026-11-01 00:00:00 UTC
+        assert_eq!(patch_age_days("2026-11-01", 1_793_491_200), Some(0));
+        assert_eq!(patch_age_days("2026-10-01", 1_793_491_200), Some(31));
+        assert_eq!(patch_age_days("20261101", 1_793_491_200), Some(0));
+        assert_eq!(patch_age_days("garbage", 0), None);
+    }
+}

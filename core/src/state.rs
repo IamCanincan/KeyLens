@@ -1,0 +1,159 @@
+//! 状态文件读写：原子写、属主/权限/label、可重入库锁。
+//!
+//! 写盘顺序是踩坑换来的（见 `native/automation/common.sh` 2026-11-17 三红事故注释）：
+//! 同目录临时文件 → chmod → **chown** → rename → fsync(dir)。
+//! `chown` 必须在 `rename` 之前，否则 hook 只收到 `IN_ATTRIB` 而它监听的 `IN_MOVED_TO` 不会来。
+
+use std::collections::BTreeMap;
+use std::env;
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, Write};
+use std::os::unix::fs::PermissionsExt;
+use std::os::unix::io::AsRawFd;
+use std::path::Path;
+use std::process::{Command, Stdio};
+
+pub fn test_mode() -> bool {
+    matches!(env::var("KEYLENS_TEST"), Ok(v) if v == "1" || v == "true")
+}
+
+pub fn read_text(p: &Path) -> Option<String> {
+    fs::read_to_string(p).ok()
+}
+
+pub fn read_kv(p: &Path) -> BTreeMap<String, String> {
+    let mut map = BTreeMap::new();
+    let Some(text) = read_text(p) else { return map };
+    for line in text.lines() {
+        let line = line.trim_end_matches('\r');
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        if let Some((k, v)) = line.split_once('=') {
+            map.insert(k.trim().to_string(), v.trim().to_string());
+        }
+    }
+    map
+}
+
+pub fn kv_text(pairs: &[(&str, &str)]) -> String {
+    let mut s = String::new();
+    for (k, v) in pairs {
+        s.push_str(k);
+        s.push('=');
+        s.push_str(v);
+        s.push('\n');
+    }
+    s
+}
+
+/// 原子写：临时文件在同目录，保证 rename 不跨挂载点。
+pub fn write_atomic(path: &Path, bytes: &[u8], owner: &str, mode: u32, label: Option<&str>) -> io::Result<()> {
+    let parent = path
+        .parent()
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "path has no parent"))?;
+    fs::create_dir_all(parent)?;
+    let name = path
+        .file_name()
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "path has no file name"))?
+        .to_string_lossy()
+        .to_string();
+    let tmp = parent.join(format!(".{name}.tmp.{}", std::process::id()));
+    {
+        let mut f = File::create(&tmp)?;
+        f.write_all(bytes)?;
+        f.sync_all()?;
+    }
+    fs::set_permissions(&tmp, fs::Permissions::from_mode(mode))?;
+    if !test_mode() {
+        // chown 用 toybox，名字解析交给系统（keystore:keystore 在不同 ROM 的 uid 可能不同）。
+        if owner != "root:root" {
+            run_quiet("chown", &[owner, &tmp.to_string_lossy()]);
+        }
+        if let Some(label) = label {
+            let ctx = format!("u:object_r:{label}:s0");
+            run_quiet("chcon", &[&ctx, &tmp.to_string_lossy()]);
+        }
+    }
+    fs::rename(&tmp, path)?;
+    if let Ok(dir) = File::open(parent) {
+        let _ = dir.sync_all();
+    }
+    Ok(())
+}
+
+fn run_quiet(cmd: &str, args: &[&str]) {
+    let _ = Command::new(cmd)
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+}
+
+extern "C" {
+    fn flock(fd: i32, operation: i32) -> i32;
+}
+
+const LOCK_EX: i32 = 2;
+
+/// 可重入文件锁：父进程持锁时导出 `KL_LOCK_HELD=1`，子进程直接跳过。
+pub struct Lock {
+    _file: Option<File>,
+}
+
+impl Lock {
+    pub fn acquire(path: &Path) -> io::Result<Lock> {
+        if env::var_os("KL_LOCK_HELD").is_some() {
+            return Ok(Lock { _file: None });
+        }
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        let file = OpenOptions::new().create(true).read(true).write(true).open(path)?;
+        let rc = unsafe { flock(file.as_raw_fd(), LOCK_EX) };
+        if rc != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        env::set_var("KL_LOCK_HELD", "1");
+        Ok(Lock { _file: Some(file) })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tmpdir(tag: &str) -> std::path::PathBuf {
+        let p = env::temp_dir().join(format!("keylens-core-test-{tag}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&p);
+        fs::create_dir_all(&p).unwrap();
+        p
+    }
+
+    #[test]
+    fn kv_roundtrip() {
+        let dir = tmpdir("kv");
+        let p = dir.join("f.kv");
+        write_atomic(&p, kv_text(&[("a", "1"), ("b", "x y")]).as_bytes(), "root:root", 0o600, None).unwrap();
+        let kv = read_kv(&p);
+        assert_eq!(kv.get("a").map(String::as_str), Some("1"));
+        assert_eq!(kv.get("b").map(String::as_str), Some("x y"));
+        assert_eq!(fs::metadata(&p).unwrap().permissions().mode() & 0o777, 0o600);
+    }
+
+    #[test]
+    fn atomic_leaves_no_tmp() {
+        let dir = tmpdir("atomic");
+        let p = dir.join("x");
+        write_atomic(&p, b"one", "root:root", 0o600, None).unwrap();
+        write_atomic(&p, b"two", "root:root", 0o600, None).unwrap();
+        assert_eq!(read_text(&p).unwrap(), "two");
+        let leftovers: Vec<_> = fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| e.file_name().to_string_lossy().contains(".tmp."))
+            .collect();
+        assert!(leftovers.is_empty(), "临时文件残留: {leftovers:?}");
+    }
+}

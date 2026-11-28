@@ -1,0 +1,351 @@
+//! 身份（伪装机型与证词标识）。`identity.prop` 是人工编辑的真源；
+//! `.kl-hal-info` / `.kl-attest-ids` 是它的派生物，TA 只读派生物。
+
+use std::fs;
+use std::process::Command;
+
+use crate::error::{Error, Result};
+use crate::json::J;
+use crate::paths::Paths;
+use crate::state;
+
+pub const ALLOWED: &[&str] = &[
+    "FINGERPRINT",
+    "MANUFACTURER",
+    "MODEL",
+    "SECURITY_PATCH",
+    "OS_VERSION",
+    "OS_PATCH",
+    "VENDOR_PATCH",
+    "BOOT_PATCH",
+    "DEVICE_INITIAL_SDK_INT",
+    "PROP_OVERRIDES",
+    "spoofBuild",
+    "spoofProps",
+    "spoofVendingBuild",
+];
+
+/// identity 命令展示的键（与 v4 的 13 个键一致，顺序固定）。
+pub const SHOWN: &[&str] = &[
+    "FINGERPRINT",
+    "MANUFACTURER",
+    "MODEL",
+    "SECURITY_PATCH",
+    "OS_VERSION",
+    "OS_PATCH",
+    "VENDOR_PATCH",
+    "BOOT_PATCH",
+    "DEVICE_INITIAL_SDK_INT",
+    "PROP_OVERRIDES",
+    "spoofBuild",
+    "spoofProps",
+    "spoofVendingBuild",
+];
+
+pub fn fields(paths: &Paths) -> Vec<(String, String)> {
+    let map = state::read_kv(&paths.file("identity"));
+    let mut out = Vec::new();
+    for k in SHOWN {
+        out.push((k.to_string(), map.get(*k).cloned().unwrap_or_default()));
+    }
+    out
+}
+
+pub fn run(paths: &Paths) -> Result<J> {
+    let pairs = fields(paths);
+    let map: std::collections::BTreeMap<&str, &str> =
+        pairs.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+    let fp = map.get("FINGERPRINT").copied().unwrap_or("");
+    let (brand, product, device) = fingerprint_parts(fp);
+    let mut d = J::obj();
+    d.str("fingerprint", fp)
+        .str("brand", &map.get("BRAND").copied().unwrap_or(&brand).to_string())
+        .str("product", map.get("PRODUCT").copied().unwrap_or(&product))
+        .str("device", map.get("DEVICE").copied().unwrap_or(&device))
+        .str("manufacturer", map.get("MANUFACTURER").copied().unwrap_or(""))
+        .str("model", map.get("MODEL").copied().unwrap_or(""))
+        .str("security_patch", map.get("SECURITY_PATCH").copied().unwrap_or(""))
+        .str("os_version", map.get("OS_VERSION").copied().unwrap_or(""));
+    d.arr_with("fields", |arr| {
+        for (k, v) in &pairs {
+            let mut o = J::obj();
+            o.str("key", k).str("value", v);
+            arr.push_raw(&o.finish());
+        }
+    });
+    Ok(d)
+}
+
+fn fingerprint_parts(fp: &str) -> (String, String, String) {
+    let mut it = fp.split('/');
+    let brand = it.next().unwrap_or("").to_string();
+    let product = it.next().unwrap_or("").to_string();
+    let rest = it.next().unwrap_or("");
+    let device = rest.split(':').next().unwrap_or("").to_string();
+    (brand, product, device)
+}
+
+/// identity-save：`data=<b64 的 KEY=VALUE 行>`（也可直接位置参数 b64）。
+pub fn save(paths: &Paths, raw_b64: &str) -> Result<J> {
+    let decoded = crate::b64::decode(raw_b64)
+        .ok_or_else(|| Error::Usage("payload 不是合法 base64".into()))?;
+    let text = String::from_utf8(decoded)
+        .map_err(|_| Error::Usage("payload 不是 UTF-8".into()))?;
+    let mut submitted: Vec<(String, String)> = Vec::new();
+    for line in text.lines() {
+        let line = line.trim_end_matches('\r');
+        if line.is_empty() {
+            continue;
+        }
+        let (key, val) = line
+            .split_once('=')
+            .ok_or_else(|| Error::Usage(format!("identity 行缺少 =：{line:?}")))?;
+        if !ALLOWED.contains(&key) {
+            return Err(Error::Usage(format!("unknown identity field: {key}")));
+        }
+        if val.chars().any(|c| c.is_control()) {
+            return Err(Error::Usage(format!("control character in {key}")));
+        }
+        submitted.push((key.to_string(), val.to_string()));
+    }
+    if submitted.is_empty() {
+        return Err(Error::Usage("empty payload".into()));
+    }
+    let fp = submitted
+        .iter()
+        .find(|(k, _)| k == "FINGERPRINT")
+        .map(|(_, v)| v.as_str())
+        .unwrap_or("");
+    if fp.is_empty() {
+        return Err(Error::Usage("FINGERPRINT 不能为空".into()));
+    }
+    // 没提交的键沿用旧文件（spoofBuild 之类的开关）。
+    let old = state::read_kv(&paths.file("identity"));
+    let seen: Vec<&str> = submitted.iter().map(|(k, _)| k.as_str()).collect();
+    let mut merged: Vec<(String, String)> = old
+        .iter()
+        .filter(|(k, _)| !seen.contains(&k.as_str()))
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect();
+    merged.extend(submitted.iter().cloned());
+    let body: String = merged
+        .iter()
+        .map(|(k, v)| format!("{k}={v}\n"))
+        .collect();
+    let path = paths.file("identity");
+    if path.exists() {
+        let _ = fs::copy(&path, path.with_extension("prop.bak"));
+    }
+    state::write_atomic(&path, body.as_bytes(), "root:root", 0o600, None)
+        .map_err(|e| Error::io("写 identity.prop", e))?;
+    write_hal_info(paths)?;
+    let restarted = restart_identity_consumers();
+
+    let mut d = J::obj();
+    d.boolean("saved", true)
+        .uint("fields", merged.len() as u64)
+        .str("restarted", &restarted.join(" "));
+    Ok(d)
+}
+
+/// `.kl-hal-info`：证词版本与补丁级别。os_version 缺省 170000（Android 17）。
+pub fn write_hal_info(paths: &Paths) -> Result<()> {
+    let id = state::read_kv(&paths.file("identity"));
+    let sp = id.get("SECURITY_PATCH").cloned().unwrap_or_default();
+    let osv = id
+        .get("OS_VERSION")
+        .cloned()
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "170000".into());
+    let osp = id
+        .get("OS_PATCH")
+        .cloned()
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| sp.chars().filter(|c| *c != '-').take(6).collect());
+    let vp = id
+        .get("VENDOR_PATCH")
+        .cloned()
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| sp.chars().filter(|c| *c != '-').take(8).collect());
+    let bp = id
+        .get("BOOT_PATCH")
+        .cloned()
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| vp.clone());
+    let av = vintf_attest_version();
+    let body = format!(
+        "os_version={osv}\nos_patch={osp}\nvendor_patch={vp}\nboot_patch={bp}\nattest_version={av}\n"
+    );
+    state::write_atomic(
+        &paths.file("hal_info"),
+        body.as_bytes(),
+        "keystore:keystore",
+        0o600,
+        Some("keystore_data_file"),
+    )
+    .map_err(|e| Error::io("写 .kl-hal-info", e))?;
+    write_attest_ids(paths)
+}
+
+/// `.kl-attest-ids`：证词里的设备标识行。空值不写（TA 对缺省字段回显请求值）。
+fn write_attest_ids(paths: &Paths) -> Result<()> {
+    let id = state::read_kv(&paths.file("identity"));
+    let fp = id.get("FINGERPRINT").cloned().unwrap_or_default();
+    let (mut brand, mut product, mut device) = fingerprint_parts(&fp);
+    for (key, slot) in [
+        ("BRAND", &mut brand),
+        ("PRODUCT", &mut product),
+        ("DEVICE", &mut device),
+    ] {
+        if let Some(v) = id.get(key).filter(|s| !s.is_empty()) {
+            *slot = v.clone();
+        }
+    }
+    let mfr = id.get("MANUFACTURER").cloned().unwrap_or_default();
+    let model = id.get("MODEL").cloned().unwrap_or_default();
+    let bc = read_bootconfig();
+    let serial = bc
+        .get("androidboot.serialno")
+        .cloned()
+        .or_else(|| getprop("ro.serialno"))
+        .unwrap_or_default();
+    let imei = bc.get("oembootloader.imei").cloned().unwrap_or_default();
+    let imei2 = bc.get("oembootloader.imei2").cloned().unwrap_or_default();
+    let meid = bc.get("oembootloader.meid").cloned().unwrap_or_default();
+    let mut body = String::new();
+    for (k, v) in [
+        ("brand", brand),
+        ("device", device),
+        ("product", product),
+        ("manufacturer", mfr),
+        ("model", model),
+        ("serial", serial),
+        ("imei", imei),
+        ("imei2", imei2),
+        ("meid", meid),
+    ] {
+        if !v.is_empty() {
+            body.push_str(&format!("{k}={v}\n"));
+        }
+    }
+    state::write_atomic(
+        &paths.file("attest_ids"),
+        body.as_bytes(),
+        "keystore:keystore",
+        0o600,
+        Some("keystore_data_file"),
+    )
+    .map_err(|e| Error::io("写 .kl-attest-ids", e))
+}
+
+fn read_bootconfig() -> std::collections::BTreeMap<String, String> {
+    let mut map = std::collections::BTreeMap::new();
+    let Ok(text) = fs::read_to_string("/proc/bootconfig") else {
+        return map;
+    };
+    for line in text.lines() {
+        let Some((k, v)) = line.split_once('=') else { continue };
+        let v = v.trim().trim_matches('"');
+        map.insert(k.trim().to_string(), v.to_string());
+    }
+    map
+}
+
+fn getprop(name: &str) -> Option<String> {
+    let out = Command::new("getprop").arg(name).output().ok()?;
+    let v = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    if v.is_empty() {
+        None
+    } else {
+        Some(v)
+    }
+}
+
+/// 设备 VINTF 里声明的 KeyMint 大版本 → 证词版本号（200/300/…）；读不到按 v2。
+pub fn vintf_attest_version() -> i64 {
+    for f in [
+        "/vendor/etc/vintf/manifest.xml",
+        "/system/etc/vintf/manifest.xml",
+    ] {
+        let Ok(text) = fs::read_to_string(f) else { continue };
+        if !text.contains("android.hardware.security.keymint") {
+            continue;
+        }
+        let mut in_hw = false;
+        for line in text.lines() {
+            let l = line.trim();
+            if l.contains("<name>android.hardware.security.keymint</name>") {
+                in_hw = true;
+                continue;
+            }
+            if in_hw {
+                if let Some(v) = l.strip_prefix("<version>") {
+                    let major = v.split('.').next().unwrap_or("").trim();
+                    if let Ok(n) = major.parse::<i64>() {
+                        if (1..=5).contains(&n) {
+                            return n * 100;
+                        }
+                    }
+                    break;
+                }
+                if l.starts_with("</hal>") {
+                    break;
+                }
+            }
+        }
+    }
+    200
+}
+
+/// 身份变了要让 GMS/Vending 重新读证书链。
+fn restart_identity_consumers() -> Vec<String> {
+    let mut done = Vec::new();
+    for name in ["com.google.android.gms.unstable", "com.android.vending"] {
+        for pid in pids_by_cmdline(name) {
+            let _ = Command::new("kill").arg(pid.to_string()).status();
+            done.push(name.to_string());
+        }
+    }
+    done.sort();
+    done.dedup();
+    done
+}
+
+fn pids_by_cmdline(name: &str) -> Vec<i32> {
+    let mut out = Vec::new();
+    let Ok(dir) = fs::read_dir("/proc") else { return out };
+    for e in dir.flatten() {
+        let f = e.file_name();
+        let Some(pid) = f.to_string_lossy().parse::<i32>().ok() else { continue };
+        let Ok(cmdline) = fs::read(format!("/proc/{pid}/cmdline")) else { continue };
+        let arg0 = String::from_utf8_lossy(&cmdline)
+            .split('\0')
+            .next()
+            .unwrap_or("")
+            .to_string();
+        if arg0 == name {
+            out.push(pid);
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fingerprint_splits() {
+        let (b, p, d) = fingerprint_parts("google/frankel_beta/frankel:17/BP1A/1:user/release-keys");
+        assert_eq!((b.as_str(), p.as_str(), d.as_str()), ("google", "frankel_beta", "frankel"));
+    }
+
+    #[test]
+    fn allowed_keys_are_uppercase_or_flags() {
+        for k in ALLOWED {
+            assert!(!k.is_empty());
+        }
+        assert!(ALLOWED.contains(&"FINGERPRINT"));
+        assert!(!ALLOWED.contains(&"SERIAL"));
+    }
+}

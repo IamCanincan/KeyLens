@@ -1,0 +1,79 @@
+//! keylens-core：KeyLens v5 的唯一命令实现。
+//!
+//! 契约（见 docs/v5/ARCH.md）：
+//!   成功  {"ok":true,"api":5,"version":"5.0.0","data":{…}}
+//!   失败  {"ok":false,"api":5,"version":"5.0.0","error":{"code":"E_…","message":"…"}}
+//! 退出码 0 成功 / 1 运行时 / 2 参数 / 3 未知或未实现（壳回落 legacy）。
+
+mod b64;
+mod boot;
+mod cmd;
+mod error;
+mod gen;
+mod identity;
+mod json;
+mod keybox;
+mod paths;
+mod props;
+mod registry;
+mod sha256;
+mod state;
+mod sys;
+mod targets;
+
+use crate::error::Error;
+use crate::json::J;
+use crate::paths::Paths;
+use crate::registry::{API, VERSION};
+
+fn main() {
+    let argv: Vec<String> = std::env::args().skip(1).collect();
+    std::process::exit(run(&argv));
+}
+
+fn run(argv: &[String]) -> i32 {
+    if argv.is_empty() {
+        return fail(&Error::Usage(
+            "用法: keylens-core <命令> [k=v ...]；命令表见 `keylens-core contract`".into(),
+        ));
+    }
+    let name = argv[0].as_str();
+    match name {
+        "help" | "--help" | "-h" => {
+            return fail(&Error::Usage(
+                "用法: keylens-core <命令> [k=v ...]；命令表见 `keylens-core contract`".into(),
+            ))
+        }
+        _ => {}
+    }
+    let args = cmd::Args::parse(&argv[1..]);
+    let paths = Paths::load();
+    match cmd::dispatch(name, &args, &paths) {
+        Ok(data) => {
+            emit_ok(data);
+            0
+        }
+        Err(e) => fail(&e),
+    }
+}
+
+fn emit_ok(data: J) {
+    let mut root = J::obj();
+    root.boolean("ok", true)
+        .int("api", API as i64)
+        .str("version", VERSION)
+        .raw("data", &data.finish());
+    println!("{}", root.finish());
+}
+
+fn fail(e: &Error) -> i32 {
+    let mut err = J::obj();
+    err.str("code", e.code()).str("message", &e.message());
+    let mut root = J::obj();
+    root.boolean("ok", false)
+        .int("api", API as i64)
+        .str("version", VERSION)
+        .raw("error", &err.finish());
+    println!("{}", root.finish());
+    e.exit_code()
+}

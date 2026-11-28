@@ -1,0 +1,135 @@
+//! 目标名单相关命令。名单语义见 `crate::targets`，这里只做输入输出。
+
+use std::collections::BTreeMap;
+
+use crate::cmd::Args;
+use crate::error::Result;
+use crate::json::J;
+use crate::paths::Paths;
+use crate::state;
+use crate::targets;
+
+pub fn run(name: &str, args: &Args, paths: &Paths) -> Result<J> {
+    match name {
+        "targets" => targets_cmd(args, paths),
+        "target-meta" => target_meta(args, paths),
+        "apps" => apps(args),
+        "icons" => Ok(J::obj()),
+        "restore-apps" => mutate(args, paths, true),
+        "remove-apps" => mutate(args, paths, false),
+        other => unreachable!("targets::run {other}"),
+    }
+}
+
+/// 名单 + 解析后的 uid 快照。UI 用 `rows` 渲染，脚本用 `packages`/`uids`。
+fn targets_cmd(args: &Args, paths: &Paths) -> Result<J> {
+    let mut rc = 0;
+    if args.flag("refresh") {
+        rc = targets::refresh(paths)?;
+    }
+    let list = targets::read_list(paths);
+    let installed: BTreeMap<String, i32> = targets::installed(false)
+        .unwrap_or_default()
+        .into_iter()
+        .collect();
+    let uids: Vec<i64> = state::read_text(&paths.file("target_uids"))
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|l| l.trim().parse::<i64>().ok())
+        .collect();
+    let mut d = J::obj();
+    d.uint("count", list.len() as u64)
+        .boolean("root", uids.contains(&0))
+        .boolean("autosync", !paths.file("autosync_off").exists())
+        .int("refresh_rc", rc as i64);
+    d.arr_str("packages", &list);
+    d.arr_int("uids", &uids);
+    d.arr_with("rows", |arr| {
+        for pkg in &list {
+            let mut o = J::obj();
+            o.str("pkg", pkg)
+                .opt_int("uid", installed.get(pkg).map(|u| *u as i64))
+                .boolean("installed", installed.contains_key(pkg))
+                .boolean("fixed", targets::FIXED.contains(&pkg.as_str()));
+            arr.push_raw(&o.finish());
+        }
+    });
+    Ok(d)
+}
+
+fn target_meta(args: &Args, paths: &Paths) -> Result<J> {
+    let pkg = args.req("pkg")?;
+    let list = targets::read_list(paths);
+    let installed: BTreeMap<String, i32> = targets::installed(false)
+        .unwrap_or_default()
+        .into_iter()
+        .collect();
+    let mut d = J::obj();
+    d.str("pkg", pkg)
+        .opt_int("uid", installed.get(pkg).map(|u| *u as i64))
+        .boolean("installed", installed.contains_key(pkg))
+        .boolean("selected", list.iter().any(|p| p == pkg))
+        .boolean("fixed", targets::FIXED.contains(&pkg));
+    Ok(d)
+}
+
+fn apps(args: &Args) -> Result<J> {
+    let mode = args.get("mode").unwrap_or("user");
+    let (third, q) = match mode {
+        "system" => (false, args.get("q")),
+        "launchable" => (false, args.get("q")),
+        _ => (true, args.get("q")),
+    };
+    let mut list: Vec<String> = targets::installed(third)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|(p, _)| p)
+        .collect();
+    if mode == "system" {
+        if let Some(all) = targets::installed(false) {
+            list = all.into_iter().map(|(p, _)| p).collect();
+        }
+    }
+    if let Some(q) = q {
+        let q = q.to_lowercase();
+        list.retain(|p| p.to_lowercase().contains(&q));
+    }
+    list.sort();
+    list.dedup();
+    let mut d = J::obj();
+    d.str("mode", mode).uint("count", list.len() as u64);
+    d.arr_str("packages", &list);
+    Ok(d)
+}
+
+/// restore-apps / remove-apps：位置参数是逗号分隔的包名（与 v4 一致）。
+fn mutate(args: &Args, paths: &Paths, add: bool) -> Result<J> {
+    let raw = args.positional().join(",");
+    let mut list = targets::read_list(paths);
+    let mut touched = Vec::new();
+    for pkg in raw.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+        if add {
+            if !list.iter().any(|p| p == pkg) {
+                list.push(pkg.to_string());
+                touched.push(pkg.to_string());
+            }
+        } else if let Some(pos) = list.iter().position(|p| p == pkg) {
+            list.remove(pos);
+            touched.push(pkg.to_string());
+        }
+    }
+    list.sort();
+    let body = format!("{}\n", list.join("\n"));
+    state::write_atomic(&paths.file("targets"), body.as_bytes(), "root:root", 0o600, None)
+        .map_err(|e| crate::error::Error::io("写 targets", e))?;
+    let rc = targets::resolve_uids(paths)?;
+    let mut d = J::obj();
+    if add {
+        d.uint("restored", touched.len() as u64);
+    } else {
+        d.uint("removed", touched.len() as u64);
+    }
+    d.int("resolve_rc", rc as i64);
+    d.arr_str("changed", &touched);
+    Ok(d)
+}

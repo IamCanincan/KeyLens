@@ -1,0 +1,186 @@
+//! 属性伪装：期望值表 + 现状比对 + 应用。
+//!
+//! 期望表与 TA 写进证词里的 bootkey/boothash 同源（都来自 seed 派生），
+//! 所以属性页看到的和出证用的不会打架。
+
+use std::process::Command;
+
+use crate::error::{Error, Result};
+use crate::json::J;
+use crate::paths::Paths;
+use crate::sha256;
+use crate::state;
+
+pub struct Row {
+    pub name: String,
+    pub current: String,
+    pub want: String,
+}
+
+impl Row {
+    pub fn status(&self) -> &'static str {
+        if self.current.is_empty() {
+            "missing"
+        } else if self.current == self.want {
+            "ok"
+        } else {
+            "diff"
+        }
+    }
+}
+
+/// boot.cache 里的 bootkey/boothash，缺失时现算（与 v4 的 kl_derive 同式）。
+fn boot_values(paths: &Paths) -> (String, String) {
+    let cache = state::read_kv(&paths.file("boot_cache"));
+    let mut bootkey = cache.get("bootkey").cloned().unwrap_or_default();
+    let mut boothash = cache.get("boothash").cloned().unwrap_or_default();
+    if bootkey.is_empty() || boothash.is_empty() {
+        let seed = std::fs::read(paths.file("seed")).unwrap_or_default();
+        if bootkey.is_empty() {
+            bootkey = sha256::derive_hex(&seed, "bootkey");
+        }
+        if boothash.is_empty() {
+            boothash = sha256::derive_hex(&seed, "boothash");
+        }
+    }
+    (bootkey, boothash)
+}
+
+/// 17 项期望值（顺序与 v4 的 kl_props_expected 一致）。
+pub fn expected(paths: &Paths) -> Vec<(String, String)> {
+    let (bootkey, boothash) = boot_values(paths);
+    let pairs = [
+        ("ro.boot.vbmeta.digest", boothash.as_str()),
+        ("ro.boot.vbmeta.public_key_digest", bootkey.as_str()),
+        ("ro.boot.vbmeta.device_state", "locked"),
+        ("ro.boot.flash.locked", "1"),
+        ("ro.secureboot.lockstate", "locked"),
+        ("ro.boot.verifiedbootstate", "green"),
+        ("ro.boot.veritymode", "enforcing"),
+        ("ro.boot.selinux", "enforcing"),
+        ("vendor.boot.verifiedbootstate", "green"),
+        ("vendor.boot.vbmeta.device_state", "locked"),
+        ("sys.oem_unlock_allowed", "0"),
+        ("ro.adb.secure", "1"),
+        ("ro.debuggable", "0"),
+        ("ro.force.debuggable", "0"),
+        ("ro.secure", "1"),
+        ("ro.build.type", "user"),
+        ("ro.build.tags", "release-keys"),
+    ];
+    pairs
+        .iter()
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect()
+}
+
+fn current_props() -> Vec<(String, String)> {
+    let Ok(out) = Command::new("getprop").output() else {
+        return Vec::new();
+    };
+    let text = String::from_utf8_lossy(&out.stdout);
+    // 形如 [ro.build.type]: [user]
+    text.lines()
+        .filter_map(|line| {
+            let line = line.trim();
+            let rest = line.strip_prefix('[')?;
+            let (name, rest) = rest.split_once("]: [")?;
+            let val = rest.strip_suffix(']').unwrap_or(rest);
+            Some((name.to_string(), val.to_string()))
+        })
+        .collect()
+}
+
+pub fn rows(paths: &Paths) -> Vec<Row> {
+    let cur = current_props();
+    expected(paths)
+        .into_iter()
+        .map(|(name, want)| {
+            let current = cur
+                .iter()
+                .find(|(k, _)| *k == name)
+                .map(|(_, v)| v.clone())
+                .unwrap_or_default();
+            Row { name, current, want }
+        })
+        .collect()
+}
+
+pub fn show(paths: &Paths) -> Result<J> {
+    let rows = rows(paths);
+    let mut d = J::obj();
+    d.boolean("masking", !paths.file("props_off").exists())
+        .uint("count", rows.len() as u64);
+    d.arr_with("rows", |arr| {
+        for r in &rows {
+            let mut o = J::obj();
+            o.str("name", &r.name)
+                .str("current", &r.current)
+                .str("want", &r.want)
+                .str("status", r.status());
+            arr.push_raw(&o.finish());
+        }
+    });
+    Ok(d)
+}
+
+fn resetprop_bin() -> String {
+    let ksu = "/data/adb/ksu/bin/resetprop";
+    if std::path::Path::new(ksu).exists() {
+        ksu.to_string()
+    } else {
+        "resetprop".to_string()
+    }
+}
+
+pub fn apply(paths: &Paths) -> Result<J> {
+    if !paths.file("seed").exists() {
+        return Err(Error::BadState("seed missing".into()));
+    }
+    let bin = resetprop_bin();
+    let mut attempted = 0u32;
+    for (name, want) in expected(paths) {
+        let _ = Command::new(&bin).arg("-n").arg(&name).arg(&want).status();
+        attempted += 1;
+    }
+    let rows = rows(paths);
+    let mismatch = rows.iter().filter(|r| r.status() != "ok").count();
+    let mut d = J::obj();
+    d.uint("applied", attempted as u64)
+        .uint("mismatch", mismatch as u64);
+    d.arr_str(
+        "diff",
+        &rows
+            .iter()
+            .filter(|r| r.status() != "ok")
+            .map(|r| r.name.clone())
+            .collect::<Vec<_>>(),
+    );
+    Ok(d)
+}
+
+/// props-on / props-off：只动开关文件，真正的应用在下次 props-apply 或开机。
+pub fn set_masking(paths: &Paths, on: bool) -> Result<J> {
+    let flag = paths.file("props_off");
+    if on {
+        let _ = std::fs::remove_file(&flag);
+    } else if !flag.exists() {
+        state::write_atomic(&flag, b"1\n", "root:root", 0o600, None)
+            .map_err(|e| Error::io("写 props_off", e))?;
+    }
+    let mut d = J::obj();
+    d.str("props_masking", if on { "on" } else { "off" });
+    Ok(d)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn expected_has_seventeen_rows() {
+        let p = Paths::load();
+        assert_eq!(expected(&p).len(), 17);
+        assert!(expected(&p).iter().any(|(k, _)| k == "ro.build.tags"));
+    }
+}
