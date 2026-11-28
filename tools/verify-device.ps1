@@ -101,6 +101,13 @@ if ($kv -and $kv.ok) {
 $log = CoreJson 'attest-log'
 if ($log -and $log.ok -and [int]$log.data.count -gt 0) { Report 'attest.log' 'PASS' ([string]$log.data.count + ' entries') } else { Report 'attest.log' 'WARN' 'no attest entries yet' }
 
+$self = Sh ("$MOD/bin/keylens-km-selftest /data/misc/keystore/.kl-keybox.xml")
+if ($self -like '*selftest=ok*' -and $self -like '*google_root=yes*' -and $self -like '*chain_linked=yes*') {
+  Report 'attest.selftest' 'PASS' 'chain to Google root, ids echo ok'
+} else {
+  Report 'attest.selftest' 'FAIL' $self.Substring(0, [Math]::Min(120, $self.Length))
+}
+
 $shim = Sh ("sh $MOD/webui.sh status")
 if ($shim -like '*"ok":true*') { Report 'shim.status' 'PASS' 'ok' } else { Report 'shim.status' 'FAIL' $shim.Substring(0, [Math]::Min(80, $shim.Length)) }
 
