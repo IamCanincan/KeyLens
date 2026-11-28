@@ -234,7 +234,7 @@ v5 判定顺序（`route.cpp`，纯函数，主机可单测）：
 | 构建 / 发布链 | 完成 | `tools/build.sh` 单入口（含原生层，可复现：两次构建 ZIP sha256 相同）；`tools/release.ps1` 构建→装机→验收一条命令；CI 两条 job（core+界面、native） |
 | 证词 ROT | 完成 | 优先 keybox 叶证书的 attestation 扩展（`.kl-rot`），缺失回落 seed；真机那份 keybox 无扩展，`rot_present=false` |
 | 界面过渡 | 进行中 | `native/webui/src/compat.js` 把 JSON 翻成 v4 kv/TSV；`EXPECT_API=5`；写命令布尔已按 v4 发 0/1 |
-| 真机三绿 | 部分 | 开机选箱已自动切到 Google 根（`Key Attestation CA1`，selftest `google_root=yes / chain_certs=5`）；体检 bad=0；STRONG 实测待解锁跑 Play Integrity |
+| 真机三绿 | 完成 | 2026-11-28 实测 Play 商店「检查完整性」返回 `MEETS_BASIC_INTEGRITY, MEETS_DEVICE_INTEGRITY, MEETS_STRONG_INTEGRITY`。根因是 TA 拒绝 ID 证词（`CANNOT_ATTEST_IDS`：GMS 按真实机型请求、模块预置伪装身份），改成回显调用方请求后通过；验收 `node tools/pi-play.mjs`，细节见 `docs/v5/PI-DEBUG.md` |
 | P2 原生深水区 | 进行中 | 已完成：认证绑定密钥 fail-closed、keybox 池去重/过期锁/摘要修错、看门狗自愈与 keystore2 重启重注入实测、证词 ROT 跟 keybox 走；待做：多模块 GOT（现在只补 keystore2 主可执行文件）、HAL 版本门禁 + 未知事务码回落到真 TEE、AIDL relay（`native/third_party/interfaces` 已入库）。`chars_` 只是进程内缓存，未命中会从 TA 重算，**不算缺口** |
 | P3 前端重写 | 待开 | 按页吃 JSON、去掉 compat |
 

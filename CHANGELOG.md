@@ -112,12 +112,11 @@
 * 界面仍走 `webui/src/compat.js`（JSON → v4 kv/TSV）过渡，下一步改成直接吃 JSON。
 * STRONG 需要一份含 Google 根、且叶子长期有效的 keybox；池里唯一一份 Google 根
   （`059a99e975644ba3.xml`）的叶证书 **2026-12-04 到期**，到期后会自动回落到没有 Google 根
-  的那份。
-* **三绿实测：当前不成立**（`NO_INTEGRITY`，token 里所有字段 `UNEVALUATED`）。已确认
-  注入生效、GMS/Vending 每次请求都走软件 TA、链根是 `Key Attestation CA1`、`selftest=ok`；
-  把这两个包移出名单走真 TEE 的对照实验也得到 `NO_INTEGRITY` ⇒ 不是 v5 回归，更像
-  keybox 被 Google 拒绝或检查器本身读不到 device 结论。排查过程与复现命令见
-  `docs/v5/PI-DEBUG.md`；锁屏状态下也能验收：`tools/three-green.ps1 -NoUnlock -TapRequest`。
+  的那份，三绿会退回 BASIC。
+* 三绿已达成（2026-11-28 真机实测）：Play 商店自带的「检查完整性」返回
+  `Labels: [MEETS_BASIC_INTEGRITY, MEETS_DEVICE_INTEGRITY, MEETS_STRONG_INTEGRITY]`。
+  之前只有 BASIC 的根因是 TA 拒绝 ID 证词（`CANNOT_ATTEST_IDS`：GMS 按真实机型请求，
+  模块预置的是伪装身份），修法见 `docs/v5/PI-DEBUG.md`；验收命令 `node tools/pi-play.mjs`。
 
 ---
 

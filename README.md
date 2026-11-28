@@ -78,9 +78,16 @@ powershell -File tools/install-device.ps1
 # 装完验收（文件权限 / 契约 / 注入 / 体检 / 出证日志，共 23 项）
 powershell -File tools/verify-device.ps1
 
-# 三绿验收：等你解锁屏幕后跑，脚本自己起 Play Integrity 检查器并读裁定
-powershell -File tools/three-green.ps1
+# 三绿验收（推荐，走 Play 商店自带的检查，需要先解锁）
+node tools/pi-play.mjs
+
+# 备选：SPIC 检查器（锁屏也能跑，但侧载包拿不到 appRecognitionVerdict）
+powershell -File tools/three-green.ps1 -NoUnlock -TapRequest
 ```
+
+`pi-play.mjs` 自动走 Play 商店的「头像 → 设置 → 常规 → 开发者选项 → 检查完整性」，
+读到 `Labels: [...]` 就打印 `play: 3/3 [BASIC DEVICE STRONG]`，并把界面树与截图存到
+`dist/pi-play.xml` / `dist/pi-play.png`。2026-11-28 真机实测即三绿。
 
 `three-green.ps1` 会一直等解锁（默认 10 分钟），然后用 `resolve-activity` 找到检查器组件启动，
 轮询 `uiautomator dump` 直到 `MEETS_BASIC/DEVICE/STRONG_INTEGRITY` 三行都出现，
