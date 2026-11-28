@@ -19,6 +19,13 @@ want() { [ -z "$ONLY" ] || [ "$ONLY" = "$1" ]; }
 say() { echo "== $1"; }
 skip() { echo "-- 跳过 $1：$2"; }
 
+# 设备库默认位置（tools/pull-device-libs.sh 拉下来后就能直接用）
+DEVICE_LIBS="$REPO/native/out/device-libs"
+if [ -z "${OPENSSL_LIB_DIR:-}" ] && [ -f "$DEVICE_LIBS/libcrypto.so" ]; then
+  OPENSSL_LIB_DIR=$DEVICE_LIBS
+fi
+export OPENSSL_LIB_DIR
+
 # --- km: Rust TA 静态库 --------------------------------------------------
 if want km; then
   say "software-keymint 静态库"

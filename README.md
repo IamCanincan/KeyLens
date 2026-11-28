@@ -69,6 +69,9 @@ powershell -File tools/release.ps1 -ThreeGreen
 # 单独调原生层（在 WSL 里跑）
 sh tools/build-native.sh          # 或 --only km|hook|inject|watch|identity|selftest
 
+# 一次性拉真机上的两份「NDK 没有」的库到 native/out/device-libs（可重复执行）
+sh tools/pull-device-libs.sh
+
 # 真机：adb root 直装 dist/module，然后重启
 powershell -File tools/install-device.ps1
 
@@ -85,7 +88,7 @@ powershell -File tools/three-green.ps1
 
 产物在 `dist/`：`module/`（解包后的树）、`KeyLens-vX.Y.Z.zip`、`sha256sum.txt`、`update.json`。构建末尾会跑结构校验、AArch64 ELF 断言，以及兼容层自检（`tools/compat-test.mjs`、`tools/ui-selftest.mjs`，夹具来自真机）。core 的单测里还包含界面契约对拍：界面 `call('x')` 必须在注册表里，`bridge.js` 的 `EXPECT_API` 必须等于 `contract.api`。
 
-原生层只有两处无法在纯 CI 里复现：`keylens-watch` 需要真机的 `libbinder_ndk.so`（NDK 的 stub 不导出 `AServiceManager_registerForServiceNotifications`），`keylens-km-selftest` 需要 aarch64 的 `libcrypto.so`。两者都从真机 `adb pull` 后放进 `native/out/device-libs/`，`tools/build-native.sh` 会自动检测并跳过缺失项。
+原生层只有两处无法在纯 CI 里复现：`keylens-watch` 需要真机的 `libbinder_ndk.so`（NDK 的 stub 不导出 `AServiceManager_registerForServiceNotifications`），`keylens-km-selftest` 需要 aarch64 的 `libcrypto.so`。跑一次 `sh tools/pull-device-libs.sh` 把它们放进 `native/out/device-libs/` 后，`tools/build-native.sh` 会自动使用，缺任一份就明确跳过对应产物。
 
 ## 已知边界
 

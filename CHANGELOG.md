@@ -19,6 +19,9 @@
   原生层（有 NDK 就重编，`KL_SKIP_NATIVE=1` 沿用现有产物，`KL_REBUILD_NATIVE=1` 强制重建）→
   组装 → 结构校验 → AArch64 ELF 断言 → 兼容层自检 → ZIP → sha256/update.json。
   本地连跑两遍（其中一遍全量重编原生层）产出的 ZIP sha256 完全一致。
+* **设备库补齐**：`tools/pull-device-libs.sh` 一次拉下 `libbinder_ndk.so` 与 `libcrypto.so`，
+  `build-native.sh` 自动使用后，`keylens-km-selftest` 不再停留在旧产物——体检里的
+  「标识校验」现在跑的是当前 TA 源码编出来的二进制。
 * **发布链**：`tools/release.ps1` 把「构建 → 装机重启 → 真机验收」串成一条命令，`-ThreeGreen`
   再接着跑三绿验收；CI 新增 native job，在干净 ubuntu + NDK r27d 上编 TA 静态库 /
   `libkeylens.so` / inject / identity（watch 与 selftest 依赖设备上的库，明确不跑）。
