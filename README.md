@@ -66,7 +66,17 @@ wsl -d Debian --cd '<repo>' -- sh tools/build.sh
 
 # 真机：adb root 直装 dist/module，然后重启
 powershell -File tools/install-device.ps1
+
+# 装完验收（文件权限 / 契约 / 注入 / 体检 / 出证日志，共 23 项）
+powershell -File tools/verify-device.ps1
+
+# 三绿验收：等你解锁屏幕后跑，脚本自己起 Play Integrity 检查器并读裁定
+powershell -File tools/three-green.ps1
 ```
+
+`three-green.ps1` 会一直等解锁（默认 10 分钟），然后用 `resolve-activity` 找到检查器组件启动，
+轮询 `uiautomator dump` 直到 `MEETS_BASIC/DEVICE/STRONG_INTEGRITY` 三行都出现，
+把 UI 树存到 `dist/three-green.xml` 作为证据。设备没有解锁时它只会失败退出，不会瞎点。
 
 产物在 `dist/`：`module/`（解包后的树）、`KeyLens-vX.Y.Z.zip`、`sha256sum.txt`、`update.json`。构建末尾会跑结构校验、AArch64 ELF 断言，以及兼容层自检（`tools/compat-test.mjs`、`tools/ui-selftest.mjs`，夹具来自真机）。core 的单测里还包含界面契约对拍：界面 `call('x')` 必须在注册表里，`bridge.js` 的 `EXPECT_API` 必须等于 `contract.api`。
 
