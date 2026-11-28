@@ -7,7 +7,7 @@ set -eu
 
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 REPO=$(CDPATH= cd -- "$HERE/.." && pwd)
-NDK=${NDK_HOME:-/opt/android-ndk/android-ndk-r27d}
+NDK=${NDK_HOME:-${ANDROID_NDK_HOME:-${ANDROID_NDK_ROOT:-/opt/android-ndk/android-ndk-r27d}}}
 CXX="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android31-clang++"
 BINDER="$HERE/third_party/frameworks-native/libs/binder/ndk"
 # aidl-gen 入库在 native/aidl-gen；旧的工作树里也可能只有 native/out/aidl-gen。

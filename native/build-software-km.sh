@@ -12,11 +12,18 @@ set -eu
 
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 REPO=$(CDPATH= cd -- "$HERE/.." && pwd)
-NDK_HOME=${NDK_HOME:-/opt/android-ndk/android-ndk-r27d}
+NDK_HOME=${NDK_HOME:-${ANDROID_NDK_HOME:-${ANDROID_NDK_ROOT:-/opt/android-ndk/android-ndk-r27d}}}
+if [ ! -d "$NDK_HOME" ]; then
+  echo "找不到 NDK：$NDK_HOME（用 NDK_HOME 或 ANDROID_NDK_HOME 指定）" >&2
+  exit 1
+fi
 BSSL_INCLUDE=${BSSL_INCLUDE:-$HERE/third_party/boringssl/include}
 if [ -z "${LIBCLANG_PATH:-}" ]; then
-  for d in /usr/lib/llvm-*/lib; do
-    [ -f "$d/libclang.so" ] || [ -f "$d"/libclang-*.so ] && { LIBCLANG_PATH="$d"; break; }
+  for d in /usr/lib/llvm-*/lib /usr/lib/x86_64-linux-gnu /usr/local/lib; do
+    if ls "$d"/libclang.so "$d"/libclang-*.so* >/dev/null 2>&1; then
+      LIBCLANG_PATH="$d"
+      break
+    fi
   done
   LIBCLANG_PATH=${LIBCLANG_PATH:-/usr/lib/llvm-19/lib}
 fi

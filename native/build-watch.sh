@@ -3,7 +3,7 @@
 # Uses the device's libbinder_ndk (the NDK r27d stub predates the notification API).
 set -eu
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-NDK=${NDK_HOME:-/opt/android-ndk/android-ndk-r27d}
+NDK=${NDK_HOME:-${ANDROID_NDK_HOME:-${ANDROID_NDK_ROOT:-/opt/android-ndk/android-ndk-r27d}}}
 CXX="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android34-clang++"
 B="$HERE/third_party/frameworks-native/libs/binder/ndk"
 DEVICE_LIB=${DEVICE_LIB:-$HERE/out/device-libs/libbinder_ndk.so}

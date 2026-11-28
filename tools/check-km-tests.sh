@@ -18,7 +18,7 @@ export AARCH64_LINUX_ANDROID_OPENSSL_LIB_DIR="${OPENSSL_LIB_DIR:-$REPO/native/th
 export AARCH64_LINUX_ANDROID_OPENSSL_STATIC=0
 export AARCH64_LINUX_ANDROID_OPENSSL_LIBS=crypto
 if [ -z "${ANDROID_NDK_HOME:-}" ]; then
-    for d in /opt/android-ndk/android-ndk-r27d /opt/android-ndk/android-ndk-r30; do
+    for d in "${ANDROID_NDK_HOME:-}" "${ANDROID_NDK_ROOT:-}" /opt/android-ndk/android-ndk-r27d /opt/android-ndk/android-ndk-r30; do
         [ -d "$d" ] && export ANDROID_NDK_HOME="$d" && break
     done
 fi

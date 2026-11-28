@@ -40,7 +40,7 @@ echo "== WebUI"
 $NODE tools/webui-build.mjs
 
 echo "== native"
-NDK=${NDK_HOME:-/opt/android-ndk/android-ndk-r27d}
+NDK=${NDK_HOME:-${ANDROID_NDK_HOME:-${ANDROID_NDK_ROOT:-/opt/android-ndk/android-ndk-r27d}}}
 if [ -n "${KL_SKIP_NATIVE:-}" ]; then
     echo "   跳过（KL_SKIP_NATIVE=1），用已有 native/out 产物"
 elif [ ! -d "$NDK" ]; then
