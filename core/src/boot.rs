@@ -66,6 +66,16 @@ fn late(paths: &Paths) -> Result<()> {
     if !pruned.is_empty() {
         log(paths, &format!("keybox prune moved={}", pruned.len()))?;
     }
+    // 吊销名单：缓存还新鲜就不联网，命中就把池里那份隔离，选箱下一行会换掉它。
+    match crate::revoke::run(paths, false) {
+        Ok(j) => {
+            let text = j.finish();
+            if text.contains("\"revoked\":[\"") {
+                log(paths, "keybox revoke: 命中吊销名单，已隔离")?;
+            }
+        }
+        Err(_) => log(paths, "keybox revoke: 检查失败（下次管家再试）")?,
+    }
     let _ = keybox::apply_selection(paths)?;
     match crate::rot::sync(paths, now_ms()) {
         Ok(Some(src)) => log(paths, &format!("rot source={src}"))?,
@@ -158,7 +168,7 @@ fn inject(paths: &Paths) -> Result<String> {
     Err(Error::BadState(format!("注入失败 pid={pid}: {last}")))
 }
 
-fn log(paths: &Paths, msg: &str) -> Result<()> {
+pub fn log(paths: &Paths, msg: &str) -> Result<()> {
     let path = paths.file("log");
     if let Some(parent) = path.parent() {
         let _ = fs::create_dir_all(parent);

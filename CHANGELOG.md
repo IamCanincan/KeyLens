@@ -20,8 +20,13 @@
   以及 `getprop` 里有没有能指向本模块的属性。真机上它抓出了两处真实暴露
   （`keyboxes/expired/` 是 0777、锁文件是 0666），都已收敛到 0700/0600。
   `verify-device.ps1` 把它作为一项硬断言。
+* **吊销名单自动化**：新增 `keybox-revoke-check`。开机（`boot late`）与六小时管家各跑一次，
+  拉 Google 的 <https://android.googleapis.com/attestation/status>（12 小时缓存，断网就用旧名单），
+  逐份比对池里 keybox 每张证书的序列号；命中又把这份箱子挪进 `keyboxes/revoked/`，
+  正在生效的那份只标记、等下一次选箱换掉。这样「用着用着某天突然不绿」不用人来查——
+  只要池里还有别的有效箱子，管家会自己换过去。
 * **一条契约**：`keylens-core <命令> k=v` 输出单行 JSON（`api=5`），退出码 0/1/2/3 分别表示
-  业务失败（看 JSON）/ 运行时错 / 参数错 / 未知或未实现。38 条命令的注册表同时生成契约与文档。
+  业务失败（看 JSON）/ 运行时错 / 参数错 / 未知或未实现。39 条命令的注册表同时生成契约与文档。
 * **路径唯一源**：`schema/paths.json` → `tools/gen.mjs` → Rust 常量与 C 头。`/data/misc/keystore`
   与 `/data/adb/keylens` 下的每个文件、属主、SEAndroid 标签只写一次；写盘统一
   `write_atomic`（chown 在 rename 之前），修掉「先 chown 再 mv 导致 hook 永久回落真 TEE」的老坑。

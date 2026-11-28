@@ -9,6 +9,21 @@ pub struct Cert {
     pub subject_cn: String,
     pub subject_display: String,
     pub not_after: i64,
+    /// 证书序列号（小写十六进制、去掉前导 0），吊销名单按它比对。
+    pub serial: String,
+}
+
+/// 序列号规范化：大端字节 → 小写 hex，去掉前导零字节（Google 名单里就是这么写的）。
+pub fn serial_hex(bytes: &[u8]) -> String {
+    let mut i = 0;
+    while i + 1 < bytes.len() && bytes[i] == 0 {
+        i += 1;
+    }
+    let mut s = String::with_capacity(2 * bytes.len());
+    for b in &bytes[i..] {
+        s.push_str(&format!("{b:02x}"));
+    }
+    s
 }
 
 /// 读一个 TLV，返回 (tag, value_start, value_len)，并把 `p` 推进到下一个 TLV。
@@ -167,6 +182,8 @@ pub fn parse(der: &[u8]) -> Option<Cert> {
     let (_, iss_s, iss_l) = fields[2];
     let (_, val_s, val_l) = fields[3];
     let (_, sub_s, sub_l) = fields[4];
+    let (ser_tag, ser_s, ser_l) = fields[0];
+    let serial = if ser_tag == 0x02 { serial_hex(&der[ser_s..ser_s + ser_l]) } else { String::new() };
     // validity ::= SEQUENCE { notBefore, notAfter }
     let vt = children(der, val_s, val_l);
     let not_after = vt.get(1).map(|&(t, vs, vl)| parse_time(t, &der[vs..vs + vl])).unwrap_or(0);
@@ -176,6 +193,7 @@ pub fn parse(der: &[u8]) -> Option<Cert> {
         subject_cn: common_name(der, sub_s, sub_l),
         subject_display: attribute_strings(der, sub_s, sub_l).join("/"),
         not_after,
+        serial,
     })
 }
 
@@ -229,6 +247,8 @@ pub struct Chain {
     pub not_after: i64,
     /// 每张证书的 (显示名, notAfter 秒)，供 `keybox-verify` 逐张展示。
     pub items: Vec<(String, i64)>,
+    /// 每张证书的序列号（规范化 hex），用于比对 Google 吊销名单。
+    pub serials: Vec<String>,
 }
 
 impl Chain {
@@ -286,6 +306,7 @@ pub fn analyze_xml(xml: &str) -> Chain {
                 (name, c.not_after)
             })
             .collect(),
+        serials: certs.iter().map(|c| c.serial.clone()).filter(|s| !s.is_empty()).collect(),
     }
 }
 

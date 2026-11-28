@@ -57,8 +57,9 @@ echo $! >"$HOME_DIR/watchdog.pid"
     while true; do
         sleep 21600
         "$CORE" keybox-prune >/dev/null 2>&1
+        "$CORE" keybox-revoke-check >/dev/null 2>&1
         "$CORE" boot late >/dev/null 2>&1
-        echo "=== $(date) housekeeping: keybox-prune + boot late"
+        echo "=== $(date) housekeeping: keybox-prune + keybox-revoke-check + boot late"
     done
 ) &
 echo "$!" >"$HOME_DIR/housekeeping.pid"

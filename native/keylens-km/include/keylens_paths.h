@@ -19,6 +19,7 @@
 #define KL_FILE_WATCHDOG_PID KL_ROOT_HOME "/watchdog.pid"
 #define KL_FILE_LOCK KL_ROOT_HOME "/.lock"
 #define KL_FILE_UPDATE_CACHE KL_ROOT_HOME "/update.cache"
+#define KL_FILE_REVOKE_CACHE KL_ROOT_HOME "/revocation.cache"
 #define KL_FILE_POOL_DIR KL_ROOT_HOME "/keyboxes"
 #define KL_FILE_BACKUPS_DIR KL_ROOT_HOME "/backups"
 #define KL_FILE_SEED KL_ROOT_KS "/.kl-seed"

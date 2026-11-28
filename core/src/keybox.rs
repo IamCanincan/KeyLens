@@ -153,8 +153,7 @@ fn remember(paths: &Paths, name: &str) -> Result<()> {
     fs::rename(&tmp, dir(paths).join(POOL_SELECTED)).map_err(|e| Error::io("发布 selected", e))
 }
 
-fn write_manifest(paths: &Paths, entries: &[PoolEntry]) -> Result<()> {
-    let mut body = String::new();
+fn write_manifest(paths: &Paths, entries: &[PoolEntry]) -> Result<()> {    let mut body = String::new();
     for e in entries {
         body.push_str(&format!(
             "{}\t{}\t{}\n",
@@ -167,6 +166,16 @@ fn write_manifest(paths: &Paths, entries: &[PoolEntry]) -> Result<()> {
     state::write_atomic(&tmp, body.as_bytes(), "root:root", 0o600, None)
         .map_err(|e| Error::io("写 manifest", e))?;
     fs::rename(&tmp, dir(paths).join(POOL_MANIFEST)).map_err(|e| Error::io("发布 manifest", e))
+}
+
+/// 供 `revoke` 模块复用：当前生效条目在池里的名字（按内容匹配）。
+pub fn active_name_public(paths: &Paths) -> Option<String> {
+    active_name(paths)
+}
+
+/// 供 `revoke` 模块复用：按给定条目重写 manifest。
+pub fn write_manifest_public(paths: &Paths, entries: &[PoolEntry]) -> Result<()> {
+    write_manifest(paths, entries)
 }
 
 /// 把一份 keybox 发布到 keystore 目录，并等 hook 接受。

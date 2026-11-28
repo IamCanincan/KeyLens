@@ -106,6 +106,10 @@ shell 只保留「时序 + 外部程序」这两件事，业务逻辑全在 core
 旧链缓存立即重新出证。所以池里只要有一份长期有效的 Google 根 keybox，叶证书到期当天三绿会自己
 接上，不需要用户操作。
 
+**吊销名单**：`keybox-revoke-check` 拉 Google 的 attestation 状态表（12 小时缓存，断网回落旧名单），
+把池里每份 keybox 的证书序列号逐张比对；命中就把这份挪进 `keyboxes/revoked/` 并从 manifest 去掉，
+生效中的那份只标记，交给随后的选箱阶段换掉。开机与六小时管家各跑一次。
+
 **痕迹自查**：`keylens-core audit` 检查 `/data/adb/keylens` 整棵树与 `/data/misc/keystore/.kl-*`
 是否只有属主可访问、属主是否 root/keystore，以及 `getprop` 里有没有指向本模块的属性；
 `verify-device.ps1` 把它当硬断言（真机上靠它抓出 `expired/` 0777、`.lock` 0666 两处暴露）。
@@ -249,7 +253,7 @@ v5 判定顺序（`route.cpp`，纯函数，主机可单测）：
 | 真机三绿 | 完成 | 2026-11-28 实测 Play 商店「检查完整性」返回 `MEETS_BASIC_INTEGRITY, MEETS_DEVICE_INTEGRITY, MEETS_STRONG_INTEGRITY`。根因是 TA 拒绝 ID 证词（`CANNOT_ATTEST_IDS`：GMS 按真实机型请求、模块预置伪装身份），改成回显调用方请求后通过；验收 `node tools/pi-play.mjs`，细节见 `docs/v5/PI-DEBUG.md` |
 | P2 原生深水区 | 进行中 | 已完成：认证绑定密钥 fail-closed、keybox 池去重/过期锁/摘要修错、看门狗自愈与 keystore2 重启重注入实测、证词 ROT 跟 keybox 走；待做：多模块 GOT（现在只补 keystore2 主可执行文件）、HAL 版本门禁 + 未知事务码回落到真 TEE、AIDL relay（`native/third_party/interfaces` 已入库）。`chars_` 只是进程内缓存，未命中会从 TA 重算，**不算缺口** |
 | P3 前端重写 | 待开 | 按页吃 JSON、去掉 compat |
-| 自动维护 | 完成 | 管家每 6 小时 `keybox-prune` + `boot late`；换箱后重启 GMS/Vending；池里过期项归档到 `keyboxes/expired/`（0700）。只要池里有一份长期有效的 Google 根 keybox，三绿到期自动接上 |
+| 自动维护 | 完成 | 管家每 6 小时 `keybox-prune` + `keybox-revoke-check` + `boot late`；换箱后重启 GMS/Vending；过期满箱归档到 `keyboxes/expired/`（0700）、吊销命中归档到 `keyboxes/revoked/`（0700）。只要池里有一份长期有效的 Google 根 keybox，三绿到期自动接上 |
 | 环境隐藏 | 完成 | `keylens-core audit` 自查磁盘/属性痕迹，零问题；`verify-device.ps1` 23 项含该断言。真机上抓出并修掉 `expired/` 0777、`.lock` 0666 |
 
 真机实测（2026-11-28，XQ-DQ72 / Android 17）：

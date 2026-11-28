@@ -27,6 +27,7 @@ pub fn run(name: &str, args: &Args, paths: &Paths) -> Result<J> {
         "keybox-next" => keybox::next(paths),
         "keybox-delete" => keybox::delete(paths, args.req("name")?),
         "keybox-prune" => Ok(keybox::prune_json(paths)),
+        "keybox-revoke-check" => crate::revoke::run(paths, args.flag("force")),
         other => unreachable!("keybox::run {other}"),
     }
 }

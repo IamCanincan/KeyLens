@@ -106,6 +106,16 @@ else
     echo "   跳过（没有 tests/fixtures/corejson）"
 fi
 
+echo "== 吊销名单自检"
+HOST_BIN=core/target/release/keylens-core
+cargo build --release --manifest-path core/Cargo.toml >/dev/null 2>&1 || true
+if command -v openssl >/dev/null 2>&1 && [ -x "$HOST_BIN" ]; then
+    sh tools/check-revoke.sh "$HOST_BIN" >/dev/null || { echo "build: 吊销名单自检失败" >&2; sh tools/check-revoke.sh "$HOST_BIN" >&2; exit 1; }
+    echo "   通过"
+else
+    echo "   跳过（没有 openssl 或主机二进制）"
+fi
+
 echo "== 打包"
 ZIP="KeyLens-${version}.zip"
 rm -f "$OUT/$ZIP"

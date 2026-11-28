@@ -35,6 +35,7 @@ pub const FILES: &[FileSpec] = &[
     FileSpec { id: "watchdog_pid", scope: Scope::Home, name: "watchdog.pid", owner: "root:root", mode: 0o600, label: None, dir: false },
     FileSpec { id: "lock", scope: Scope::Home, name: ".lock", owner: "root:root", mode: 0o600, label: None, dir: false },
     FileSpec { id: "update_cache", scope: Scope::Home, name: "update.cache", owner: "root:root", mode: 0o600, label: None, dir: false },
+    FileSpec { id: "revoke_cache", scope: Scope::Home, name: "revocation.cache", owner: "root:root", mode: 0o600, label: None, dir: false },
     FileSpec { id: "pool_dir", scope: Scope::Home, name: "keyboxes", owner: "root:root", mode: 0o700, label: None, dir: true },
     FileSpec { id: "backups_dir", scope: Scope::Home, name: "backups", owner: "root:root", mode: 0o700, label: None, dir: true },
     FileSpec { id: "seed", scope: Scope::Ks, name: ".kl-seed", owner: "keystore:keystore", mode: 0o600, label: Some("keystore_data_file"), dir: false },
