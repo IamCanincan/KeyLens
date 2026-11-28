@@ -139,7 +139,30 @@ binder_status_t HookedTransact(AIBinder* binder, transaction_code_t code, AParce
                                AParcel** out, binder_flags_t flags) {
   if (!g_forwarding && in && *in && IsKeyMintProxy(binder)) {
     AIBinder* local = LocalFor(binder);
-    if (local) return Redirect(local, code, in, out, flags);
+    if (local) {
+      // 保留一份入参：AIDL relay 认不出的方法（新 HAL 版本、未知参数形状）必须能原样
+      // 回落给真 HAL，而不是把错误回给 keystore2。开销只有一次 parcel 拷贝。
+      AParcel* backup = AParcel_create();
+      bool have_backup = false;
+      if (backup) {
+        have_backup = AParcel_appendFrom(*in, backup, 0, AParcel_getDataSize(*in)) == STATUS_OK;
+      }
+      binder_status_t r = Redirect(local, code, in, out, flags);
+      if (r == STATUS_OK) {
+        if (have_backup) AParcel_delete(backup);
+        return r;
+      }
+      LOGW("relay miss code=%u status=%d, falling back to real HAL", code, static_cast<int>(r));
+      if (have_backup) {
+        AParcel_delete(*in);
+        *in = backup;
+      }
+      if (*out) {
+        AParcel_delete(*out);
+        *out = nullptr;
+      }
+      return g_real_transact(binder, code, in, out, flags);
+    }
   }
   return g_real_transact(binder, code, in, out, flags);
 }

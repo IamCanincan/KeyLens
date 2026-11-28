@@ -402,3 +402,27 @@ int32_t kl_km_finish_2(void* h, int64_t op, const uint8_t* in, size_t n,
   <https://android.googlesource.com/platform/system/security/+/refs/heads/main/keystore2/src/globals.rs>
 - keystore2 启动序列与 HAL 连接：<https://deepwiki.com/mattwildermuth/system_security_keystore2/2.1-service-initialization-and-global-state>
 - `AServiceManager_waitForService` 契约（隐式 incStrong，调用方负责 dec）：<https://docs.rs/binder_ndk_sys/0.1.3/binder_ndk_sys/fn.AServiceManager_waitForService.html>
+
+---
+
+## M0 结论（2026-11-28，已落地）
+
+M0 只做了两件事：探针 + 一处不改变结构的加固。
+
+1. **探针结果：入口 B 已经覆盖全部现有调用。** 注入后 `logcat -s KeyLensHook` 只出现
+   `local keymint device created for proxy …`，没有任何 `relay miss`；GMS/Vending 的出证、
+   `keysInUse` 上报、`getHardwareInfo` 等都在 `KlDevice` 的 typed 分支里完成。也就是说
+   「AIDL relay 不存在」是个误判——`KlDevice : BnKeyMintDevice` 本身就是 relay，缺的只是
+   入口 A（服务获取时换对象）与未知方法的透传兜底。
+2. **加固：未知方法原样回落真 HAL。** `native/keymint_hook.cpp` 的 `HookedTransact` 现在先
+   用 `AParcel_create()` + `AParcel_appendFrom` 备份入参，再走 `Redirect`；只要 `Redirect`
+   返回非 `STATUS_OK`（新 HAL 方法、未知参数形状、descriptor 对不上），就丢弃中途写了一半的
+   out parcel，用备份把请求重投给原 binder（`g_real_transact`），并打
+   `relay miss code=… status=…, falling back to real HAL`。这样「HAL 升级后某个方法我们认不出」
+   的后果从「keystore2 收到错误」降级为「这个方法走真 TEE」，与 v5 的 fail-closed 取向一致。
+   代价是每次拦截多一次 parcel 拷贝（测试期实测 `status` 延迟无可见变化）。
+3. **入口 A（`AServiceManager_getService` / `waitForService`）先不做。** 真机确认 keystore2 导入
+   了这两个符号（`readelf -sW /system/bin/keystore2` 有 `UND AServiceManager_getService` /
+   `UND AServiceManager_waitForService`），技术上可做；但既然入口 B 已覆盖全部调用，入口 A 的
+   收益只是「省掉每次调用的信封拷贝」。留到需要接管 `IRemotelyProvisionedComponent` 或做
+   per-instance（StrongBox）区分时再上，届时按本文件 M2–M5 的顺序落地。
