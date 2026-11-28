@@ -32,6 +32,11 @@
 
 #### 修复
 
+* **更新检查**：`update-fetch` 先读 `module.prop` 的 `updateJson` 渠道（KernelSU 官方格式，
+  带 `versionCode` 可比大小），拿不到再回落 GitHub Release；返回带
+  `available / installed_version / installed_code`，没有新版本时不下载、也不再模糊报错。
+  `update-install` 缓存缺失时会自己重下一次。顺手修掉「渠道 JSON 是缩进格式、冒号后带空格
+  导致解析不出来」的坑（原先只认紧凑 JSON）。
 * 位置参数兼容：`webui.sh target-meta com.foo` 与 `keylens-core target-meta pkg=com.foo` 都认。
 * `attest-log` 的包名解析：v4 用 `awk -F'\t'` 读空格分隔的 `packages.list`，包名列恒空；
   v5 按空白切分建立 uid→包名映射。
