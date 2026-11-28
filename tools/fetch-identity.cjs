@@ -43,11 +43,25 @@ const INITIAL_SDK = {
   bluejay: 32, oriole: 31, raven: 31,
 };
 
-function curl(url, extra = []) {
-  const args = ['-sL', '-m', '60', '--tlsv1.2', ...extra];
+function curlOnce(url, extra) {
+  const args = ['-sSL', '-m', '60', '--http1.1', '--retry', '2', '--retry-delay', '1',
+    '--retry-connrefused', '--tlsv1.2', ...extra];
   if (process.env.KEYLENS_PROXY) args.push('-x', process.env.KEYLENS_PROXY);
   args.push(url);
   return execFileSync('curl', args, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+}
+
+function curl(url, extra = []) {
+  // 代理链路偶尔会在握手中途断掉（curl 35/56），curl 自己的 --retry 不管 TLS 错误，
+  // 所以在这里做进程级重试；三次都失败才向上抛，调用方按「这个型号拿不到」跳过。
+  let last = null;
+  for (let i = 0; i < 3; i++) {
+    try { return curlOnce(url, extra); } catch (e) {
+      last = e;
+      if (i < 2) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1200);
+    }
+  }
+  throw last;
 }
 
 function flashKey() {
@@ -66,11 +80,22 @@ function builds(product, key) {
   return Array.isArray(json.flashstationBuild) ? json.flashstationBuild : [];
 }
 
+let bulletinHtml = null;
+
+function bulletin() {
+  // 安全公告页整轮只拉一次：代理链路在连续请求下容易握手失败，重复拉没有意义。
+  if (bulletinHtml == null) {
+    try { bulletinHtml = curl('https://source.android.com/docs/security/bulletin/pixel'); }
+    catch (e) { bulletinHtml = ''; console.error(`bulletin unavailable: ${e.message}`); }
+  }
+  return bulletinHtml;
+}
+
 function securityPatch(canaryId) {
   const march = String(canaryId || '').match(/^canary-(\d{4})(\d{2})$/);
   if (!march) return '';
   const prefix = `${march[1]}-${march[2]}-`;
-  const html = curl('https://source.android.com/docs/security/bulletin/pixel');
+  const html = bulletin();
   const match = html.match(new RegExp(`<td>(${prefix}\\d{2})</td>`));
   return match ? match[1] : '';
 }
@@ -150,6 +175,11 @@ function main() {
   if (catalog) {
     entries.sort((a, b) => String(b.SECURITY_PATCH).localeCompare(String(a.SECURITY_PATCH))
       || String(a.MODEL).localeCompare(String(b.MODEL)));
+    // 网络抖动会让整轮只拿到几条；宁可不写，也别拿半份目录覆盖掉好的那份。
+    const MIN = Number(process.env.KEYLENS_MIN_ENTRIES || 8);
+    if (entries.length < MIN) {
+      throw new Error(`catalog only ${entries.length} entries (<${MIN}); keeping existing identities.json`);
+    }
     const doc = { version: 1, updated: new Date().toISOString().slice(0, 10), entries };
     const out = path.join(__dirname, '..', 'identities.json');
     fs.writeFileSync(out, JSON.stringify(doc, null, 2) + '\n');
@@ -162,7 +192,7 @@ function main() {
         'OS_PATCH', 'VENDOR_PATCH', 'BOOT_PATCH', 'DEVICE_INITIAL_SDK_INT'];
       const prop = keys.map((k) => `${k}=${top[k]}`)
         .concat(['spoofBuild=true', 'spoofProps=true', 'spoofVendingBuild=true', '']).join('\n');
-      const modProp = path.join(__dirname, '..', 'native', 'automation', 'identity.prop');
+      const modProp = path.join(__dirname, '..', 'module', 'identity.prop');
       fs.writeFileSync(modProp, prop);
       console.log(`module identity refreshed: ${top.MODEL} ${top.SECURITY_PATCH} -> ${modProp}`);
     }

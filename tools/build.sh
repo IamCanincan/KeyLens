@@ -99,6 +99,7 @@ echo "== 兼容层自检"
 if [ -d tests/fixtures/corejson ]; then
     "$NODE" tools/compat-test.mjs || { echo "build: 兼容层自检失败" >&2; exit 1; }
     "$NODE" tools/ui-selftest.mjs || { echo "build: 界面链路自检失败" >&2; exit 1; }
+    "$NODE" tools/ui-render.mjs || { echo "build: 界面渲染自检失败" >&2; exit 1; }
 else
     echo "   跳过（没有 tests/fixtures/corejson）"
 fi

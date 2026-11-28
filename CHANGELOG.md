@@ -97,6 +97,13 @@
   （`root_cn=Key Attestation CA1`、`strong_ready=true`）、targets 134；`doctor` 21 项
   **bad=0**、warn=4（keybox 6 天后到期、旧链、身份与真机不同、zygisk）。
 * 过期 keybox 用例在真机上验证：`keybox-use name=dfe733…xml` 被拒，active 仍是 Google 根那份。
+* 界面渲染自检：`tools/ui-dom.mjs`（最小 DOM 影子）+ `tools/ui-render.mjs` 在 Node 里用真机夹具
+  把 8 个页面各渲染一遍（home / func / func 子页 / log / settings），断言不抛异常、关键文字出现，
+  已接进 `build.sh` 的兼容层自检段。它抓的是「影子 DOM 里 `connectedCallback` 不触发」
+  「自定义元素没注册」「`setAttribute` 无条件回调导致递归爆栈」这类只有真机才会暴露的问题。
+* 身份目录经代理重拉：`tools/fetch-identity.cjs` 取 Pixel Canary 目录（21 条，全部 `2026-11-05`）
+  并重写 `module/identity.prop`（Pixel 10 / frankel）。拉取加了 HTTP/1.1、三次进程级重试、
+  安全公告页整轮只拉一次；少于 8 条时直接失败、不覆盖已有目录。
 
 #### 已知
 
