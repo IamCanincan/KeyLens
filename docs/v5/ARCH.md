@@ -171,9 +171,15 @@ v5 判定顺序（`route.cpp`，纯函数，主机可单测）：
 - **版本门禁**：启动时解析 `/vendor/etc/vintf/manifest/*keymint*.xml` 的 `version`，只对已验证的
   KeyMint AIDL 版本（1/2/3/4/5）启用拦截；未知版本一律透传并在 `.kl-status` 写 `hal_unsupported=<ver>`，
   不再「静默失效」。
-- 中期目标：用 AIDL 生成的 `BnKeyMintDevice` relay 替换手写 parcel（`AParcel_appendFrom` 拼头），
-  输入是 `native/third_party/interfaces`（已入库 240 个 .aidl 文件）。在 relay 落地前，手写路径必须
-  逐 method 有单测 fixture（parcel 字节级）。
+- **relay 现状（M0，2026-11-28）**：类型化 relay 不是待建项——`native/keymint_local.cpp:405` 的
+  `KlDevice : BnKeyMintDevice` 与 `:337` 的 `KlOperation : BnKeyMintOperation` 已经在拦截路径上
+  跑（真机探针：只有 `local keymint device created`，没有任何未命中）。今天唯一的脆弱点是
+  `keymint_hook.cpp` 里那 17 行信封拷贝（`AIBinder_prepareTransaction` → 算 `hdr` →
+  `AParcel_appendFrom`）。加固方式：`HookedTransact` 先备份入参，`Redirect` 非 `STATUS_OK` 时
+  丢弃半成品 out parcel、用备份把请求重投原 binder 并打 `relay miss`，于是新 HAL 方法
+  从「keystore2 报错」降级为「这个方法走真 TEE」。入口 A（`AServiceManager_getService` /
+  `waitForService` 换对象，真机确认 keystore2 导入这两个符号）留到需要接管 RPC 或区分
+  StrongBox 时再做，细节见 `docs/v5/RELAY-PLAN.md`。
 
 ## 8. 证词保真
 
