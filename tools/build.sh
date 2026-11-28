@@ -115,6 +115,14 @@ else
     echo "   跳过（没有 openssl 或主机二进制）"
 fi
 
+echo "== TA 测试编译"
+if [ -f native/out/device-libs/libcrypto.so ]; then
+    sh tools/check-km-tests.sh >/dev/null || { echo "build: keylens-km 测试编译失败" >&2; sh tools/check-km-tests.sh >&2; exit 1; }
+    echo "   通过（交叉编译；真机不可运行）"
+else
+    echo "   跳过（缺 native/out/device-libs/libcrypto.so，先跑 sh tools/pull-device-libs.sh）"
+fi
+
 echo "== 打包"
 ZIP="KeyLens-${version}.zip"
 rm -f "$OUT/$ZIP"

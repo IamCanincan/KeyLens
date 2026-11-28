@@ -334,31 +334,71 @@ void AuditAttest(const char* kind, size_t certs, size_t keyblob) {
   close(fd);
 }
 
+// AIDL 令牌对象 -> 扁平 C 结构。mac 指向的是调用方对象里的缓冲区，
+// 只在本次 FFI 调用期间有效（同步调用，不需要拷贝）。
+struct TokenRefs {
+  KlAuthToken auth{};
+  KlTimeStampToken ts{};
+  bool has_auth = false;
+  bool has_ts = false;
+};
+
+inline void fill_tokens(
+    TokenRefs& out, const std::optional<HardwareAuthToken>& auth,
+    const std::optional<::aidl::android::hardware::security::secureclock::TimeStampToken>& ts) {
+  if (auth) {
+    out.auth.challenge = auth->challenge;
+    out.auth.user_id = auth->userId;
+    out.auth.authenticator_id = auth->authenticatorId;
+    out.auth.authenticator_type = static_cast<int32_t>(auth->authenticatorType);
+    out.auth.timestamp_ms = auth->timestamp.milliSeconds;
+    out.auth.mac = auth->mac.data();
+    out.auth.mac_len = auth->mac.size();
+    out.has_auth = true;
+  }
+  if (ts) {
+    out.ts.challenge = ts->challenge;
+    out.ts.timestamp_ms = ts->timestamp.milliSeconds;
+    out.ts.mac = ts->mac.data();
+    out.ts.mac_len = ts->mac.size();
+    out.has_ts = true;
+  }
+}
+
 class KlOperation : public BnKeyMintOperation {
  public:
   KlOperation(void* ta, int64_t op_handle) : ta_(ta), op_handle_(op_handle) {}
 
   ndk::ScopedAStatus updateAad(
-      const std::vector<uint8_t>& /*input*/,
-      const std::optional<HardwareAuthToken>& /*authToken*/,
+      const std::vector<uint8_t>& input,
+      const std::optional<HardwareAuthToken>& authToken,
       const std::optional<::aidl::android::hardware::security::secureclock::TimeStampToken>&
-      /*timeStampToken*/) override {
-    return ndk::ScopedAStatus::fromServiceSpecificError(
-        static_cast<int32_t>(ErrorCode::UNKNOWN_ERROR));
+          timeStampToken) override {
+    TokenRefs tok;
+    fill_tokens(tok, authToken, timeStampToken);
+    int rc = kl_km_update_aad(ta_, op_handle_, input.data(), input.size(),
+                              tok.has_auth ? &tok.auth : nullptr,
+                              tok.has_ts ? &tok.ts : nullptr);
+    if (rc != 0) return ErrorStatus(rc);
+    return ndk::ScopedAStatus::ok();
   }
 
   ndk::ScopedAStatus update(
       const std::vector<uint8_t>& input,
-      const std::optional<HardwareAuthToken>& /*authToken*/,
+      const std::optional<HardwareAuthToken>& authToken,
       const std::optional<::aidl::android::hardware::security::secureclock::TimeStampToken>&
-      /*timeStampToken*/,
+          timeStampToken,
       std::vector<uint8_t>* out) override {
     if (out == nullptr || done_) return ErrorStatus(3);
+    TokenRefs tok;
+    fill_tokens(tok, authToken, timeStampToken);
     std::vector<uint8_t> result;
     auto cb = [](void* ctx, const uint8_t* b, size_t n) {
       static_cast<std::vector<uint8_t>*>(ctx)->assign(b, b + n);
     };
-    int rc = kl_km_update(ta_, op_handle_, input.data(), input.size(), cb, &result);
+    int rc = kl_km_update(ta_, op_handle_, input.data(), input.size(),
+                          tok.has_auth ? &tok.auth : nullptr,
+                          tok.has_ts ? &tok.ts : nullptr, cb, &result);
     if (rc != 0) return ErrorStatus(rc);
     *out = std::move(result);
     return ndk::ScopedAStatus::ok();
@@ -367,21 +407,27 @@ class KlOperation : public BnKeyMintOperation {
   ndk::ScopedAStatus finish(
       const std::optional<std::vector<uint8_t>>& input,
       const std::optional<std::vector<uint8_t>>& signature,
-      const std::optional<HardwareAuthToken>& /*authToken*/,
+      const std::optional<HardwareAuthToken>& authToken,
       const std::optional<::aidl::android::hardware::security::secureclock::TimeStampToken>&
-      /*timestampToken*/,
-      const std::optional<std::vector<uint8_t>>& /*confirmationToken*/,
+          timestampToken,
+      const std::optional<std::vector<uint8_t>>& confirmationToken,
       std::vector<uint8_t>* out) override {
     if (out == nullptr || done_) return ErrorStatus(3);
     const uint8_t* in_ptr = input ? input->data() : nullptr;
     size_t in_len = input ? input->size() : 0;
     const uint8_t* sig_ptr = signature ? signature->data() : nullptr;
     size_t sig_len = signature ? signature->size() : 0;
+    const uint8_t* conf_ptr = confirmationToken ? confirmationToken->data() : nullptr;
+    size_t conf_len = confirmationToken ? confirmationToken->size() : 0;
+    TokenRefs tok;
+    fill_tokens(tok, authToken, timestampToken);
     std::vector<uint8_t> result;
     auto cb = [](void* ctx, const uint8_t* b, size_t n) {
       static_cast<std::vector<uint8_t>*>(ctx)->assign(b, b + n);
     };
-    int rc = kl_km_finish(ta_, op_handle_, in_ptr, in_len, sig_ptr, sig_len, cb, &result);
+    int rc = kl_km_finish(ta_, op_handle_, in_ptr, in_len, sig_ptr, sig_len,
+                          tok.has_auth ? &tok.auth : nullptr,
+                          tok.has_ts ? &tok.ts : nullptr, conf_ptr, conf_len, cb, &result);
     if (rc != 0) return ErrorStatus(rc);
     done_ = true;
     *out = std::move(result);
@@ -567,8 +613,11 @@ class KlDevice : public BnKeyMintDevice {
       FfiParams ffi;
       ToFfi(params, &ffi);
       BeginSink sink;
+      TokenRefs tok;
+      fill_tokens(tok, authToken, std::nullopt);
       int rc = kl_km_begin(ta_, static_cast<int32_t>(purpose), keyBlob.data(), keyBlob.size(),
-                           ffi.raw.data(), ffi.raw.size(), OnBegin, OnBeginParam, &sink);
+                           ffi.raw.data(), ffi.raw.size(),
+                           tok.has_auth ? &tok.auth : nullptr, OnBegin, OnBeginParam, &sink);
       if (rc != 0) return ErrorStatus(rc);
       out->challenge = sink.challenge;
       out->params = std::move(sink.params);

@@ -20,6 +20,25 @@ typedef void (*KlParamFn)(void* ctx, int32_t security_level, const KlParam* p);
 typedef void (*KlBytesFn)(void* ctx, const uint8_t* bytes, size_t len);
 typedef void (*KlBeginFn)(void* ctx, int64_t op_handle, int64_t challenge);
 
+/* 认证令牌（AIDL HardwareAuthToken 的扁平化）。指针为空即「没有令牌」。 */
+typedef struct KlAuthToken {
+  int64_t challenge;
+  int64_t user_id;
+  int64_t authenticator_id;
+  int32_t authenticator_type; /* HardwareAuthenticatorType */
+  int64_t timestamp_ms;
+  const uint8_t* mac;
+  size_t mac_len;
+} KlAuthToken;
+
+/* 时间戳令牌（AIDL TimeStampToken 的扁平化）。 */
+typedef struct KlTimeStampToken {
+  int64_t challenge;
+  int64_t timestamp_ms;
+  const uint8_t* mac;
+  size_t mac_len;
+} KlTimeStampToken;
+
 void* kl_km_new(const uint8_t* keybox, size_t len);
 int kl_km_reload(void* handle, const uint8_t* keybox, size_t len);
 void kl_km_free(void* handle);
@@ -37,12 +56,18 @@ int kl_km_import_key(void* handle, const KlParam* params, size_t n, int32_t form
                      KlBytesFn keyblob_cb, KlBytesFn cert_cb,
                      KlParamFn param_cb, void* ctx);
 int kl_km_begin(void* handle, int32_t purpose, const uint8_t* key_blob, size_t key_len,
-                const KlParam* params, size_t n, KlBeginFn begin_cb,
-                KlParamFn param_cb, void* ctx);
+                const KlParam* params, size_t n, const KlAuthToken* auth_token,
+                KlBeginFn begin_cb, KlParamFn param_cb, void* ctx);
+int kl_km_update_aad(void* handle, int64_t op_handle, const uint8_t* aad, size_t aad_len,
+                     const KlAuthToken* auth_token, const KlTimeStampToken* ts_token);
 int kl_km_update(void* handle, int64_t op_handle, const uint8_t* input, size_t input_len,
+                 const KlAuthToken* auth_token, const KlTimeStampToken* ts_token,
                  KlBytesFn out_cb, void* ctx);
 int kl_km_finish(void* handle, int64_t op_handle, const uint8_t* input, size_t input_len,
-                 const uint8_t* signature, size_t sig_len, KlBytesFn out_cb, void* ctx);
+                 const uint8_t* signature, size_t sig_len,
+                 const KlAuthToken* auth_token, const KlTimeStampToken* ts_token,
+                 const uint8_t* confirmation, size_t confirmation_len,
+                 KlBytesFn out_cb, void* ctx);
 int kl_km_abort(void* handle, int64_t op_handle);
 int kl_km_delete_key(void* handle, const uint8_t* key_blob, size_t key_len);
 int kl_km_get_key_characteristics(void* handle, const uint8_t* key_blob, size_t key_len,

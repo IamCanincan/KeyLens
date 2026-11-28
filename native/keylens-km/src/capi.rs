@@ -11,12 +11,14 @@ use std::sync::Mutex;
 use kmr_ta::KeyMintTa;
 use kmr_wire::cbor::value::{Integer, Value};
 use kmr_wire::keymint::{
-    DateTime, KeyCharacteristics, KeyCreationResult, KeyFormat, KeyParam, KeyPurpose, SecurityLevel,
+    DateTime, HardwareAuthToken, HardwareAuthenticatorType, KeyCharacteristics, KeyCreationResult,
+    KeyFormat, KeyParam, KeyPurpose, SecurityLevel,
 };
+use kmr_wire::secureclock::{TimeStampToken, Timestamp};
 use kmr_wire::types::{
     AbortRequest, AddRngEntropyRequest, BeginRequest, DeleteKeyRequest, FinishRequest,
-    GenerateKeyRequest, GetKeyCharacteristicsRequest, ImportKeyRequest, UpdateRequest,
-    UpgradeKeyRequest,
+    GenerateKeyRequest, GetKeyCharacteristicsRequest, ImportKeyRequest, UpdateAadRequest,
+    UpdateRequest, UpgradeKeyRequest,
 };
 use kmr_wire::AsCborValue;
 
@@ -51,6 +53,27 @@ pub type KlParamFn =
 pub type KlBytesFn = extern "C" fn(ctx: *mut c_void, bytes: *const u8, len: usize);
 pub type KlBeginFn =
     extern "C" fn(ctx: *mut c_void, op_handle: i64, challenge: i64);
+
+/// AIDL `HardwareAuthToken` 的扁平化形式；调用方传空指针表示没有令牌。
+#[repr(C)]
+pub struct KlAuthToken {
+    pub challenge: i64,
+    pub user_id: i64,
+    pub authenticator_id: i64,
+    pub authenticator_type: i32,
+    pub timestamp_ms: i64,
+    pub mac: *const u8,
+    pub mac_len: usize,
+}
+
+/// AIDL `TimeStampToken` 的扁平化形式。
+#[repr(C)]
+pub struct KlTimeStampToken {
+    pub challenge: i64,
+    pub timestamp_ms: i64,
+    pub mac: *const u8,
+    pub mac_len: usize,
+}
 
 struct KlTa {
     ta: KeyMintTa,
@@ -89,6 +112,35 @@ unsafe fn slice<'a>(ptr: *const u8, len: usize) -> Option<&'a [u8]> {
     } else {
         Some(std::slice::from_raw_parts(ptr, len))
     }
+}
+
+unsafe fn auth_token<'a>(p: *const KlAuthToken) -> Option<HardwareAuthToken> {
+    if p.is_null() {
+        return None;
+    }
+    let t = &*p;
+    let mac = slice(t.mac, t.mac_len).unwrap_or(&[]).to_vec();
+    Some(HardwareAuthToken {
+        challenge: t.challenge,
+        user_id: t.user_id,
+        authenticator_id: t.authenticator_id,
+        authenticator_type: HardwareAuthenticatorType::try_from(t.authenticator_type).ok()?,
+        timestamp: Timestamp { milliseconds: t.timestamp_ms },
+        mac,
+    })
+}
+
+unsafe fn ts_token<'a>(p: *const KlTimeStampToken) -> Option<TimeStampToken> {
+    if p.is_null() {
+        return None;
+    }
+    let t = &*p;
+    let mac = slice(t.mac, t.mac_len).unwrap_or(&[]).to_vec();
+    Some(TimeStampToken {
+        challenge: t.challenge,
+        timestamp: Timestamp { milliseconds: t.timestamp_ms },
+        mac,
+    })
 }
 
 fn param_from_ffi(p: &KlParam) -> Result<KeyParam, String> {
@@ -423,6 +475,7 @@ pub unsafe extern "C" fn kl_km_begin(
     key_len: usize,
     params: *const KlParam,
     n: usize,
+    token: *const KlAuthToken,
     begin_cb: Option<KlBeginFn>,
     param_cb: Option<KlParamFn>,
     ctx: *mut c_void,
@@ -437,13 +490,14 @@ pub unsafe extern "C" fn kl_km_begin(
         Ok(v) => v,
         Err(_) => return KL_ERR_PARAM,
     };
+    let token = auth_token(token);
     let _g = lock();
     let ta = &mut (*(handle as *mut KlTa)).ta;
     let req = kmr_wire::PerformOpReq::DeviceBegin(BeginRequest {
         purpose,
         key_blob: blob.to_vec(),
         params: ps,
-        auth_token: None,
+        auth_token: token,
     });
     match process(ta, req) {
         Ok(kmr_wire::PerformOpRsp::DeviceBegin(r)) => {
@@ -461,11 +515,43 @@ pub unsafe extern "C" fn kl_km_begin(
 }
 
 #[no_mangle]
+pub unsafe extern "C" fn kl_km_update_aad(
+    handle: *mut c_void,
+    op_handle: i64,
+    aad: *const u8,
+    aad_len: usize,
+    token: *const KlAuthToken,
+    ts: *const KlTimeStampToken,
+) -> i32 {
+    if handle.is_null() {
+        return KL_ERR_INTERNAL;
+    }
+    let Some(aad) = slice(aad, aad_len) else { return KL_ERR_PARAM };
+    let auth_token = auth_token(token);
+    let ts_token = ts_token(ts);
+    let _g = lock();
+    let ta = &mut (*(handle as *mut KlTa)).ta;
+    let req = kmr_wire::PerformOpReq::OperationUpdateAad(UpdateAadRequest {
+        op_handle,
+        input: aad.to_vec(),
+        auth_token,
+        timestamp_token: ts_token,
+    });
+    match process(ta, req) {
+        Ok(kmr_wire::PerformOpRsp::OperationUpdateAad(_)) => KL_OK,
+        Ok(_) => KL_ERR_INTERNAL,
+        Err(_) => KL_ERR_TA,
+    }
+}
+
+#[no_mangle]
 pub unsafe extern "C" fn kl_km_update(
     handle: *mut c_void,
     op_handle: i64,
     input: *const u8,
     input_len: usize,
+    token: *const KlAuthToken,
+    ts: *const KlTimeStampToken,
     out_cb: Option<KlBytesFn>,
     ctx: *mut c_void,
 ) -> i32 {
@@ -473,13 +559,15 @@ pub unsafe extern "C" fn kl_km_update(
         return KL_ERR_INTERNAL;
     }
     let Some(input) = slice(input, input_len) else { return KL_ERR_PARAM };
+    let auth_token = auth_token(token);
+    let ts_token = ts_token(ts);
     let _g = lock();
     let ta = &mut (*(handle as *mut KlTa)).ta;
     let req = kmr_wire::PerformOpReq::OperationUpdate(UpdateRequest {
         op_handle,
         input: input.to_vec(),
-        auth_token: None,
-        timestamp_token: None,
+        auth_token,
+        timestamp_token: ts_token,
     });
     match process(ta, req) {
         Ok(kmr_wire::PerformOpRsp::OperationUpdate(r)) => {
@@ -501,6 +589,10 @@ pub unsafe extern "C" fn kl_km_finish(
     input_len: usize,
     signature: *const u8,
     sig_len: usize,
+    token: *const KlAuthToken,
+    ts: *const KlTimeStampToken,
+    confirmation: *const u8,
+    confirmation_len: usize,
     out_cb: Option<KlBytesFn>,
     ctx: *mut c_void,
 ) -> i32 {
@@ -525,13 +617,23 @@ pub unsafe extern "C" fn kl_km_finish(
     };
     let _g = lock();
     let ta = &mut (*(handle as *mut KlTa)).ta;
+    let auth_token = auth_token(token);
+    let ts_token = ts_token(ts);
+    let confirmation = if confirmation.is_null() && confirmation_len == 0 {
+        None
+    } else {
+        match slice(confirmation, confirmation_len) {
+            Some(v) => Some(v.to_vec()),
+            None => return KL_ERR_PARAM,
+        }
+    };
     let req = kmr_wire::PerformOpReq::OperationFinish(FinishRequest {
         op_handle,
         input,
         signature,
-        auth_token: None,
-        timestamp_token: None,
-        confirmation_token: None,
+        auth_token,
+        timestamp_token: ts_token,
+        confirmation_token: confirmation,
     });
     match process(ta, req) {
         Ok(kmr_wire::PerformOpRsp::OperationFinish(r)) => {
@@ -675,5 +777,56 @@ pub unsafe extern "C" fn kl_km_add_rng_entropy(
     match process(ta, req) {
         Ok(_) => KL_OK,
         Err(_) => KL_ERR_TA,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn token(mac: &[u8]) -> KlAuthToken {
+        KlAuthToken {
+            challenge: 7,
+            user_id: 42,
+            authenticator_id: 9,
+            authenticator_type: 1, // HardwareAuthenticatorType::Password
+            timestamp_ms: 1_700_000_000_000,
+            mac: mac.as_ptr(),
+            mac_len: mac.len(),
+        }
+    }
+
+    #[test]
+    fn auth_token_fields_cross_the_abi() {
+        let mac = [0xaa, 0xbb, 0xcc];
+        let raw = token(&mac);
+        let t = unsafe { auth_token(&raw) }.expect("token 非空");
+        assert_eq!(t.challenge, 7);
+        assert_eq!(t.user_id, 42);
+        assert_eq!(t.authenticator_id, 9);
+        assert_eq!(t.authenticator_type, HardwareAuthenticatorType::Password);
+        assert_eq!(t.timestamp.milliseconds, 1_700_000_000_000);
+        assert_eq!(t.mac, mac);
+    }
+
+    #[test]
+    fn null_tokens_mean_none() {
+        assert!(unsafe { auth_token(std::ptr::null()) }.is_none());
+        assert!(unsafe { ts_token(std::ptr::null()) }.is_none());
+    }
+
+    #[test]
+    fn timestamp_token_fields_cross_the_abi() {
+        let mac = [1u8, 2, 3, 4];
+        let raw = KlTimeStampToken {
+            challenge: -3,
+            timestamp_ms: 1_700_000_000_123,
+            mac: mac.as_ptr(),
+            mac_len: mac.len(),
+        };
+        let t = unsafe { ts_token(&raw) }.expect("token 非空");
+        assert_eq!(t.challenge, -3);
+        assert_eq!(t.timestamp.milliseconds, 1_700_000_000_123);
+        assert_eq!(t.mac, mac);
     }
 }

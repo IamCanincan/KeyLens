@@ -155,7 +155,10 @@ v5 判定顺序（`route.cpp`，纯函数，主机可单测）：
   这条已落到 `native/keymint_local.cpp` 的 `generateKey` / `importKey`（v5 实现，不再有
   「带 challenge 的认证密钥走软件 TA」这个后门）。`auth_policy=accept|reject` 只在真 TEE 不可用时
   作为降级预留，默认 `forward`。
-- `updateAad` 实现（会话内累积，`finish` 前有效；对每次 update 的 AAD 做长度校验）。
+- `updateAad` 已实现：`KlOperation::updateAad` 把 AAD 与令牌交给 `kl_km_update_aad` →
+  `PerformOpReq::OperationUpdateAad`（TA 侧 `ta/src/lib.rs:977` 本来就有这条分支）。令牌与 AAD 的
+  ABI 形状见下方 §7.4；`begin`/`update`/`finish` 的 `authToken`、`timeStampToken`、`confirmationToken`
+  现在都原样进入 TA 的请求体（不再置空），TA 按 `keymint` 语义决定是否使用。
 - `chars_` 从进程内存迁到 **keyblob 后缀**（chars 段），`getKeyCharacteristics` 直接读 blob，keystore2
   重启不再 `KEY_NOT_FOUND`。
 - keyblob v2 头部：`magic(8) | ver(2) | flags(2) | owner_uid(4) | app_id(4) | alg(4) | …`

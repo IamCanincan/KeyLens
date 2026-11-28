@@ -32,6 +32,11 @@
   把 JS/CSS/图标打成单文件 `module/webroot/index.html`（约 92KB，零外部请求），`--check` 供 CI 断言不过期。
   两层闸门：`cargo test` 核对界面 `load()`/`write()` 用到的命令都在注册表、
   `API_EXPECTED == 5`；`node tools/ui-render.mjs` 在影子 DOM 里跑 35 项渲染断言。
+* **认证令牌与 AAD 透传**：`kl_km_*` 这层 C ABI 以前把 `authToken`/`timeStampToken` 丢掉、`updateAad`
+  恒回 `UNKNOWN_ERROR`。现在 ABI 增加 `KlAuthToken`/`KlTimeStampToken` 扁平结构，`begin`/`update`/`finish`
+  原样把令牌带进 TA，`updateAad` 走 `OperationUpdateAad`（TA 侧 `ta/src/lib.rs` 本来就实现了它）；
+  `finish` 的 `confirmationToken` 也一并透传。TA 侧的三个字段映射有交叉编译单测
+  （`tools/check-km-tests.sh`，缺真机 `libcrypto.so` 时自动跳过）。
 * **一条契约**：`keylens-core <命令> k=v` 输出单行 JSON（`api=5`），退出码 0/1/2/3 分别表示
   业务失败（看 JSON）/ 运行时错 / 参数错 / 未知或未实现。39 条命令的注册表同时生成契约与文档。
 * **路径唯一源**：`schema/paths.json` → `tools/gen.mjs` → Rust 常量与 C 头。`/data/misc/keystore`
