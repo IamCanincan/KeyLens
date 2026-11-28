@@ -435,12 +435,12 @@ class KlDevice : public BnKeyMintDevice {
       }
       return false;
     };
-    // The software TA does not implement biometric user auth.  Let non-attested
-    // user-auth keys fall through to the real TEE; attested requests still have
-    // to come from the software path.
+    // The software TA has no biometric gate and cannot verify an authToken (its MAC is
+    // keyed with a secret that only lives in the real TEE).  Auth-bound keys therefore
+    // never enter the software path: sending them out would hand the app a key that
+    // works without user auth while carrying an attestation that says otherwise.
     const bool user_auth = has(Tag::USER_SECURE_ID) || has(Tag::USER_AUTH_TYPE);
-    const bool attesting = has(Tag::ATTESTATION_CHALLENGE);
-    if (!IsTarget() || (user_auth && !attesting)) {
+    if (!IsTarget() || user_auth) {
       if (!real_) return ErrorStatus(3);
       ForwardingGuard g;
       return real_->generateKey(keyParams, attestationKey, out);
@@ -448,6 +448,7 @@ class KlDevice : public BnKeyMintDevice {
     FfiParams ffi;
     ToFfi(keyParams, &ffi);
     CreationSink sink;
+    const bool attesting = has(Tag::ATTESTATION_CHALLENGE);
     int rc = kl_km_generate_key(ta_, ffi.raw.data(), ffi.raw.size(), OnKeyblob, OnCert, OnParam,
                                 &sink);
     if (rc != 0) return ErrorStatus(rc);
@@ -468,7 +469,12 @@ class KlDevice : public BnKeyMintDevice {
       const std::optional<AttestationKey>& attestationKey,
       KeyCreationResult* out) override {
     if (out == nullptr) return ErrorStatus(3);
-    if (!IsTarget()) {
+    // 认证绑定密钥同理：软件路径没有 authToken 校验能力，一律交给真 TEE。
+    bool user_auth = false;
+    for (const auto& p : keyParams) {
+      if (p.tag == Tag::USER_SECURE_ID || p.tag == Tag::USER_AUTH_TYPE) user_auth = true;
+    }
+    if (!IsTarget() || user_auth) {
       if (!real_) return ErrorStatus(3);
       ForwardingGuard g;
       return real_->importKey(keyParams, keyFormat, keyData, attestationKey, out);

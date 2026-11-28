@@ -40,6 +40,17 @@
   selftest 二进制。
 * `tools/install-device.ps1` 装完会真的重启并等设备换过 `boot_id` 再校验 `lib_state`，
   修掉「`adb reboot` 是异步的、拿上一轮 `boot_completed` 直接放行」导致的假重启。
+  后来发现 `boot_id` 在一次 adb 重连里也会读到旧值，改为三重硬证据：uptime 归零、
+  设备上 `.kl-keylens.so` 与模块库 sha256 相同、`status.injected=true`。
+* **认证绑定密钥 fail-closed**：软件 TA 没有生物识别闸门，也校验不了 `authToken` 的 MAC
+  （那把密钥只在真 TEE 里）。旧逻辑只把「不带 attestation challenge」的认证密钥转发真 TEE，
+  带 challenge 的会走软件路径，等于发一把「带证词却无需认证」的密钥；现在
+  `generateKey`/`importKey` 只要见到 `USER_SECURE_ID`/`USER_AUTH_TYPE` 就一律转发真 TEE。
+* `targets refresh` 的状态不再伪装成退出码：日志里原来的 `targets refresh rc=2` 看着像出错，
+  其实只是「名单没变」；现在输出 `unchanged`/`rewritten`/`no-list`/`no-pm`/`no-match`，
+  `targets` 与 `backup-restore` 的 JSON 里也换成 `refresh`/`resolve` 字段。
+* 行尾护栏：`.gitattributes` 强制脚本 LF，`tools/build.sh` 的结构校验里拒绝含 CRLF 的
+  模块脚本（新克隆 + `core.autocrlf=true` 会把 `.sh` 换成 CRLF，设备上的 sh 直接不认）。
 
 #### 验证
 

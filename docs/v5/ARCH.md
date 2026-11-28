@@ -122,9 +122,13 @@ v5 判定顺序（`route.cpp`，纯函数，主机可单测）：
 ### 7.2 生命周期与认证（P0）
 
 - `deleteAllKeys`：TA 与真 HAL **都**执行，再回成功；`deviceLocked` / `earlyBootEnded` 同时更新 TA 状态位。
-- `begin` 的 `authToken`/`timeStampToken`/`confirmationToken` 不再丢弃：策略可配
-  `auth_policy=forward|accept|reject`，默认 `forward`（认证绑定密钥仍走真 TEE，保证可用性），
-  `accept` 时 TA 认为授权已满足并记录审计（保真模式，明确写进体检警告）。
+- `begin` 的 `authToken`/`timeStampToken`/`confirmationToken` **不进入软件 TA**：authToken 的 MAC 用
+  TEE 里的共享密钥签（`kmr-ta` 的 `check_auth_token` 只能校验同一个密钥），模块读不到那把密钥，
+  所以软件路径根本没有能力做生物识别闸门。**认证绑定密钥（`USER_SECURE_ID`/`USER_AUTH_TYPE`）
+  一律转发真 TEE（fail-closed）**：宁可失去身份伪装，也不发出「带证词却不需要认证」的密钥。
+  这条已落到 `native/keymint_local.cpp` 的 `generateKey` / `importKey`（v5 实现，不再有
+  「带 challenge 的认证密钥走软件 TA」这个后门）。`auth_policy=accept|reject` 只在真 TEE 不可用时
+  作为降级预留，默认 `forward`。
 - `updateAad` 实现（会话内累积，`finish` 前有效；对每次 update 的 AAD 做长度校验）。
 - `chars_` 从进程内存迁到 **keyblob 后缀**（chars 段），`getKeyCharacteristics` 直接读 blob，keystore2
   重启不再 `KEY_NOT_FOUND`。

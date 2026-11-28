@@ -29,35 +29,42 @@ $out | Select-Object -Last 5
 if ($code -ne 0) { throw "install failed rc=$code" }
 
 if ($NoReboot) {
-    Write-Host "install: done (no reboot); 旧的 libkeylens.so 仍在 keystore2 里，重启才会换"
+    Write-Host "install: done (no reboot); the old libkeylens.so is still inside keystore2"
     exit 0
 }
 
-# 不重启的话，模块目录换了但 keystore2 里还映射着旧库 —— 必须重启才生效。
-$bootBefore = (adb shell "cat /proc/sys/kernel/random/boot_id" 2>$null | Out-String).Trim()
-Write-Host "install: rebooting"
+# Without a reboot the module tree changes but keystore2 still maps the old lib.
+# Two hard proofs a reboot happened: uptime reset, and .kl-keylens.so equals the module lib.
+# boot_id may read back stale right after an adb reconnect, so it is not used here.
+$upBefore = [int](((adb shell "cut -d. -f1 /proc/uptime" 2>$null) -join '').Trim())
+Write-Host "install: rebooting (uptime was ${upBefore}s)"
 adb reboot 2>&1 | Out-Null
-# adb reboot 是异步的：先等设备真的掉线，再等它重新上线并换过 boot_id，否则会拿上一轮的
-# boot_completed 直接放行（踩过一次：以为重启了，其实 lib_state 还是 stale）。
-$gone = $false
-for ($i = 0; $i -lt 60; $i++) {
-    Start-Sleep -Seconds 1
-    adb get-state 2>&1 | Out-Null
-    if ($LASTEXITCODE -ne 0) { $gone = $true; break }
-}
+$upNow = $upBefore
 $ok = $false
-for ($i = 0; $i -lt 120; $i++) {
-    Start-Sleep -Seconds 2
-    adb wait-for-device 2>&1 | Out-Null
-    $b = (adb shell getprop sys.boot_completed 2>$null)
-    if ("$b".Trim() -ne "1") { continue }
-    $bootNow = (adb shell "cat /proc/sys/kernel/random/boot_id" 2>$null | Out-String).Trim()
-    if ($bootNow -and $bootNow -ne $bootBefore) { $ok = $true; break }
+for ($i = 0; $i -lt 90; $i++) {
+    Start-Sleep -Seconds 3
+    $b = (adb shell getprop sys.boot_completed 2>$null) -join ''
+    if ($b.Trim() -ne "1") { continue }
+    $u = (adb shell "cut -d. -f1 /proc/uptime" 2>$null) -join ''
+    if ("$u".Trim() -notmatch '^\d+$') { continue }
+    $upNow = [int]"$u".Trim()
+    if ($upNow -lt $upBefore) { $ok = $true; break }
 }
-if (-not $ok) { throw "device did not reboot cleanly in 240s (gone=$gone)" }
+if (-not $ok) { throw "device did not reboot in 270s (uptime still ${upNow}s)" }
 adb root 2>&1 | Out-Null
-Start-Sleep -Seconds 3
-$st = adb shell "/data/adb/modules/keylens/bin/keylens-core status" 2>&1
-$st | Select-Object -Last 1
-if ("$st" -match '"lib_state":"stale"') { throw "boot completed but lib_state=stale（旧库没换掉）" }
-Write-Host "install: done and booted"
+Start-Sleep -Seconds 4
+$want = (adb shell "sha256sum /data/adb/modules/keylens/lib/libkeylens.so" 2>&1 | Out-String)
+$have = (adb shell "sha256sum /data/misc/keystore/.kl-keylens.so" 2>&1 | Out-String)
+if ($want -notmatch '([0-9a-f]{64})' -or $have -notmatch '([0-9a-f]{64})') {
+    throw "cannot hash libs after boot"
+}
+$wantSum = $Matches[1]
+if ($want -match '([0-9a-f]{64})') { $wantSum = $Matches[1] }
+$haveSum = $null
+if ($have -match '([0-9a-f]{64})') { $haveSum = $Matches[1] }
+if ($wantSum -ne $haveSum) {
+    throw "booted but active lib differs (module=$wantSum active=$haveSum)"
+}
+$st = (adb shell "/data/adb/modules/keylens/bin/keylens-core status" 2>&1 | Out-String)
+if ($st -notmatch '"injected":true') { throw "booted but keystore2 not injected" }
+Write-Host "install: done and booted (uptime ${upNow}s, lib $($haveSum.Substring(0,12)), injected)"
