@@ -21,13 +21,13 @@ v5 把命令层整个收进一个常驻核心里，运行时只剩一棵树：
 
 ```
 module/            运行时（唯一一棵树，就是刷进去的东西）
-  bin/keylens-core     Rust 核心：35 条命令 + 开机编排 + 路由判定
+  bin/keylens-core     Rust 核心：36 条命令 + 开机编排 + 路由判定
   bin/keylens-inject   ptrace 注入器
   bin/keylens-watch    servicemanager / 包变更常驻
   lib/ zygisk/ webroot/
 core/              Rust 核心源码（零依赖、musl 静态）
 native/            注入器、参考 KeyMint TA（keylens-km）、身份模块
-webui/             界面源码（原生 JS，产物内联进 webroot）
+native/webui/      界面源码（原生 JS，产物内联进 webroot）
 schema/paths.json  所有路径与状态键的唯一源（生成 Rust 常量与 C 头）
 tools/build.sh     唯一构建入口（WSL）
 ```
@@ -84,7 +84,7 @@ powershell -File tools/install-device.ps1
 
 - `docs/v5/ARCH.md`：v5 架构定稿（单树、契约、路由、构建、阶段）。
 - `docs/v5/survey-*.md`：重构前的现状盘点（native / cmd / webui / build）。
-- `docs/HANDOFF.md`：施工记录、实测量与已知缺口。
+- `docs/HANDOFF.md`：v3/v4 时期的施工记录，单树收口后不再更新（保留备查）。
 - `docs/OMK-PIF-GAP.md`：与 OMK + PIF 的功能差距及后续优先级。
 - `CHANGELOG.md`：逐版变更。
 - `tests/fixtures/`：真机采下来的 core JSON 与 v4 文本夹具，供兼容层自检。

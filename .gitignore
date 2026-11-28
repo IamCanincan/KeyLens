@@ -1,17 +1,14 @@
 # build output
 *.zip
 *.log
-webui/dist/
-module/webroot/icons/
-rust/target/
-module/bin/
-stage/
-native/out/
-core/target/
 dist/
 build/
+core/target/
+native/out/
 native/keylens-km/target/
 native/third_party/keymint/target/
+module/bin/
+module/webroot/icons/
 
 # local scratch
 _harness/
@@ -19,5 +16,5 @@ identities.json
 /test
 /*_2026-*.md
 
-# 构建产物：运行时树的 webroot 由 tools/build.sh 组装时写入
+# generated at install/build time (tools/build.sh copies the built webui in)
 module/webroot/index.html

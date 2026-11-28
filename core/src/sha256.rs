@@ -1,7 +1,7 @@
 //! SHA-256（零依赖，与 TA / shell 的派生结果必须逐字节一致）。
 //!
 //! 派生约定：`derive(seed, label) = hex(sha256(seed || label))`，与
-//! `native/automation/common.sh` 的 `kl_derive`、`native/keylens-km` 的 `derive` 同源。
+//! v4 时期 `common.sh`（已删）的 `kl_derive`、`native/keylens-km` 的 `derive` 同源。
 
 pub fn sha256(data: &[u8]) -> [u8; 32] {
     const K: [u32; 64] = [

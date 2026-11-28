@@ -17,6 +17,10 @@
 * **可重入锁**：写命令统一 flock；`KL_LOCK_HELD=1` 让子进程继承，避免自锁。
 * **构建单入口**：`tools/build.sh`（WSL）串起 schema 自检 → core → WebUI → 组装 → 结构校验
   → AArch64 ELF 断言 → 兼容层自检 → ZIP → sha256/update.json。
+* **遗留树收口**：删除 v3 的 `rust/`（6447 行命令层 + `parity.sh` + golden）与 `webui/`（旧前端）、
+  v4 的 `native/automation/`（861+526 行脚本）、`tests/` 下 61 套 v3 shell 套件与配套 node 闸、
+  `rust-build.yml` / `identity.yml` 两条 v3 workflow。测试只留 `tests/fixtures/`（真机夹具），
+  闸门统一为 `build.sh` 与 CI 的 `build_ci.yml`。
 
 #### 修复
 

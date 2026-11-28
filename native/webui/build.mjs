@@ -50,7 +50,7 @@ for (const [slot, text] of [['/*__TOKENS__*/', tokens], ['/*__APP_CSS__*/', appC
 if (html.includes('__TOKENS__') || html.includes('__APP_CSS__') || html.includes('__BUNDLE__')) die('产物里还有未替换的占位符');
 const kb = n => (n / 1024).toFixed(0) + ' KB';
 // 只写开发产物：运行时树里的 webroot/index.html 由 tools/build.sh 在组装 dist/module 时拷贝，
-// 别再往 v4 的 native/automation/webroot 里写一份（那里已经不是发布路径）。
+// 只写这一份：运行时树里的 webroot/index.html 由 tools/build.sh 在组装时拷贝。
 fs.mkdirSync(path.dirname(OUT_DEV), { recursive: true });
 fs.writeFileSync(OUT_DEV, html);
 console.log('已构建 ' + path.relative(repo, OUT_DEV) + '：' + kb(html.length));

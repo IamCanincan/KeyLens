@@ -1,6 +1,6 @@
 //! 状态文件读写：原子写、属主/权限/label、可重入库锁。
 //!
-//! 写盘顺序是踩坑换来的（见 `native/automation/common.sh` 2026-11-17 三红事故注释）：
+//! 写盘顺序是踩坑换来的（见 v4 `common.sh` 2026-11-17 三红事故注释，文件已随单树收口删除）：
 //! 同目录临时文件 → chmod → **chown** → rename → fsync(dir)。
 //! `chown` 必须在 `rename` 之前，否则 hook 只收到 `IN_ATTRIB` 而它监听的 `IN_MOVED_TO` 不会来。
 

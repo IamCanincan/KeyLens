@@ -31,11 +31,11 @@ native/
   keylens-km/           Rust TA（保留原 crate 名，C ABI 在 include/keylens_km.h）
   third_party/          keymint / boringssl / interfaces / frameworks-native / zygisk
   build/                NDK 构建脚本（原 native/build-*.sh）
-webui/                  前端源码 + build.mjs（原 native/webui 重写）
-schema/                 contract.json（命令注册表）、paths.json（路径/常量）、gen.mjs
-tools/                  build.mjs（唯一构建入口）与各闸
-tests/                  主机单元/集成套件 + 真机套件
-docs/                   HANDOFF.md（历史）→ v5/ARCH.md、v5/spec-*.md、v5/survey-*.md
+native/webui/           前端源码 + build.mjs（v4 界面迁入单树）
+schema/                 paths.json（路径/常量唯一源）+ tools/gen.mjs（生成 Rust 常量与 C 头）
+tools/                  build.sh（唯一构建入口）、build-native.sh、install-device.*、自检脚本
+tests/                  fixtures/（真机 JSON 与 v4 文本夹具）；单元与契约测试在 core/src 单测里
+docs/                   HANDOFF.md（v3/v4 历史，不再更新）→ v5/ARCH.md、v5/spec-*.md、v5/survey-*.md
 ```
 
 旧 `module/lib/*.sh`、`module/backends/`、`rust/src/read_cmds.rs` 的 v3 命令层全部删除；v3 里仍然
@@ -47,8 +47,8 @@ docs/                   HANDOFF.md（历史）→ v5/ARCH.md、v5/spec-*.md、v5
 schema/paths.json ──gen──▶ core/src/gen/paths.rs
                   ──gen──▶ native/keylens-km/include/keylens_paths.h
                   ──gen──▶ module/lib/paths.sh（仅供解释器脚本用，≤10 行）
-schema/contract.json ──gen─▶ core/src/gen/commands.rs（名称/参数/读写/输出 schema）
-                     ──gen─▶ docs/v5/COMMANDS.md、webui/src/contract.gen.js
+schema/contract.json ──▶ 已取消：注册表手写在 core/src/registry.rs，`keylens-core contract` 即导出
+                     ──单测对拍──▶ 界面调用名、EXPECT_API、KV_REQUIRED 三方一致
 ```
 
 依赖只能向下：`webui → contract.json → core`，`native ← paths.h`。
@@ -85,7 +85,7 @@ keybox-next、keybox-delete、boot-hash）、备份（backups、backup-create、
   `.kl-keylens.so`。
 - 写盘统一走 `write_atomic(path, bytes, owner, mode)`：同目录 tmp → chmod → **chown** → rename →
   fsync(dir)。顺序是踩坑换来的：`chown` 在 `rename` 前，否则 hook 收不到 `IN_MOVED_TO`（见
-  `native/automation/common.sh` 2026-11-17 三红事故注释）。
+  v4 的 `common.sh` 2026-11-17（文件已随单树收口删除） 三红事故注释）。
 - 锁：`/data/adb/keylens/.lock` 上的 `flock`，可重入（子进程继承 `KL_LOCK_HELD=1`）。所有写命令在锁内。
 
 ## 6. 启动编排
@@ -224,9 +224,10 @@ v5 判定顺序（`route.cpp`，纯函数，主机可单测）：
 | 项 | 状态 | 备注 |
 | --- | --- | --- |
 | P0 单树 + schema + 构建 | 完成 | `module/` 单树、`tools/build.sh` 一条命令出包、ZIP/ELF 校验 |
+| 遗留树收口 | 完成 | `rust/`、`webui/`、`native/automation/`、61 套 v3 套件、两条 v3 workflow 已删除；单树只剩 `module/ core/ native/ native/webui/ schema/ tools/ tests/fixtures/` |
 | P1 35 条命令 Rust 化 | 完成 | `cargo test` 34 项（含界面契约对拍）；`tools/compat-test.mjs` 14 读 + 8 写；真机 21 项体检 bad=0 |
 | 运行时接线 | 完成 | `boot early/late`、lib 同步、注入、watch 守护、固定目标自愈 |
-| 界面过渡 | 进行中 | `webui/src/compat.js` 把 JSON 翻成 v4 kv/TSV；`EXPECT_API=5`；写命令布尔已按 v4 发 0/1 |
+| 界面过渡 | 进行中 | `native/webui/src/compat.js` 把 JSON 翻成 v4 kv/TSV；`EXPECT_API=5`；写命令布尔已按 v4 发 0/1 |
 | 真机三绿 | 部分 | 开机选箱已自动切到 Google 根（`Key Attestation CA1`，selftest `google_root=yes / chain_certs=5`）；体检 bad=0；STRONG 实测待解锁跑 Play Integrity |
 | P2 原生深水区 | 进行中 | 已完成：认证绑定密钥 fail-closed、keybox 池去重/过期锁/摘要修错、看门狗自愈与 keystore2 重启重注入实测；待做：chars 持久化、多模块 GOT、HAL 版本门禁、AIDL relay |
 | P3 前端重写 | 待开 | 按页吃 JSON、去掉 compat |
