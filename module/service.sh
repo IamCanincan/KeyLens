@@ -26,7 +26,7 @@ while [ "$(getprop sys.boot_completed)" != "1" ] && [ "$i" -lt 180 ]; do
     i=$((i + 1))
 done
 
-"$CORE" boot late
+"$CORE" boot late >/dev/null 2>&1 || echo "core: boot late failed rc=$?"
 
 # 守护：keylens-watch 负责 servicemanager 事件触发的重注入；它退出或缺失时，
 # 循环用 boot late 兜底（幂等，且会重新同步库与名单）。
