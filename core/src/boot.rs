@@ -41,7 +41,7 @@ fn early(paths: &Paths) -> Result<()> {
         } else {
             paths.file(id)
         };
-        fs::create_dir_all(&p).map_err(|e| Error::Io(format!("建目录 {id}: {e}")))?;
+        state::ensure_dir_private(&p).map_err(|e| Error::Io(format!("建目录 {id}: {e}")))?;
     }
     ensure_seed(paths)?;
     if !paths.file("props_off").exists() {
@@ -60,6 +60,15 @@ fn early(paths: &Paths) -> Result<()> {
 
 fn late(paths: &Paths) -> Result<()> {
     log(paths, "boot late start")?;
+    // 热更新（不重启）时也走这里，顺手把目录权限收一遍：旧版本留下的 0777 会被 audit 抓到。
+    for id in ["pool_dir", "backups_dir", "home"] {
+        let p = if id == "home" {
+            paths.home.clone()
+        } else {
+            paths.file(id)
+        };
+        state::ensure_dir_private(&p).map_err(|e| Error::Io(format!("建目录 {id}: {e}")))?;
+    }
     seed_identity(paths)?;
     identity::write_hal_info(paths)?;
     let pruned = keybox::prune(paths);

@@ -66,7 +66,16 @@ using ServiceFn = AIBinder* (*)(const char*);
 ServiceFn g_real_get_service = nullptr;
 ServiceFn g_real_wait_for_service = nullptr;
 void* g_ta = nullptr;
+std::mutex g_ta_mu;
 thread_local bool g_forwarding = false;
+
+// 没有 keybox 时 hook 也要装上：先只装 GOT 补丁和监听，等 keybox 落盘再建 TA。
+// 否则「先装模块、后导入 keybox」会永远起不来（entry 因缺 keybox 返回 false，
+// 监听线程没起，keybox-save 等不到 hook 回写 not_after）。
+void* Ta() {
+  std::lock_guard<std::mutex> lk(g_ta_mu);
+  return g_ta;
+}
 
 std::mutex g_targets_mu;
 std::set<uid_t> g_targets;
@@ -105,7 +114,7 @@ AIBinder* LocalFor(AIBinder* proxy) {
   if (it != g_local_binders.end()) {
     return it->second;
   }
-  auto local = keylens::NewLocalDevice(proxy, g_ta);
+  auto local = keylens::NewLocalDevice(proxy, Ta());
   if (!local) {
     g_locals[proxy] = nullptr;
     g_local_binders[proxy] = nullptr;
@@ -382,6 +391,7 @@ static int64_t NowSeconds() {
 }
 
 extern "C" bool keylens_is_target(uid_t uid) {
+  if (!Ta()) return false;
   // 目标名单由 keystore 目录的 inotify 推送；只有监听不可用时才退回
   // 每 2 秒 stat 一次的兜底，避免每次 KeyMint 调用都碰文件系统。
   if (!g_targets_evented.load(std::memory_order_relaxed)) {
@@ -418,10 +428,27 @@ static void ReloadKeybox() {
     LOGE("keybox reload: cannot read %s", kKeyboxPath);
     return;
   }
-  int rc = kl_km_reload(g_ta, reinterpret_cast<const uint8_t*>(keybox.data()), keybox.size());
-  int64_t not_after = kl_km_not_after(g_ta);
-  int32_t attest_version = kl_km_attest_version(g_ta);
-  int32_t attest_ids = kl_km_attest_ids(g_ta);
+  void* ta = Ta();
+  if (!ta) {
+    void* created = kl_km_new(reinterpret_cast<const uint8_t*>(keybox.data()), keybox.size());
+    if (!created) {
+      LOGE("software KeyMint init failed on keybox arrival");
+      return;
+    }
+    {
+      std::lock_guard<std::mutex> lk(g_ta_mu);
+      g_ta = created;
+    }
+    ta = created;
+    WriteStatus(kl_km_not_after(ta), kl_km_attest_version(ta), kl_km_attest_ids(ta));
+    LOGI("ta created on keybox arrival not_after=%lld",
+         static_cast<long long>(kl_km_not_after(ta)));
+    return;
+  }
+  int rc = kl_km_reload(ta, reinterpret_cast<const uint8_t*>(keybox.data()), keybox.size());
+  int64_t not_after = kl_km_not_after(ta);
+  int32_t attest_version = kl_km_attest_version(ta);
+  int32_t attest_ids = kl_km_attest_ids(ta);
   LOGI("ta reload rc=%d not_after=%lld attest_version=%d attest_ids=%d", rc,
        static_cast<long long>(not_after), attest_version, attest_ids);
   if (rc == 0) WriteStatus(not_after, attest_version, attest_ids);
@@ -494,16 +521,16 @@ extern "C" __attribute__((visibility("default"))) bool entry(void*) {
   if (g_real_transact) return true;
 
   std::string keybox;
-  if (!ReadFile(kKeyboxPath, &keybox)) {
-    LOGE("no keybox at %s; hook stays inactive", kKeyboxPath);
-    return false;
+  if (ReadFile(kKeyboxPath, &keybox)) {
+    g_ta = kl_km_new(reinterpret_cast<const uint8_t*>(keybox.data()), keybox.size());
+    if (!g_ta) {
+      LOGE("software KeyMint init failed");
+      return false;
+    }
+    WriteStatus(kl_km_not_after(g_ta), kl_km_attest_version(g_ta), kl_km_attest_ids(g_ta));
+  } else {
+    LOGW("no keybox yet at %s; hook installed, routing off until one arrives", kKeyboxPath);
   }
-  g_ta = kl_km_new(reinterpret_cast<const uint8_t*>(keybox.data()), keybox.size());
-  if (!g_ta) {
-    LOGE("software KeyMint init failed");
-    return false;
-  }
-  WriteStatus(kl_km_not_after(g_ta), kl_km_attest_version(g_ta), kl_km_attest_ids(g_ta));
   LoadTargets();
   {
     struct stat st {};

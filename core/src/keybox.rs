@@ -224,7 +224,7 @@ pub fn save(paths: &Paths, raw_b64: &str, name_hint: Option<&str>) -> Result<J> 
             return Err(Error::Usage(format!("keybox 缺少 {tag}")));
         }
     }
-    fs::create_dir_all(dir(paths)).map_err(|e| Error::io("建池目录", e))?;
+    state::ensure_dir_private(&dir(paths)).map_err(|e| Error::io("建池目录", e))?;
     let sha = sha256::digest_hex(&decoded);
     // 同一份内容重复导入时复用旧条目：再写一份新文件会留下「内容等于 active、删不掉」的重复项。
     let existing = pool(paths).into_iter().find(|e| e.sha == sha);

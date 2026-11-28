@@ -48,6 +48,21 @@ pub fn kv_text(pairs: &[(&str, &str)]) -> String {
 }
 
 /// 原子写：临时文件在同目录，保证 rename 不跨挂载点。
+/// 建目录并收紧到 0700：核心进程的 umask 是 0，`create_dir_all` 会留下 0777，
+/// 模块自己的目录（池、备份）没有理由让同组/其他应用列出来。
+pub fn ensure_dir_private(path: &Path) -> io::Result<()> {
+    fs::create_dir_all(path)?;
+    let mut perm = fs::metadata(path)?.permissions();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        perm.set_mode(0o700);
+    }
+    #[cfg(not(unix))]
+    perm.set_readonly(false);
+    fs::set_permissions(path, perm)
+}
+
 pub fn write_atomic(path: &Path, bytes: &[u8], owner: &str, mode: u32, label: Option<&str>) -> io::Result<()> {
     let parent = path
         .parent()

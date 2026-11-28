@@ -84,7 +84,7 @@ fn create(args: &Args, paths: &Paths) -> Result<J> {
     if target.exists() {
         return Err(Error::Usage(format!("备份已存在：{name}")));
     }
-    fs::create_dir_all(&target).map_err(|e| Error::io("建备份目录", e))?;
+    state::ensure_dir_private(&target).map_err(|e| Error::io("建备份目录", e))?;
     let mut copied = 0u32;
     for id in SNAP {
         let src = paths.file(id);
