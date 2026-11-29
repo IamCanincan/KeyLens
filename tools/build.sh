@@ -105,6 +105,9 @@ else
     echo "   跳过渲染自检（没有 tests/fixtures/corejson）"
 fi
 
+echo "== 文档路径自检"
+"$NODE" tools/doc-check.mjs || { echo "build: README/docs 引用了不存在的文件" >&2; exit 1; }
+
 echo "== 吊销名单自检"
 HOST_BIN=core/target/release/keylens-core
 cargo build --release --manifest-path core/Cargo.toml >/dev/null 2>&1 || true

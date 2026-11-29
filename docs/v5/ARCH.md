@@ -68,7 +68,7 @@ schema/contract.json ──▶ 已取消：注册表手写在 core/src/registry.
   WebUI 启动时校验 `api` 并据此渲染；缺字段即报错，不再靠 `KV_REQUIRED` 手写表。
 - 参数只允许 `k=v` 形式（位置参数只保留 `contract`、`doctor` 这类无参命令），值里含空格的用 JSON 字符串。
 
-命令清单以 `schema/contract.json` 为准，分八组：状态/诊断（status、env、doctor、log、attest-log）、
+命令清单以 `keylens-core contract` 为准（注册表手写在 `core/src/registry.rs`），分八组：状态/诊断（status、env、doctor、log、attest-log）、
 名单（targets、target-meta、apps、icons、restore-apps、remove-apps）、身份（identity、identity-save、
 props、props-apply、props-on、props-off）、keybox（keybox-pool、keybox-save、keybox-read、keybox-use、
 keybox-next、keybox-delete、boot-hash）、备份（backups、backup-create、backup-restore、backup-delete）、
@@ -114,7 +114,7 @@ shell 只保留「时序 + 外部程序」这两件事，业务逻辑全在 core
 是否只有属主可访问、属主是否 root/keystore，以及 `getprop` 里有没有指向本模块的属性；
 `verify-device.ps1` 把它当硬断言（真机上靠它抓出 `expired/` 0777、`.lock` 0666 两处暴露）。
 
-> **否决记录（2026-11-28）**：曾实现过 `core.sock` 常驻守护（socket + 线程池 + 单行协议，`tools/dev-daemon.sh` 台架覆盖「走 socket 与就地执行逐字节相同」）。真机实测**没有收益**：`status` 30–36ms（守护）vs 25–44ms（就地），六条命令序列 72–75ms vs 72–86ms——Android 上 fork+exec 只要几毫秒，开销在文件读取与 `selftest` 子进程，不在进程启动。为不为 0 收益增加一个 root 属主的 socket 与「升级后旧二进制继续服务」的风险，已整棵回退。若将来有真正的共享状态（缓存、事件推送）再做。
+> **否决记录（2026-11-28）**：曾实现过 `core.sock` 常驻守护（socket + 线程池 + 单行协议，台架脚本覆盖「走 socket 与就地执行逐字节相同」，脚本已随回退删除）。真机实测**没有收益**：`status` 30–36ms（守护）vs 25–44ms（就地），六条命令序列 72–75ms vs 72–86ms——Android 上 fork+exec 只要几毫秒，开销在文件读取与 `selftest` 子进程，不在进程启动。为不为 0 收益增加一个 root 属主的 socket 与「升级后旧二进制继续服务」的风险，已整棵回退。若将来有真正的共享状态（缓存、事件推送）再做。
 
 > **否决记录（2026-11-28，memfd 无落盘注入）**：原计划让 keystore2 自己 `memfd_create("keylens-lib")`
 > 并把库写进匿名文件，再 `android_dlopen_ext(ANDROID_DLEXT_USE_LIBRARY_FD)`，这样磁盘上没有副本、
@@ -210,35 +210,46 @@ v5 判定顺序（`route.cpp`，纯函数，主机可单测）：
 
 ## 10. 构建与发布
 
-- 唯一入口：`node tools/build.mjs [--release]`，步骤：schema 生成自检 → Rust core（musl，静态）→
-  WebUI → native（WSL/NDK，见下）→ 组装 `dist/module/` → `dist/KeyLens-vX.zip` → 结构校验 →
-  `sha256` → `dist/update.candidate.json` 片段。
-- native 交叉编译在 WSL 里跑（Windows 无链接器），脚本固定 `NDK=/opt/android-ndk`、不用 `/home/Can`
-  绝对路径；core 用 `aarch64-unknown-linux-musl` 静态链接（真机已验证可用）。
-- CI：`build.yml` = 主机测试 + schema/contract 闸 + Rust 单测；`release.yml` = ubuntu 容器（NDK r27 +
-  rust targets）跑 `tools/build.mjs --release`，上传 ZIP 与 sha256。删除 v3-only 的打包 job 与
-  `module-bin`/`rust-golden` 的静默 skip（缺前置物即失败）。
-- 版本单源：`module/module.prop` 的 `version`/`versionCode`，构建时注入 ZIP 内 `module.prop`，同时生成
-  `update.json`；`doc-consistency` 校验 README/CHANGELOG/update.json 三处一致。
+- 唯一入口：`sh tools/build.sh`（Windows 上自动进 WSL：`wsl -d Debian --cd <repo> -- sh tools/build.sh`）。
+  步骤：`tools/gen.mjs --check`（schema 自检）→ Rust core（`aarch64-unknown-linux-musl` 静态，`rust-lld` 自链接）
+  → core 单测（含界面契约对拍、`check-robust.sh`）→ WebUI（`tools/webui-build.mjs`）→ native 层
+  （`tools/build-native.sh`；`KL_SKIP_NATIVE=1` 沿用旧产物）→ 组装 `dist/module/` → 结构校验 +
+  AArch64 ELF 断言 + CRLF 守卫 + ZIP 权限回读 → `dist/KeyLens-vX.zip` → `sha256sum.txt` +
+  `dist/update.candidate.json`。同一提交两次构建的 ZIP sha256 相同。
+- native 交叉编译在 WSL 里跑（Windows 无链接器）：`NDK_HOME`/`ANDROID_NDK_HOME`/`ANDROID_NDK_ROOT`
+  三选一（默认 `/opt/android-ndk/android-ndk-r27d`）；`keylens-watch` 需要真机 `libbinder_ndk.so`、
+  `keylens-km-selftest` 需要 aarch64 `libcrypto.so`，用 `sh tools/pull-device-libs.sh` 拉到
+  `native/out/device-libs/` 后自动使用，缺哪个就明确跳过哪个。
+- 发布：`tools/release.ps1` 默认**只构建**；`-Install` 才热装（不再默认重启设备），
+  `-ThreeGreen` 需要 `-Install` 且不跳验收。`module/module.prop` 是版本单源；
+  公开更新链（根 `update.json`）目前固定指 v3.0.7，v5 只产 `dist/update.candidate.json`，
+  由维护者决定何时切换。
+- CI：`.github/workflows/build_ci.yml` 两条 job——`v5 checks`（gen --check、`cargo test`、
+  脚本语法、WebUI 构建与 `--check`、`ui-render`）与 `native`（NDK r27 + `cargo-ndk`，编 km/hook/inject/identity）。
 
 ## 11. 测试
 
 | 层 | 位置 | 内容 | 门槛 |
 | --- | --- | --- | --- |
-| 单元 | `core/src/**/tests` | 路由判定、keyblob v2、CBOR、keybox 解析、DER ROT、命令 schema | `cargo test` 全绿 |
-| 集成 | `tests/core/*.sh` | 沙箱根（`KEYLENS_HOME`/`KEYLENS_KS` 指向临时目录）跑每条命令，断言 JSON 形状 | 每条命令至少 1 正例 1 反例 |
-| 契约 | `tests/contract` | `contract.json` ↔ core 输出 ↔ WebUI 消费字段三方一致 | 不一致即失败 |
-| 证词 | `native/keylens-km` selftest | 链 5 张、根 CN、leaf_days、attest-ids 正反例 | 真机 + 主机各一次 |
-| 真机 | `tests/device/*.sh` | 注入、名单、keybox 热换、体检、三绿 | 10 套，CI skip、发布前手跑 |
-| 结构 | `tools/check-*.mjs` | ZIP 条目/权限/重名、doc 一致性、无 v3 残留 | 全绿 |
+| 单元 | `core/src/**` 的 `#[cfg(test)]` | 命令 schema、paths、JSON、X.509/ROT、keybox 池、update 渠道、`packages.list`/`getprop` 解析、界面契约对拍 | `cargo test` 60 项全绿 |
+| 界面 | `tools/ui-render.mjs` | 最小 DOM 影子 + 真机夹具渲染每个页面并断言关键文字 | 35 项全过 |
+| 健壮性 | `tools/check-robust.sh` | 坏 targets/identity/keybox/manifest/日志、只读 HOME 下 19 条命令不许 panic | 全部 rc 0..3 + 单行 JSON |
+| 吊销 | `tools/check-revoke.sh` | 自签 keybox 池 + 假吊销名单，命中即隔离、缓存新鲜不联网、生效项只标不挪 | 全绿 |
+| TA | `tools/check-km-tests.sh` | `native/keylens-km` 交叉编译单测（需 aarch64 libcrypto，缺则跳过） | 全绿 |
+| 真机 | `tools/verify-device.ps1` | 27 项：权限、契约、注入、库、体检、keybox 链、出证日志、hook 门禁、audit、pi、rkp、shim、退出码 | `fail=0` |
+| 三绿 | `node tools/pi-play.mjs` | Play 商店 → 头像 → 设置 → 常规 → 开发者选项 → 检查完整性，读 `Labels:` | 三项全亮 |
+| 文档 | `tools/doc-check.mjs` | README 与 `docs/v5` 现状文档里反引号引用的工作区路径都必须存在 | 全绿 |
 
-## 12. 迁移与回滚
+## 12. 回滚
 
-阶段化，每阶段结束都必须「61 套旧闸仍在跑（未删的）+ 新闸绿 + 真机可装」：
-
-- **P0 基础**（本次）：单树合并、schema、core 骨架（contract + status/env）、webui.sh 三行壳、
-  `tools/build.mjs` 出包、CI 改造。旧命令暂由 `lib/legacy.sh` 兜底，`--strict` 构建下禁用它。
-- **P1 核心**：35 条命令全部 Rust 化，删除 legacy 兜底与 v3 命令层；集成套件补齐。
+- 代码：v5 的每个阶段都是独立提交，`git revert`/`git checkout` 到任一提交即可；
+  v4 工作树快照在 `e3cb215`，v3 发布树在 `ad7ee62`（`module/` 即当时那棵）。
+- 公开更新链：根 `update.json` 固定指 v3.0.7，所以即使 v5 出问题，存量用户也不会被推上来；
+  需要回退时把该文件指回目标 release 即可。
+- 设备侧：`tools/install-device.ps1` 是热更新（只重启 keystore2，不整机重启）；
+  真要整机重启用 `-Reboot`（改 `post-fs-data.sh`/`sepolicy.rule` 时才需要）。
+- 数据：`module/uninstall.sh` 删 `.kl-*`、日志与缓存，保留 `/data/adb/keylens/`（身份、keybox 池、备份、名单），
+  所以卸载重装不会丢用户配置。
 - **P2 原生**：路由/生命周期/chars/版本门禁；真机装一次，跑体检 + 三绿。
 - **P3 前端**：按页重写，contract 驱动。
 - **P4 收口**：文档、CHANGELOG、发布、边界说明；全量真机验收。
