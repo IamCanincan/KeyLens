@@ -16,6 +16,7 @@
 #define KL_FILE_LOG KL_ROOT_HOME "/keylens.log"
 #define KL_FILE_ENV_CACHE KL_ROOT_HOME "/env.cache"
 #define KL_FILE_SELFTEST_CACHE KL_ROOT_HOME "/selftest.cache"
+#define KL_FILE_KEYBOX_MAP KL_ROOT_HOME "/keybox-map"
 #define KL_FILE_PROPS_CACHE KL_ROOT_HOME "/props.cache"
 #define KL_FILE_LIB_LOADED KL_ROOT_HOME "/lib-loaded"
 #define KL_FILE_BOOT_CACHE KL_ROOT_HOME "/boot.cache"

@@ -28,6 +28,9 @@
 
 #include <cstdio>
 #include <cstring>
+#include <cstdio>
+#include <fstream>
+#include <iterator>
 #include <ctime>
 #include <map>
 #include <memory>
@@ -448,10 +451,67 @@ class KlOperation : public BnKeyMintOperation {
   bool done_ = false;
 };
 
+// 按 uid 选 keybox：`/data/adb/keylens/keybox-map` 每行 `<uid>\t<池内文件名>`。
+// 命中且与当前 TA 用的箱子不同，就按池文件重开一个 TA（keyblob 与 KEK/KAK 都来自 seed，
+// 换箱只换签名链，不动已存在的密钥）。文件不改就只 stat 一次。
+constexpr const char* kKeyboxMap = "/data/adb/keylens/keybox-map";
+constexpr const char* kKeyboxPool = "/data/adb/keylens/keyboxes";
+
+std::mutex g_map_mu;
+time_t g_map_mtime = 0;
+std::map<int32_t, std::string> g_map;
+
+std::map<int32_t, std::string> KeyboxMap() {
+  std::lock_guard<std::mutex> lock(g_map_mu);
+  struct stat st {};
+  if (stat(kKeyboxMap, &st) != 0 || st.st_mtime == g_map_mtime) return g_map;
+  g_map.clear();
+  std::ifstream in(kKeyboxMap);
+  std::string line;
+  while (std::getline(in, line)) {
+    const size_t tab = line.find('\t');
+    if (tab == std::string::npos) continue;
+    const int32_t uid = atoi(line.substr(0, tab).c_str());
+    std::string name = line.substr(tab + 1);
+    while (!name.empty() && (name.back() == '\r' || name.back() == ' ')) name.pop_back();
+    if (uid >= 0 && !name.empty()) g_map[uid] = name;
+  }
+  g_map_mtime = st.st_mtime;
+  return g_map;
+}
+
 class KlDevice : public BnKeyMintDevice {
  public:
   KlDevice(std::shared_ptr<IKeyMintDevice> real, void* ta)
-      : real_(std::move(real)), ta_(ta) {}
+      : real_(std::move(real)), ta_(ta), default_ta_(ta) {}
+
+  /// 按调用 uid 的绑定切 TA；没有绑定就回默认（当前生效 keybox）。
+  void* ta_for_call() {
+    std::lock_guard<std::mutex> lock(ta_mu_);
+    const auto map = KeyboxMap();
+    const int32_t uid = AIBinder_getCallingUid();
+    auto it = map.find(uid);
+    const std::string want = it == map.end() ? std::string() : it->second;
+    if (want == bound_) return ta_;
+    void* next = default_ta_;
+    if (!want.empty()) {
+      const std::string path = std::string(kKeyboxPool) + "/.kl-keybox-" + want;
+      std::ifstream in(path, std::ios::binary);
+      std::string bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+      if (!bytes.empty()) {
+        void* fresh = kl_km_new(reinterpret_cast<const uint8_t*>(bytes.data()), bytes.size());
+        if (fresh) {
+          if (alt_) kl_km_free(alt_);
+          alt_ = fresh;
+          next = fresh;
+          LOGI("keybox: uid=%d -> %s", uid, want.c_str());
+        }
+      }
+    }
+    bound_ = want;
+    ta_ = next;
+    return ta_;
+  }
 
   ndk::ScopedAStatus getHardwareInfo(KeyMintHardwareInfo* out) override {
     if (!real_) return ErrorStatus(3);
@@ -475,6 +535,7 @@ class KlDevice : public BnKeyMintDevice {
       const std::optional<AttestationKey>& attestationKey,
       KeyCreationResult* out) override {
     if (out == nullptr) return ErrorStatus(3);
+    ta_ = ta_for_call();
     auto has = [&](Tag tag) {
       for (const auto& p : keyParams) {
         if (p.tag == tag) return true;
@@ -514,6 +575,7 @@ class KlDevice : public BnKeyMintDevice {
       const std::vector<uint8_t>& keyData,
       const std::optional<AttestationKey>& attestationKey,
       KeyCreationResult* out) override {
+    ta_ = ta_for_call();
     if (out == nullptr) return ErrorStatus(3);
     // 认证绑定密钥同理：软件路径没有 authToken 校验能力，一律交给真 TEE。
     bool user_auth = false;
@@ -573,6 +635,7 @@ class KlDevice : public BnKeyMintDevice {
   ndk::ScopedAStatus upgradeKey(const std::vector<uint8_t>& keyBlobToUpgrade,
                                 const std::vector<KeyParameter>& upgradeParams,
                                 std::vector<uint8_t>* out) override {
+    ta_ = ta_for_call();
     if (out == nullptr) return ErrorStatus(3);
     if (kl_km_is_ours(keyBlobToUpgrade.data(), keyBlobToUpgrade.size())) {
       FfiParams ffi;
@@ -593,6 +656,7 @@ class KlDevice : public BnKeyMintDevice {
   }
 
   ndk::ScopedAStatus deleteKey(const std::vector<uint8_t>& keyBlob) override {
+    ta_ = ta_for_call();
     if (kl_km_is_ours(keyBlob.data(), keyBlob.size())) {
       int rc = kl_km_delete_key(ta_, keyBlob.data(), keyBlob.size());
       if (rc != 0) return ErrorStatus(rc);
@@ -619,6 +683,7 @@ class KlDevice : public BnKeyMintDevice {
       KeyPurpose purpose, const std::vector<uint8_t>& keyBlob,
       const std::vector<KeyParameter>& params,
       const std::optional<HardwareAuthToken>& authToken, BeginResult* out) override {
+    ta_ = ta_for_call();
     if (out == nullptr) return ErrorStatus(3);
     if (kl_km_is_ours(keyBlob.data(), keyBlob.size())) {
       FfiParams ffi;
@@ -667,6 +732,7 @@ class KlDevice : public BnKeyMintDevice {
       const std::vector<uint8_t>& keyBlob, const std::vector<uint8_t>& appId,
       const std::vector<uint8_t>& appData,
       std::vector<KeyCharacteristics>* out) override {
+    ta_ = ta_for_call();
     if (out == nullptr) return ErrorStatus(3);
     if (kl_km_is_ours(keyBlob.data(), keyBlob.size())) {
       std::vector<KeyCharacteristics> cached;
@@ -743,6 +809,10 @@ class KlDevice : public BnKeyMintDevice {
 
   std::shared_ptr<IKeyMintDevice> real_;
   void* ta_;
+  void* default_ta_;
+  void* alt_ = nullptr;
+  std::string bound_;
+  std::mutex ta_mu_;
   std::mutex chars_mu_;
   std::map<std::string, std::vector<KeyCharacteristics>> chars_;
 };

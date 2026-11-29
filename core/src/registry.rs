@@ -60,6 +60,8 @@ pub const COMMANDS: &[Cmd] = &[
     Cmd { name: "keybox-use", group: "keybox", summary: "切换到指定 keybox 并热换（过期的需 force=1）", args: &[arg("name", true, "池内名字"), arg("force", false, "允许启用已过期的 keybox")], writes: &["keybox", "pool_dir"], page: "keybox" },
     Cmd { name: "keybox-next", group: "keybox", summary: "启用下一份可用 keybox", args: &[], writes: &["keybox", "pool_dir"], page: "keybox" },
     Cmd { name: "keybox-delete", group: "keybox", summary: "从池里删除一份 keybox", args: &[arg("name", true, "池内名字")], writes: &["pool_dir"], page: "keybox" },
+    Cmd { name: "keybox-bind", group: "keybox", summary: "给某个 uid 绑定池里的 keybox（按应用用不同箱子）", args: &[arg("uid", true, "应用 uid"), arg("name", false, "池内文件名；省略=解除绑定")], writes: &["keybox_map"], page: "evidence" },
+    Cmd { name: "keybox-bind-list", group: "keybox", summary: "看当前的按应用 keybox 绑定", args: &[], writes: &[], page: "evidence" },
     Cmd { name: "keybox-verify", group: "keybox", summary: "体检一份 keybox 的证书链（根是否 Google）", args: &[arg("name", false, "池内名字，缺省为当前生效")], writes: &[], page: "keybox" },
     Cmd { name: "keybox-prune", group: "keybox", summary: "把池里已过期的条目挪进 expired/", args: &[], writes: &["pool_dir"], page: "keybox" },
     Cmd { name: "keybox-fetch", group: "keybox", summary: "从 keybox.sources（或 url=）拉候选，验过 Google 链才入库", args: &[arg("url", false, "单个候选链接，缺省读 keybox.sources")], writes: &["pool_dir"], page: "keybox" },
@@ -107,7 +109,7 @@ mod tests {
             assert!(seen.insert(c.name), "重复命令 {}", c.name);
             assert!(!c.summary.is_empty());
         }
-        assert_eq!(COMMANDS.len(), 49, "???? 49 ?");
+        assert_eq!(COMMANDS.len(), 51, "???? 49 ?");
     }
 
     #[test]

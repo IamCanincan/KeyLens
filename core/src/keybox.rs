@@ -719,6 +719,80 @@ pub fn delete(paths: &Paths, name: &str) -> Result<J> {
     Ok(d)
 }
 
+/// 按应用绑定 keybox：`keybox-map` 每行 `<uid>\t<池内文件名>`。
+/// 身份层/TA 不读这个文件，只有 hook 读；这里只负责维护。
+pub fn bind(paths: &Paths, uid: i64, name: Option<&str>) -> Result<J> {
+    if uid < 0 {
+        return Err(Error::Usage("uid 不能是负数".into()));
+    }
+    let path = paths.ks.join(".kl-keybox-map");
+    let old = state::read_text(&path).unwrap_or_default();
+    let mut kept: Vec<(i64, String)> = Vec::new();
+    for line in old.lines() {
+        let Some((u, n)) = line.split_once('\t') else {
+            continue;
+        };
+        let Ok(u) = u.trim().parse::<i64>() else {
+            continue;
+        };
+        if u != uid {
+            kept.push((u, n.trim().to_string()));
+        }
+    }
+    if let Some(name) = name {
+        if name.is_empty() {
+            return Err(Error::Usage("name 不能为空".into()));
+        }
+        if !paths.file("pool_dir").join(name).exists() {
+            return Err(Error::NotFound(format!("池里没有 {name}")));
+        }
+        stage_keybox(paths, name)?;
+        kept.push((uid, name.to_string()));
+    }
+    kept.sort_by_key(|(u, _)| *u);
+    let body: String = kept.iter().map(|(u, n)| format!("{u}\t{n}\n")).collect();
+    state::write_atomic(&path, body.as_bytes(), "keystore:keystore", 0o600, Some("keystore_data_file"))
+        .map_err(|e| Error::io("写 keybox-map", e))?;
+    let mut out = J::obj();
+    out.boolean("saved", true).int("uid", uid);
+    if let Some(name) = name {
+        out.str("name", name);
+    }
+    out.uint("bound", kept.len() as u64);
+    Ok(out)
+}
+
+/// hook ? keystore2 ???????? /data/adb????? XML ???????????
+fn stage_keybox(paths: &Paths, name: &str) -> Result<()> {
+    let src = paths.file("pool_dir").join(name);
+    let bytes = std::fs::read(&src).map_err(|e| Error::io(format!("???? {name}"), e))?;
+    let dst = paths
+        .ks
+        .join(format!(".kl-keybox-{name}"));
+    state::write_atomic(&dst, &bytes, "keystore:keystore", 0o600, Some("keystore_data_file"))
+        .map_err(|e| Error::io("? keybox ??", e))?;
+    Ok(())
+}
+
+pub fn bind_list(paths: &Paths) -> Result<J> {
+    let path = paths.ks.join(".kl-keybox-map");
+    let text = state::read_text(&path).unwrap_or_default();
+    let mut out = J::obj();
+    out.uint("count", text.lines().count() as u64);
+    out.arr_with("binds", |arr| {
+        for line in text.lines() {
+            let Some((u, n)) = line.split_once('\t') else {
+                continue;
+            };
+            let mut o = J::obj();
+            o.int("uid", u.trim().parse::<i64>().unwrap_or(0))
+                .str("name", n.trim());
+            arr.push_raw(&o.finish());
+        }
+    });
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
