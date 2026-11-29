@@ -74,17 +74,21 @@ fn keystore_files(paths: &Paths, out: &mut Vec<(String, String)>, checked: &mut 
 }
 
 fn leaked_props() -> Vec<String> {
-    let Ok(out) = Command::new("/system/bin/getprop").output() else {
+    // 走进程内那张属性表（一次 getprop 全量 dump，与 props 页共用），不再单独 fork。
+    let Some(table) = crate::sys::props_table() else {
         return Vec::new();
     };
-    let text = String::from_utf8_lossy(&out.stdout).to_string();
-    text.lines()
-        .filter(|line| {
-            let l = line.to_ascii_lowercase();
-            l.contains("keylens") || l.contains("keymint_local") || l.contains("kl-keybox")
+    let mut leaks: Vec<String> = table
+        .iter()
+        .filter(|(k, v)| {
+            let key = k.to_ascii_lowercase();
+            let val = v.to_ascii_lowercase();
+            key.contains("keylens") || val.contains("keylens")
         })
-        .map(|line| line.trim().to_string())
-        .collect()
+        .map(|(k, v)| format!("{k}={v}"))
+        .collect();
+    leaks.sort();
+    leaks
 }
 
 pub fn run(paths: &Paths, _args: &Args) -> Result<J> {

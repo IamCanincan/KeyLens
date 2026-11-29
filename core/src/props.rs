@@ -185,6 +185,13 @@ pub fn invalidate(paths: &Paths) {
     let _ = std::fs::remove_file(paths.file("props_cache"));
 }
 
+/// 现算一次并写回缓存：体检在缓存过期时用它，免得下一次体检又 fork 一遍 getprop。
+pub fn refresh_cache(paths: &Paths) -> usize {
+    let mismatch = rows(paths).iter().filter(|r| r.status() != "ok").count();
+    write_cache(paths, mismatch);
+    mismatch
+}
+
 /// props-on / props-off：只动开关文件，真正的应用在下次 props-apply 或开机。
 pub fn set_masking(paths: &Paths, on: bool) -> Result<J> {
     let flag = paths.file("props_off");

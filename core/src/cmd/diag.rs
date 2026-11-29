@@ -418,14 +418,11 @@ fn doctor(paths: &Paths) -> Result<J> {
     } else {
         rows.push(Row::ok("目标名单", format!("{n} 个包")));
     }
-    // 15 属性（优先读开机/应用时留下的缓存，省掉每次体检 fork 一次 getprop）
+    // 15 属性（优先读开机/应用时留下的缓存；缓存过期就现查一次并回写，免得下次又 fork getprop）
     const PROPS_CACHE_MAX_AGE_MS: i64 = 15 * 60 * 1000;
     let stale = match crate::props::cached_mismatch(paths, PROPS_CACHE_MAX_AGE_MS) {
         Some(n) => n,
-        None => props::rows(paths)
-            .iter()
-            .filter(|r| r.status() != "ok")
-            .count(),
+        None => crate::props::refresh_cache(paths),
     };
     if stale == 0 {
         rows.push(Row::ok("属性", format!("{} 项与期望一致", props::expected(paths).len())));
