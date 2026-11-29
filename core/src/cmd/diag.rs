@@ -398,7 +398,7 @@ fn doctor(paths: &Paths) -> Result<J> {
                 rows.push(Row::warn(
                     "旧链",
                     format!("{stale} 个应用只有换 keybox 前的出证"),
-                    "旧别名可能仍带旧链；重装该应用或清其数据可重建",
+                    "旧别名可能仍带旧链；可用 keylens-core keys uid=<uid> 重签（或重装该应用）",
                 ));
             } else {
                 rows.push(Row::ok("旧链", "没有换 keybox 前的残留"));

@@ -59,8 +59,15 @@ cp -f module/module.prop module/customize.sh module/post-fs-data.sh module/servi
       module/THIRD_PARTY_NOTICES.md "$MOD/"
 cp -rf module/META-INF "$MOD/"
 cp -f "$CORE" "$MOD/bin/keylens-core"
-for b in keylens-inject keylens-watch keylens-km-selftest; do
-    [ -f "native/out/$b" ] || { echo "build: 缺 native/out/$b（先跑 native/build-*.sh）" >&2; exit 1; }
+for b in keylens-inject keylens-watch keylens-km-selftest keylens-keys; do
+    if [ ! -f "native/out/$b" ]; then
+        if [ "$b" = keylens-keys ]; then
+            echo "build: 跳过 $b（缺 aidl / 设备 libbinder_ndk）" >&2
+            continue
+        fi
+        echo "build: 缺 native/out/$b（先跑 native/build-*.sh）" >&2
+        exit 1
+    fi
     cp -f "native/out/$b" "$MOD/bin/$b"
 done
 for so in libkeylens.so libkeylens_identity.so; do

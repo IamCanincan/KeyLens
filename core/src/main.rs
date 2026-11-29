@@ -13,6 +13,7 @@ mod gen;
 mod identity;
 mod json;
 mod keybox;
+mod keys;
 mod paths;
 mod pi;
 mod props;

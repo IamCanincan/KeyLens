@@ -131,6 +131,17 @@ pub fn dispatch(name: &str, mut args: Args, paths: &Paths) -> Result<J> {
         n if n.starts_with("keybox-") => keybox::run(name, args, paths),
         "log" | "clear-log" | "doctor" => diag::run(name, args, paths),
         "pi" => crate::pi::run(paths),
+        "keys" => {
+            let uid = args
+                .int_or("uid", 0)
+                .map_err(|_| crate::error::Error::Usage("uid 必须是数字".into()))?;
+            if uid <= 0 {
+                return Err(crate::error::Error::Usage(
+                    "用法：keys uid=<应用 uid> [alias=<别名>] [dry_run=1]".into(),
+                ));
+            }
+            crate::keys::resign(paths, uid, args.get("alias"), args.flag("dry_run"))
+        }
         "rkp" => rkp::run(paths),
         "audit" => audit::run(paths, args),
         "attest-log" | "boot-hash" => attest::run(name, args, paths),

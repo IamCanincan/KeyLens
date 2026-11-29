@@ -195,10 +195,18 @@ v5 判定顺序（`route.cpp`，纯函数，主机可单测）：
   - 真机实测（GMS uid 10101）：`keys 2`、`kl_attest_probe cert=673 chain=2488`；
     `cert_hex` 以 `3082029d` 开头、`chain_hex` 以 `30820230` 开头 ⇒ **两个字段都是纯 DER**
     （`certificate` 是单张叶子，`certificateChain` 是多张 DER 连写，不是 CBOR）。
+- 已完成（2026-11-30）：`keylens-core keys uid=<uid> [alias=<别名>] [dry_run=1]`
+  一条命令跑完「读 → 签 → 写」：`bin/keylens-keys show` 拿到叶子证书与链，
+  `bin/keylens-km-selftest mint <keybox> <leaf.der> <out.chain> <challenge>` 用当前 keybox
+  给**同一把公钥**签一条新链（TA 侧 `KeyMintTa::mint_chain` 复用 `generate_cert`），
+  最后 `bin/keylens-keys set` 调 `updateSubcomponent` 写回。真机实测：探针密钥
+  `kl_attest_probe` 重签后 `cert_len` 673 → 547，签发者变成 keybox 叶子。
 - 工具链（一次性）：`tools/fetch-aidl.sh` 取 build-tools r34 的 `aidl`（需 `LD_LIBRARY_PATH=<build-tools>/lib64`），
   `tools/aidl-gen.sh` 用 `--lang=ndk --structured --stability=vintf` 把 `native/third_party/interfaces/security/{keymint,keystore2,secureclock,sharedsecret}/aidl`
   生成为 `build/aidl-ks2-ndk/`；`native/build-keys.sh` 对着设备 `libbinder_ndk.so` 链接。
-  CI 没有 aidl 与设备库，`tools/build-native.sh --only keys` 会打印跳过原因。
+  CI 没有 aidl 与设备库，`tools/build-native.sh --only keys` 与 `tools/build.sh` 会打印跳过原因。
+- 注意：写回是对**真实密钥**的证书链替换，只换链不换私钥；出错时可用备份的
+  `leaf.der`/`chain.der` 原样写回（`keylens-keys set <uid> <alias> <旧 chain>`）。
 - 还缺（下一步）：TA 侧「用 keybox 叶私钥给外部公钥签一条新链」的 C ABI
   （现 ABI 只有 generate/import/begin/update/finish/getKeyCharacteristics/upgradeKey，没有 mint），
   拿到后 `keylens-keys resign <uid> <alias> [--dry-run]` 调 `updateSubcomponent` 写回，

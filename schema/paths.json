@@ -39,6 +39,8 @@
     { "id": "bin_core",       "scope": "moddir", "name": "bin/keylens-core",          "owner": "root:root", "mode": "0755" },
     { "id": "bin_inject",     "scope": "moddir", "name": "bin/keylens-inject",        "owner": "root:root", "mode": "0755" },
     { "id": "bin_watch",      "scope": "moddir", "name": "bin/keylens-watch",         "owner": "root:root", "mode": "0755" },
+    { "id": "bin_keys",       "scope": "moddir", "name": "bin/keylens-keys",          "owner": "root:root", "mode": "0755" },
+    { "id": "bin_selftest",   "scope": "moddir", "name": "bin/keylens-km-selftest",   "owner": "root:root", "mode": "0755" },
     { "id": "lib_keylens",    "scope": "moddir", "name": "lib/libkeylens.so",         "owner": "root:root", "mode": "0644" },
     { "id": "lib_identity",   "scope": "moddir", "name": "lib/libkeylens_identity.so", "owner": "root:root", "mode": "0644" },
     { "id": "webroot",        "scope": "moddir", "name": "webroot/index.html",        "owner": "root:root", "mode": "0644" }
