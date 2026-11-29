@@ -13,6 +13,8 @@
 #include <optional>
 #include <string>
 #include <vector>
+#include <cerrno>
+#include <cstring>
 
 using aidl::android::system::keystore2::Domain;
 using aidl::android::system::keystore2::IKeystoreService;
@@ -176,17 +178,28 @@ static int do_set(IKeystoreService& svc, int64_t uid, const std::string& alias,
 int main(int argc, char** argv) {
     if (argc < 3) {
         fprintf(stderr,
-                "usage: %s list <uid> | dump <uid> <alias> | show <uid> <alias> <dir> | "
-                "set <uid> <alias> <leaf.der> <chain.der>\n",
+                "usage: %s list <uid> [--as] | dump <uid> <alias> | show <uid> <alias> <dir> | "
+                "set <uid> <alias> <chain.der>\n"
+                "  --as: drop to <uid> before calling keystore2, so its nspace is the app's\n",
                 argv[0]);
         return 2;
+    }
+    int64_t uid = strtoll(argv[2], nullptr, 10);
+    bool as_uid = false;
+    for (int i = 3; i < argc; i++) {
+        if (strcmp(argv[i], "--as") == 0) as_uid = true;
+    }
+    if (as_uid) {
+        if (setgid((gid_t)uid) != 0 || setuid((uid_t)uid) != 0) {
+            fprintf(stderr, "setuid(%lld): %s\n", (long long)uid, strerror(errno));
+            return 1;
+        }
     }
     auto svc = open_service();
     if (!svc) {
         fprintf(stderr, "keystore2 service not found\n");
         return 1;
     }
-    int64_t uid = strtoll(argv[2], nullptr, 10);
     if (strcmp(argv[1], "list") == 0) return do_list(*svc, uid);
     if (strcmp(argv[1], "dump") == 0 && argc >= 4) return do_dump(*svc, uid, argv[3]);
     if (strcmp(argv[1], "show") == 0 && argc >= 5) return do_show(*svc, uid, argv[3], argv[4]);

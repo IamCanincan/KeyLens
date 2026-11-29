@@ -204,6 +204,16 @@ v5 判定顺序（`route.cpp`，纯函数，主机可单测）：
 - 工具链（一次性）：`tools/fetch-aidl.sh` 取 build-tools r34 的 `aidl`（需 `LD_LIBRARY_PATH=<build-tools>/lib64`），
   `tools/aidl-gen.sh` 用 `--lang=ndk --structured --stability=vintf` 把 `native/third_party/interfaces/security/{keymint,keystore2,secureclock,sharedsecret}/aidl`
   生成为 `build/aidl-ks2-ndk/`；`native/build-keys.sh` 对着设备 `libbinder_ndk.so` 链接。
+
+**必须是「以应用身份」调用（2026-11-30 修正）**：keystore2 用调用者的 uid 定位 namespace，root
+只会看到自己的 nspace 0（`kl_attest_probe`）。`keylens-keys` 因此有 `--as`：进程先 `setgid`/`setuid`
+到目标 uid 再调 binder，`core/src/keys.rs` 的 `list`/`show`/`set` 全部带 `--as`。真机实测
+`keys uid=10099`：Vending 的 4 把密钥里 3 把是对称密钥（`cert=0`，没有链可重签，计入
+`skipped_no_cert`），只有 `integrity.api.key.alias` 有链；重签后 `cert 739→546`、`chain 2496→3042`，
+旧叶子留在 `home/keys-backup/<uid>/<alias>/`，`keys uid=<uid> restore=1` 回滚。
+校验用 `tools/chain-inspect.py`（拆 DER 链、打印 subject/issuer）与 `tools/cmp-spki.sh`
+（新旧叶子 SPKI 必须一致——重签只换签发者、不动密钥）。
+
   CI 没有 aidl 与设备库，`tools/build-native.sh --only keys` 与 `tools/build.sh` 会打印跳过原因。
 - 注意：写回是对**真实密钥**的证书链替换，只换链不换私钥；出错时可用备份的
   `leaf.der`/`chain.der` 原样写回（`keylens-keys set <uid> <alias> <旧 chain>`）。

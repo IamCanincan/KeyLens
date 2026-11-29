@@ -16,6 +16,24 @@
 - 目的：为「旧链重签」铺路——用当前 keybox 给已存在的密钥重签证书链，再通过
   `IKeystoreService.updateSubcomponent` 写回。还缺 TA 侧的签链能力（见 `docs/v5/ARCH.md` §7.4）。
 
+#### 2026-11-30 旧链重签可用：以应用身份读、签、写
+
+- `core/src/keys.rs`：`keys uid=<uid> [alias=] [dry_run=1] [restore=1]` 一条命令完成
+  「列出 → 取叶子 SPKI → TA 用当前 keybox 重签 → `updateSubcomponent` 写回」，写回前把旧
+  叶子/链备份到 `home/keys-backup/<uid>/<alias>/`，`restore=1` 原样回滚。
+- **修正：必须带 `--as`**。keystore2 用调用者 uid 定位 namespace，root 只能看到自己的
+  nspace 0；`keylens-keys` 增加 `--as`（`setgid`/`setuid` 到目标 uid 再调 binder），
+  `list`/`show`/`set` 全部带。同一把钥匙写回也要求调用者就是 key owner。
+- 对称密钥没有证书链，不再算失败：`list` 里 `cert=0` 的别名直接跳过，回包多
+  `skipped_no_cert`（Vending 4 把里 3 把属于这类）。
+- 真机结果（Vending uid 10099）：`integrity.api.key.alias` 的 `cert 739→546`、
+  `chain 2496→3042`，新链 `leaf → O=TEE,CN=da993da3… → Droid CA3 → Droid CA2 →
+  Key Attestation CA1`；用 `tools/cmp-spki.sh` 确认新旧叶子 SPKI 完全一致（没换钥匙）。
+- 新增辅助工具：`tools/chain-inspect.py`（拆 DER 链打印 subject/issuer）、
+  `tools/cmp-spki.sh`（比较两枚叶子的公钥摘要）。
+- 临时目录从 `home/.resign`（0700 root）改到 `/data/local/tmp/kl-resign-<uid>`（0777）：
+  降权后的 `show` 需要能在里面写 `leaf.der`。
+
 #### 2026-11-30 界面补齐 RKP 卡片 + 锁测试去抖
 
 - **关于页新增 RKP 卡片**：显示远端配置组件在不在、协议版本、以及「是否被我们拦截」——
