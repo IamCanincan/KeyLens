@@ -25,6 +25,9 @@
   健壮性自检；开发分支 `codex/local-unreleased-*` 的 push 也会触发 `v5 checks`
   （`main` 仍是公开更新链 v3.0.7，两边并行）。
 * **清理**：删掉 `tests/fixtures/backends/*.awk`（v3 时代的 awk 夹具，v5 已不用）。
+* **keybox 从链接导入**：`keybox-import url=<https>` 让模块自己下载再入池（同内容按 sha 去重，
+  回包带 `source`），WebUI 的 keybox 页多了一个「从链接导入」。keybox 快到期时不用再手动把
+  文件推到设备。
 * **导入密钥失败回落真 TEE**：软件 TA 内置的 AOSP kmr-ta 把 PKCS#8 `privateKey` 当裸标量解，
   EC 密钥导入必失败（`Error::Km(-30000)`），路由到模块的 UID 一导入就报错。现在 `importKey`
   在 TA 失败且**没请求证词**时转真 HAL（真 TEE 的 keyblob 之后按 magic 自动走真 HAL），

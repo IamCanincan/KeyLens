@@ -141,6 +141,42 @@ function saveSheet(ctx) {
   };
 }
 
+function importSheet(ctx) {
+  const wrap = el('div');
+  const url = field({
+    label: '链接或设备路径',
+    placeholder: 'https://…/keybox.xml 或 /sdcard/Download/keybox.xml',
+    mono: true,
+    hint: '模块自己下载到 /data/adb/keylens 再导入；同内容不会重复入池。',
+  });
+  wrap.appendChild(url);
+  return {
+    content: wrap,
+    actions: [
+      btn('取消', { variant: 'text', onClick: closeDialog }),
+      btn('导入', {
+        variant: 'filled',
+        onClick: async () => {
+          const v = ((url.querySelector('input') || {}).value || '').trim();
+          if (!v) {
+            toast('先填链接或路径', 'bad');
+            return;
+          }
+          const args = /^https?:\/\//.test(v) ? { url: v } : { path: v };
+          const r = await write('keybox-import', args);
+          if (!r.ok) {
+            toast('导入失败：' + r.error, 'bad');
+            return;
+          }
+          closeDialog();
+          toast('已导入 ' + (r.data.file || '') + (r.data.google_root ? '（Google 根）' : '（根不是 Google）'), r.data.google_root ? 'ok' : 'warn');
+          ctx.refresh();
+        },
+      }),
+    ],
+  };
+}
+
 export async function render(ctx) {
   const [pool, verify, logr, boot] = await Promise.all([
     load('keybox-pool', {}, { noCache: true }),
@@ -182,6 +218,7 @@ export async function render(ctx) {
 
   const acts = el('div', 'kl-actions kl-actions-wrap');
   acts.appendChild(btn('保存新 keybox', { icon: 'save', variant: 'filled', onClick: () => sheet(Object.assign({ title: '保存 keybox' }, saveSheet(ctx))) }));
+  acts.appendChild(btn('从链接导入', { icon: 'download', variant: 'tonal', onClick: () => sheet(Object.assign({ title: '导入 keybox' }, importSheet(ctx))) }));
   acts.appendChild(btn('启用下一份', {
     icon: 'play',
     variant: 'tonal',
