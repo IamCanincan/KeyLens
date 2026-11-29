@@ -199,8 +199,13 @@ pub fn write_hal_info(paths: &Paths) -> Result<()> {
     let body = format!(
         "os_version={osv}\nos_patch={osp}\nvendor_patch={vp}\nboot_patch={bp}\nattest_version={av}\n"
     );
+    let path = paths.file("hal_info");
+    if state::read_text(&path).map(|t| t == body).unwrap_or(false) {
+        // 内容没变就别 mv：hook 只是按 IN_MOVED_TO 重载，白写一次还多两次 chown/chcon。
+        return write_attest_ids(paths);
+    }
     state::write_atomic(
-        &paths.file("hal_info"),
+        &path,
         body.as_bytes(),
         "keystore:keystore",
         0o600,
@@ -251,8 +256,12 @@ fn write_attest_ids(paths: &Paths) -> Result<()> {
             body.push_str(&format!("{k}={v}\n"));
         }
     }
+    let path = paths.file("attest_ids");
+    if state::read_text(&path).map(|t| t == body).unwrap_or(false) {
+        return Ok(());
+    }
     state::write_atomic(
-        &paths.file("attest_ids"),
+        &path,
         body.as_bytes(),
         "keystore:keystore",
         0o600,

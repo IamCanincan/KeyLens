@@ -92,7 +92,14 @@ impl Args {
 
 pub fn dispatch(name: &str, mut args: Args, paths: &Paths) -> Result<J> {
     // 不在契约里的内部命令（boot）单独走，不暴露给 WebUI。
+    // boot 会写身份/keybox/名单/库，跟界面写命令抢同一批文件；拿锁但只等一会儿，
+    // 免得被正在下载更新的写命令拖住（那时宁可先跑完，各写入都是幂等的）。
     if name == "boot" {
+        let _guard = crate::state::Lock::acquire_bounded(&paths.file("lock"), 10_000)
+            .map_err(|e| Error::io("获取模块锁", e))?;
+        if _guard.is_none() {
+            let _ = crate::boot::log(paths, "boot: lock busy >10s, running anyway");
+        }
         return crate::boot::run(&args, paths);
     }
     args.bind_positional(registry::find(name));

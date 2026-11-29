@@ -111,6 +111,7 @@ extern "C" {
 }
 
 const LOCK_EX: i32 = 2;
+const LOCK_NB: i32 = 4;
 
 /// 可重入文件锁：父进程持锁时导出 `KL_LOCK_HELD=1`，子进程直接跳过。
 /// 日志只保留尾部：超过 `max_bytes` 就截断到最近 `keep_bytes`（从整行开头算）。
@@ -137,7 +138,9 @@ pub fn trim_log(path: &Path, max_bytes: u64, keep_bytes: u64) -> io::Result<bool
 
 pub struct Lock {
     _file: Option<File>,
-}impl Lock {
+}
+
+impl Lock {
     pub fn acquire(path: &Path) -> io::Result<Lock> {
         if env::var_os("KL_LOCK_HELD").is_some() {
             return Ok(Lock { _file: None });
@@ -154,6 +157,31 @@ pub struct Lock {
         }
         env::set_var("KL_LOCK_HELD", "1");
         Ok(Lock { _file: Some(file) })
+    }
+
+    /// 最多等 `timeout_ms`：拿到就返回 Some，超时返回 None（调用方自己决定等还是先干）。
+    /// 开机/看门狗路径不能无限期等一个正在下载更新的界面写命令。
+    pub fn acquire_bounded(path: &Path, timeout_ms: u64) -> io::Result<Option<Lock>> {
+        if env::var_os("KL_LOCK_HELD").is_some() {
+            return Ok(Some(Lock { _file: None }));
+        }
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        let file = OpenOptions::new().create(true).read(true).write(true).open(path)?;
+        fs::set_permissions(path, fs::Permissions::from_mode(0o600))?;
+        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(timeout_ms);
+        loop {
+            let rc = unsafe { flock(file.as_raw_fd(), LOCK_EX | LOCK_NB) };
+            if rc == 0 {
+                env::set_var("KL_LOCK_HELD", "1");
+                return Ok(Some(Lock { _file: Some(file) }));
+            }
+            if std::time::Instant::now() >= deadline {
+                return Ok(None);
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
     }
 }
 

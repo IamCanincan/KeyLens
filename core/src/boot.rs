@@ -93,7 +93,15 @@ fn late(paths: &Paths) -> Result<()> {
         Ok(state) => log(paths, &format!("targets refresh {state}"))?,
         Err(e) => log(paths, &format!("targets refresh failed: {e}"))?,
     }
-    sync_lib(paths)?;
+    // 已经在跑且就是当前这份库：别再多写一次 keystore 目录下的副本（写完 inject 又立刻删，
+    // 白白两次 chown/chcon + 一次写盘）。只有库变了才需要重新投放。
+    let mapped_fresh = match sys::find_process("keystore2") {
+        Some(pid) => sys::process_mapped(pid, ".kl-keylens.so") && !lib_mapped_stale(paths),
+        None => false,
+    };
+    if !mapped_fresh {
+        sync_lib(paths)?;
+    }
     match inject(paths) {
         Ok(msg) => log(paths, &msg)?,
         Err(e) => log(paths, &format!("inject: {e}"))?,
