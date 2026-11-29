@@ -1,0 +1,5 @@
+docs: record the 2026-11-30 three-green check after re-signing a live chain
+
+User tapped Check Integrity in Play and got BASIC/DEVICE/STRONG green on the build
+that renamed Vending's integrity.api.key.alias, so the write-back path does not
+disturb Play's own attestation.

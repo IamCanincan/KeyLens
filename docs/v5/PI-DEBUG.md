@@ -58,6 +58,10 @@ node tools/pi-play.mjs --wait 40     # 打印 play: 3/3 [BASIC DEVICE STRONG]
 但侧载包拿不到 `appRecognitionVerdict`，只能当参考——本机实测它恒为 `UNEVALUATED`，
 **不能**用它的结果当作三绿证据。
 
+**最近一次人工复验（2026-11-30 02:38，用户手动点「检查完整性」）：三绿。**
+这是「以应用身份重签 Vending 的 `integrity.api.key.alias`」之后的构建，说明写回旧链
+没有破坏 Play 的判定（Play 自己走 GMS 临时生成的证词密钥，重签只影响已有密钥的链）。
+
 ## 排查过程中排除掉的可能
 
 | 假设 | 证据 |
