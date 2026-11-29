@@ -24,7 +24,7 @@ userdebug / 第三方 ROM 上拿到 **BASIC + DEVICE + STRONG 三绿**。
   `play: 3/3 [BASIC DEVICE STRONG]`（需要手机解锁）。
 - `tools/verify-device.ps1` → `total=27 fail=0 warn=4`（warn 是 keybox 5 天到期、旧链、
   身份 Pixel 10 vs 真机 Sony）。
-- `doctor` = 22 项 `bad=0 warn=3`；`cargo test` 67 项；`tools/ui-render.mjs` 35 项。
+- `doctor` = 22 项 `bad=0 warn=3`；`cargo test` 69 项；`tools/ui-render.mjs` 35 项。
 - 命令延迟（同机实测、取最快）：`doctor` 61–66ms（换包后第一轮 ~100ms，等 selftest 缓存重建）、
   `targets` 15–25ms、`status` 58–60ms、`pi` 32ms、`audit` 82ms、`keybox-pool` 21ms、
   `boot late` 194–238ms；体检里属性查缓存（过期时现查并回写）、名单页读 `packages.list`，

@@ -85,6 +85,12 @@ fn late(paths: &Paths) -> Result<()> {
         Err(_) => log(paths, "keybox revoke: 检查失败（下次管家再试）")?,
     }
     let _ = keybox::apply_selection(paths)?;
+    // 生效的那份进入最后 24 小时就提前换掉，别等到下一次开机/管家才发现 STRONG 掉了。
+    match keybox::proactive_rotate(paths, 24) {
+        Ok(Some((name, _))) => log(paths, &format!("keybox rotate: switched to {name} before expiry"))?,
+        Ok(None) => {}
+        Err(e) => log(paths, &format!("keybox rotate failed: {e}"))?,
+    }
     match crate::rot::sync(paths, now_ms()) {
         Ok(Some(src)) => log(paths, &format!("rot source={src}"))?,
         Ok(None) => log(paths, "rot source=seed (keybox 无 attestation 扩展)")?,

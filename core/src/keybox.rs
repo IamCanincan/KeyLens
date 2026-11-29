@@ -432,9 +432,60 @@ pub fn next(paths: &Paths) -> Result<J> {
     }
 }
 
+/// 到期前主动换箱：生效的那份在 `window_hours` 内到期、池里又有更合适的未过期项时，
+/// 现在就换过去（Google 根优先、其次到期更晚，与开机选箱同一套排序）。
+///
+/// 为什么要提前换：选箱只在开机和 6h 管家时跑。如果生效那份正好在两次管家之间到期，
+/// STRONG 会掉一段时间，而 Play 只在真正出证时才发现；提前一天换掉就没有这个窗口。
+pub fn proactive_rotate(paths: &Paths, window_hours: i64) -> Result<Option<(String, i64)>> {
+    let Some(after) = active_not_after(paths) else {
+        return Ok(None);
+    };
+    let now = now_ms() / 1000;
+    let sec = sec_of(after);
+    if !needs_rotation(sec, now, window_hours) {
+        return Ok(None);
+    }
+    let mut cands: Vec<(bool, i64, String)> = Vec::new();
+    for e in &pool(paths) {
+        let Some(a) = e.not_after else { continue };
+        let s = sec_of(a);
+        if s <= now || is_active(paths, &e.name) {
+            continue;
+        }
+        let google = fs::read(paths.file("pool_dir").join(&e.name))
+            .ok()
+            .map(|b| crate::x509::analyze_xml(&String::from_utf8_lossy(&b)).google_root)
+            .unwrap_or(false);
+        cands.push((google, s, e.name.clone()));
+    }
+    let Some(name) = pick_next(cands) else {
+        return Ok(None);
+    };
+    let bytes = read(paths, &name)?;
+    let not_after = activate(paths, &bytes)?;
+    remember(paths, &name)?;
+    // 换链后 GMS/Vending 手里还是旧链，得重开它们才会重新出证。
+    let _ = crate::identity::restart_consumers();
+    Ok(Some((name, not_after)))
+}
+
+/// manifest/`not_after` 里既可能是秒也可能是毫秒，统一成秒。
+fn sec_of(v: i64) -> i64 {
+    if v > 10_000_000_000 {
+        v / 1000
+    } else {
+        v
+    }
+}
+
+/// 生效的 keybox 是否已经进入「该换了」的窗口（且还没过期；过期的归 `apply_selection`）。
+fn needs_rotation(after_sec: i64, now_sec: i64, window_hours: i64) -> bool {
+    after_sec > now_sec && after_sec - now_sec <= window_hours * 3600
+}
+
 pub fn verify(paths: &Paths, name: Option<&str>) -> Result<J> {
-    let (label, bytes) = match name {
-        Some(n) => (n.to_string(), read(paths, n)?),
+    let (label, bytes) = match name {        Some(n) => (n.to_string(), read(paths, n)?),
         None => (
             "active".to_string(),
             fs::read(paths.file("keybox")).map_err(|_| Error::NotFound("没有生效的 keybox".into()))?,
@@ -717,5 +768,23 @@ mod tests {
         // 旧副本删得掉，生效的那条不许删。
         assert!(delete(&p, "old.xml").is_ok());
         assert!(matches!(delete(&p, "live.xml"), Err(Error::BadState(_))));
+    }
+
+    #[test]
+    fn rotation_window_is_the_last_day() {
+        assert!(needs_rotation(1_000 + 3_600, 1_000, 24), "一小时后就到期，该换了");
+        assert!(!needs_rotation(1_000 + 25 * 3_600, 1_000, 24), "还剩一天多，别动");
+        assert!(!needs_rotation(1_000, 1_000, 24), "刚好到期时刻不走这条");
+        assert!(!needs_rotation(900, 1_000, 24), "已经过期的交给 apply_selection");
+    }
+
+    #[test]
+    fn pick_next_prefers_google_root_then_later() {
+        let cands = vec![
+            (false, 9_000, "self.xml".to_string()),
+            (true, 5_000, "google-soon.xml".to_string()),
+            (true, 7_000, "google-later.xml".to_string()),
+        ];
+        assert_eq!(pick_next(cands).as_deref(), Some("google-later.xml"));
     }
 }

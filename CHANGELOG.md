@@ -100,6 +100,10 @@
   所以只要池里放着一份长期有效的 Google 根 keybox，叶证书到期当天会自动换过去。
   换箱成功后会重启 `com.android.vending` 与 `com.google.android.gms.unstable`，
   让它们丢掉旧链缓存、立刻重新出证（否则三绿要等到下一次装新应用才回来）。
+* **到期前主动换箱**：生效那份进入最后 24 小时、池里又有更合适的未过期项时，
+  `boot late` 会当场换过去并重启消费者，而不是等它真过期以后才在开机/管家时发现。
+  实测日志 `keybox rotate: switched to <name> before expiry`；没有接替者时保持原样并记一条
+  `keybox rotate failed`/无动作，体检与 `pi` 仍会提示「池里没有更晚的 Google 根」。
 * **三绿就绪自检（`pi`）**：不打开 Play 就能判断「现在能不能出三绿」——生效 keybox 的链是否到
   Google 根、叶证书还剩几天、是否命中吊销名单、软件 TA 是否已接管、名单里有没有 GMS/Vending、
   池里有没有更晚的 Google 根接替。结果是一行 JSON（`ready` / `blockers[]` / `notes[]` / `summary`），
