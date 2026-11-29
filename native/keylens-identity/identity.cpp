@@ -9,6 +9,7 @@
 // companion because app processes cannot read /data/adb.
 
 #include <android/log.h>
+#include <dirent.h>
 #include <fcntl.h>
 #include <linux/futex.h>
 #include <sys/mman.h>
@@ -40,6 +41,7 @@ namespace {
 
 constexpr const char* kConfigPath = "/data/adb/keylens/identity.prop";
 constexpr const char* kTargetsPath = "/data/adb/keylens/targets";
+constexpr const char* kProfilesDir = "/data/adb/keylens/profiles";
 constexpr uint32_t kLongFlag = 1u << 16;
 
 std::string trim(std::string s) {
@@ -56,15 +58,36 @@ bool ends_with(const std::string& s, const std::string& suffix) {
 struct Config {
   std::map<std::string, std::string> values;
   std::map<std::string, bool> targets;
+  // profile.<包名>.<KEY>=<VALUE>：按应用覆盖全局身份。
+  std::map<std::string, std::map<std::string, std::string>> profiles;
   std::string scope = "play";
   bool spoof_build = false;
   bool spoof_props = false;
   bool spoof_vending_build = false;
+  bool spoof_vending_sdk = false;
 
   std::string get(const char* key) const {
     auto it = values.find(key);
     return it == values.end() ? std::string() : it->second;
   }
+
+  /// 把某个应用的 profile 叠到全局身份上，得到这个进程该用的有效配置。
+  Config for_package(const std::string& pkg) const {
+    Config out = *this;
+    auto it = profiles.find(pkg);
+    if (it == profiles.end()) return out;
+    for (const auto& [k, v] : it->second) out.values[k] = v;
+    out.refresh_flags();
+    return out;
+  }
+
+  void refresh_flags() {
+    spoof_build = get("spoofBuild") == "true";
+    spoof_props = get("spoofProps") == "true";
+    spoof_vending_build = get("spoofVendingBuild") == "true";
+    spoof_vending_sdk = get("spoofVendingSdk") == "true";
+  }
+
 
   void set_if_empty(const char* key, const std::string& v) {
     if (!v.empty() && get(key).empty()) values[key] = v;
@@ -85,6 +108,13 @@ struct Config {
             std::string pkg = trim(key.substr(7));
             if (pkg.empty()) pkg = val;
             if (!pkg.empty()) targets[pkg] = true;
+          } else if (key.rfind("profile.", 0) == 0) {
+            // `profile.<包名>.<KEY>=<VALUE>`
+            const std::string rest = key.substr(8);
+            const size_t dot = rest.find('.');
+            if (dot != std::string::npos && dot > 0) {
+              profiles[rest.substr(0, dot)][rest.substr(dot + 1)] = val;
+            }
           } else {
             values[key] = val;
           }
@@ -93,11 +123,9 @@ struct Config {
       if (end == std::string::npos) break;
       pos = end + 1;
     }
-    spoof_build = get("spoofBuild") == "true";
-    spoof_props = get("spoofProps") == "true";
-    spoof_vending_build = get("spoofVendingBuild") == "true";
     scope = get("IDENTITY_SCOPE");
     if (scope != "all" && scope != "targets") scope = "play";
+    refresh_flags();
     derive_from_fingerprint();
   }
 
@@ -194,6 +222,37 @@ void companion(int fd) {
       if (end == std::string::npos) break;
       pos = end + 1;
     }
+  }
+  // 按应用的身份配置：profiles/<包名>.prop 摊平成 profile.<包名>.<KEY>=<VALUE>。
+  if (DIR* dir = opendir(kProfilesDir)) {
+    int files = 0;
+    while (struct dirent* ent = readdir(dir)) {
+      if (files++ > 64) break;
+      std::string name = ent->d_name;
+      if (name.size() < 6 || name.compare(name.size() - 5, 5, ".prop") != 0) continue;
+      const std::string pkg = name.substr(0, name.size() - 5);
+      const std::string body = read_text_file((std::string(kProfilesDir) + "/" + name).c_str(), 16 * 1024);
+      size_t pos = 0;
+      while (pos < body.size()) {
+        size_t end = body.find('\n', pos);
+        std::string line = trim(body.substr(pos, end == std::string::npos ? std::string::npos : end - pos));
+        if (!line.empty() && line[0] != '#') {
+          size_t eq = line.find('=');
+          if (eq != std::string::npos) {
+            data += "profile.";
+            data += pkg;
+            data += ".";
+            data += trim(line.substr(0, eq));
+            data += "=";
+            data += trim(line.substr(eq + 1));
+            data += "\n";
+          }
+        }
+        if (end == std::string::npos) break;
+        pos = end + 1;
+      }
+    }
+    closedir(dir);
   }
   uint32_t length = static_cast<uint32_t>(data.size());
   write_all(fd, &length, sizeof(length));
@@ -703,37 +762,54 @@ class KeyLensIdentity : public zygisk::ModuleBase {
     // 默认只服务 Play DroidGuard 与 Play 商店；IDENTITY_SCOPE=targets 时扩到
     // 拦截名单里的包，=all 时扩到所有应用（代价是每个进程都要过一次 companion）。
     const bool broad = config_.scope != "play";
-    // 进程名可能是 `包名:子进程`，名单按包名匹配。
+    // 进程名可能是 `包名:子进程`，名单与 profile 都按包名匹配。
     const std::string pkg = name.substr(0, name.find(':'));
+    const bool has_profile = config_.profiles.count(pkg) > 0;
+    active_ = config_.for_package(pkg);
+    profiled_ = has_profile;
     const bool named =
         config_.targets.count(name) > 0 || config_.targets.count(pkg) > 0;
-    const bool in_scope = unstable_ || vending_ || config_.scope == "all" ||
-                          (config_.scope == "targets" && named);
+    const bool in_scope = unstable_ || vending_ || has_profile ||
+                          active_.scope == "all" ||
+                          (active_.scope == "targets" && named);
     if (!in_scope) {
       LOGI("skip %s (scope=%s targets=%zu unstable=%d vending=%d)", name.c_str(),
-           config_.scope.c_str(), config_.targets.size(), (int)unstable_, (int)vending_);
+           active_.scope.c_str(), config_.targets.size(), (int)unstable_, (int)vending_);
       api_->setOption(zygisk::DLCLOSE_MODULE_LIBRARY);
       return;
     }
-    LOGI("scope hit %s (scope=%s targets=%zu)", name.c_str(), config_.scope.c_str(),
-         config_.targets.size());
+    LOGI("scope hit %s (scope=%s targets=%zu profile=%d)", name.c_str(),
+         active_.scope.c_str(), config_.targets.size(), (int)has_profile);
     api_->setOption(zygisk::FORCE_DENYLIST_UNMOUNT);
     loaded_ = true;
-    if (config_.spoof_props && (unstable_ || broad)) apply_properties(config_);
+    if (active_.spoof_props && (unstable_ || broad || has_profile)) apply_properties(active_);
   }
 
   void postAppSpecialize(const zygisk::AppSpecializeArgs*) override {
     if (!loaded_) return;
-    const bool broad = config_.scope != "play";
-    if (unstable_ && config_.spoof_build) {
-      spoof_build(env_, config_);
+    const bool broad = active_.scope != "play" || profiled_;
+    if (unstable_ && active_.spoof_build) {
+      spoof_build(env_, active_);
       LOGI("Build spoofed for DroidGuard");
-    } else if (vending_ && config_.spoof_vending_build) {
-      spoof_build(env_, config_);
+    } else if (vending_ && active_.spoof_vending_build) {
+      spoof_build(env_, active_);
       LOGI("Build spoofed for Play Store");
-    } else if (broad && config_.spoof_build) {
-      spoof_build(env_, config_);
+    } else if (broad && active_.spoof_build) {
+      spoof_build(env_, active_);
       LOGI("Build spoofed for scoped app");
+    }
+    // 给商店报一个更低的 SDK：Play 会用旧规则判定，DEVICE 更容易过。
+    if (vending_ && active_.spoof_vending_sdk) {
+      jclass version = env_->FindClass("android/os/Build$VERSION");
+      if (version) {
+        jfieldID field = env_->GetStaticFieldID(version, "SDK_INT", "I");
+        if (field) {
+          env_->SetStaticIntField(version, field, 32);
+          LOGI("Vending SDK_INT spoofed to 32");
+        }
+        env_->DeleteLocalRef(version);
+      }
+      if (env_->ExceptionCheck()) env_->ExceptionClear();
     }
   }
 
@@ -741,9 +817,11 @@ class KeyLensIdentity : public zygisk::ModuleBase {
   zygisk::Api* api_ = nullptr;
   JNIEnv* env_ = nullptr;
   Config config_;
+  Config active_;
   bool loaded_ = false;
   bool unstable_ = false;
   bool vending_ = false;
+  bool profiled_ = false;
 };
 
 }  // namespace

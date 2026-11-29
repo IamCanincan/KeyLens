@@ -23,6 +23,7 @@ pub const ALLOWED: &[&str] = &[
     "spoofBuild",
     "spoofProps",
     "spoofVendingBuild",
+    "spoofVendingSdk",
     "IDENTITY_SCOPE",
 ];
 
@@ -41,6 +42,7 @@ pub const SHOWN: &[&str] = &[
     "spoofBuild",
     "spoofProps",
     "spoofVendingBuild",
+    "spoofVendingSdk",
     "IDENTITY_SCOPE",
 ];
 

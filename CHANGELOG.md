@@ -4,6 +4,16 @@
 
 ### 5.0.0 - 2026-11-28
 
+#### 2026-11-30 按应用的身份配置（profiles）
+
+- `profiles/<包名>.prop`：给单个应用一套身份，只写要覆盖的键（如 `MODEL`、`MANUFACTURER`），
+  其余沿用全局 `identity.prop`。身份层的 companion 会把它们摊平成 `profile.<包名>.<KEY>=<VALUE>` 一并下发。
+- 新命令：`profile-list` / `profile-show pkg=` / `profile-save pkg= [data=<b64>]` / `profile-delete pkg=`
+  （契约 45 → 49 条）。WebUI 身份页新增「按应用的身份」卡片：列出现有配置、可删、可新增。
+- 有 profile 的包即使 `IDENTITY_SCOPE=play` 也会进入作用域，并且 Build 与属性一并伪装。
+- 另外新增 `spoofVendingSdk`：给商店进程把 `Build.VERSION.SDK_INT` 报成 32（旧规则判定，DEVICE 更容易过）。
+- 注意：身份层代码在 zygiskd 里映射，**profile 的生效侧改动要重启一次**；核心侧命令热生效。
+
 #### 2026-11-30 身份层作用域（IDENTITY_SCOPE）
 
 - `identity.prop` 新增 `IDENTITY_SCOPE=play|targets|all`：`play`（默认）只服务 Play 的 DroidGuard 与商店；

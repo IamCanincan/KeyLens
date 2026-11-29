@@ -25,6 +25,7 @@
     { "id": "keybox_sources", "scope": "home", "name": "keybox.sources",    "owner": "root:root", "mode": "0600" },
     { "id": "pool_dir",       "scope": "home", "name": "keyboxes",           "owner": "root:root", "mode": "0700", "kind": "dir" },
     { "id": "backups_dir",    "scope": "home", "name": "backups",            "owner": "root:root", "mode": "0700", "kind": "dir" },
+    { "id": "profiles_dir",   "scope": "home", "name": "profiles",            "owner": "root:root", "mode": "0700", "kind": "dir" },
 
     { "id": "seed",           "scope": "ks",   "name": ".kl-seed",           "owner": "keystore:keystore", "mode": "0600", "label": "keystore_data_file" },
     { "id": "keybox",         "scope": "ks",   "name": ".kl-keybox.xml",     "owner": "keystore:keystore", "mode": "0600", "label": "keystore_data_file" },

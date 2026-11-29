@@ -16,6 +16,7 @@ mod keybox;
 mod keys;
 mod paths;
 mod pi;
+mod profiles;
 mod props;
 mod registry;
 mod revoke;

@@ -173,6 +173,36 @@ export async function render(ctx) {
   scBox.appendChild(el('p', 'kl-hint', '作用域改的是配置，立刻对新启动的应用生效；身份层代码本身要重启手机才换。'));
   page.appendChild(section('身份层作用域', scBox));
 
+  /* 按应用的身份：profiles/<包名>.prop，覆盖全局身份的个别键。 */
+  const profs = await load('profile-list', {}, { noCache: true });
+  const pBox = card('kl-card-pad');
+  const rows = (profs && profs.profiles) || [];
+  if (!rows.length) {
+    pBox.appendChild(el('p', 'kl-hint', '还没有按应用单独配置的身份；默认所有应用共用上面的全局身份。'));
+  }
+  for (const row of rows) {
+    const line = el('div', 'kl-row');
+    const name = el('span', 'kl-mono', row.pkg);
+    name.style.flex = '1';
+    line.appendChild(name);
+    line.appendChild(iconBtn('delete', {
+      label: '删除',
+      onClick: async () => {
+        await write('profile-delete', { pkg: row.pkg });
+        toast(`已删除 ${row.pkg} 的配置`);
+        ctx.refresh();
+      },
+    }));
+    pBox.appendChild(line);
+  }
+  pBox.appendChild(btn('给某个应用单独配置', {
+    icon: 'add',
+    variant: 'tonal',
+    onClick: () => sheet({ title: '按应用的身份', content: profileSheet(ctx) }),
+  }));
+  pBox.appendChild(el('p', 'kl-hint', '只写要覆盖的键（如 MODEL=Pixel 10），其余沿用全局身份；改完对新启动的进程生效。'));
+  page.appendChild(section('按应用的身份', pBox));
+
   /* 编辑表单 */
   const form = card('kl-card-pad');
   form.appendChild(field({
@@ -215,4 +245,39 @@ export async function render(ctx) {
   page.appendChild(note);
 
   return page;
+}
+
+/** 「按应用的身份」编辑面板：包名 + 若干 KEY=VALUE。 */
+function profileSheet(ctx) {
+  const box = el('div', 'kl-form');
+  const draft = { pkg: '', text: 'MODEL=Pixel 10\nMANUFACTURER=Google\n' };
+  box.appendChild(field({
+    label: '包名',
+    value: draft.pkg,
+    mono: true,
+    onInput: (e) => {
+      draft.pkg = e.target.value.trim();
+    },
+  }));
+  box.appendChild(field({
+    label: '要覆盖的键（KEY=VALUE，每行一条）',
+    value: draft.text,
+    mono: true,
+    multiline: true,
+    rows: 6,
+    onInput: (e) => {
+      draft.text = e.target.value;
+    },
+  }));
+  box.appendChild(btn('保存', {
+    icon: 'save',
+    variant: 'filled',
+    onClick: async () => {
+      await write('profile-save', { pkg: draft.pkg, data: b64(draft.text) });
+      toast(`已保存 ${draft.pkg} 的身份`);
+      closeDialog();
+      ctx.refresh();
+    },
+  }));
+  return box;
 }
