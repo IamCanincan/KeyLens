@@ -14,6 +14,8 @@
     { "id": "props_off",      "scope": "home", "name": "props_off",          "owner": "root:root", "mode": "0600" },
     { "id": "log",            "scope": "home", "name": "keylens.log",        "owner": "root:root", "mode": "0600" },
     { "id": "env_cache",      "scope": "home", "name": "env.cache",          "owner": "root:root", "mode": "0600" },
+    { "id": "selftest_cache", "scope": "home", "name": "selftest.cache",     "owner": "root:root", "mode": "0600" },
+    { "id": "props_cache",    "scope": "home", "name": "props.cache",        "owner": "root:root", "mode": "0600" },
     { "id": "boot_cache",     "scope": "home", "name": "boot.cache",         "owner": "root:root", "mode": "0600" },
     { "id": "watchdog_pid",   "scope": "home", "name": "watchdog.pid",       "owner": "root:root", "mode": "0600" },
     { "id": "lock",           "scope": "home", "name": ".lock",              "owner": "root:root", "mode": "0600" },

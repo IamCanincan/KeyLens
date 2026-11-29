@@ -160,6 +160,8 @@ pub fn save(paths: &Paths, raw_b64: &str) -> Result<J> {
     state::write_atomic(&path, body.as_bytes(), "root:root", 0o600, None)
         .map_err(|e| Error::io("写 identity.prop", e))?;
     write_hal_info(paths)?;
+    // 身份换了，ro.build.flavor 这类期望值跟着变，属性缓存必须作废。
+    crate::props::invalidate(paths);
     let restarted = restart_consumers();
 
     let mut d = J::obj();

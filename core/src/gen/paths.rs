@@ -31,6 +31,8 @@ pub const FILES: &[FileSpec] = &[
     FileSpec { id: "props_off", scope: Scope::Home, name: "props_off", owner: "root:root", mode: 0o600, label: None, dir: false },
     FileSpec { id: "log", scope: Scope::Home, name: "keylens.log", owner: "root:root", mode: 0o600, label: None, dir: false },
     FileSpec { id: "env_cache", scope: Scope::Home, name: "env.cache", owner: "root:root", mode: 0o600, label: None, dir: false },
+    FileSpec { id: "selftest_cache", scope: Scope::Home, name: "selftest.cache", owner: "root:root", mode: 0o600, label: None, dir: false },
+    FileSpec { id: "props_cache", scope: Scope::Home, name: "props.cache", owner: "root:root", mode: 0o600, label: None, dir: false },
     FileSpec { id: "boot_cache", scope: Scope::Home, name: "boot.cache", owner: "root:root", mode: 0o600, label: None, dir: false },
     FileSpec { id: "watchdog_pid", scope: Scope::Home, name: "watchdog.pid", owner: "root:root", mode: 0o600, label: None, dir: false },
     FileSpec { id: "lock", scope: Scope::Home, name: ".lock", owner: "root:root", mode: 0o600, label: None, dir: false },

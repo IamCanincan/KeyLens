@@ -80,20 +80,9 @@ pub fn expected(paths: &Paths) -> Vec<(String, String)> {
 }
 
 fn current_props() -> Vec<(String, String)> {
-    let Ok(out) = Command::new("getprop").output() else {
-        return Vec::new();
-    };
-    let text = String::from_utf8_lossy(&out.stdout);
-    // 形如 [ro.build.type]: [user]
-    text.lines()
-        .filter_map(|line| {
-            let line = line.trim();
-            let rest = line.strip_prefix('[')?;
-            let (name, rest) = rest.split_once("]: [")?;
-            let val = rest.strip_suffix(']').unwrap_or(rest);
-            Some((name.to_string(), val.to_string()))
-        })
-        .collect()
+    crate::sys::props_table()
+        .map(|t| t.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
+        .unwrap_or_default()
 }
 
 pub fn rows(paths: &Paths) -> Vec<Row> {
@@ -150,6 +139,7 @@ pub fn apply(paths: &Paths) -> Result<J> {
     }
     let rows = rows(paths);
     let mismatch = rows.iter().filter(|r| r.status() != "ok").count();
+    write_cache(paths, mismatch);
     let mut d = J::obj();
     d.uint("applied", attempted as u64)
         .uint("mismatch", mismatch as u64);
@@ -164,6 +154,37 @@ pub fn apply(paths: &Paths) -> Result<J> {
     Ok(d)
 }
 
+/// 缓存最近一次应用后的不符项数：doctor 每次体检都 fork 一次 getprop（50ms 上下），
+/// 而属性只在开机、改身份、手动应用时变，没必要每回都现查。
+fn write_cache(paths: &Paths, mismatch: usize) {
+    let body = format!("mismatch={mismatch}\nts={}\n", crate::cmd::status::now_ms());
+    let _ = state::write_atomic(
+        &paths.file("props_cache"),
+        body.as_bytes(),
+        "root:root",
+        0o600,
+        None,
+    );
+}
+
+/// 读缓存；超过 `max_age_ms` 视为过期。
+pub fn cached_mismatch(paths: &Paths, max_age_ms: i64) -> Option<usize> {
+    let kv = state::read_kv(&paths.file("props_cache"));
+    let mismatch: usize = kv.get("mismatch")?.parse().ok()?;
+    let ts: i64 = kv.get("ts")?.parse().ok()?;
+    let age = crate::cmd::status::now_ms().saturating_sub(ts);
+    if age <= max_age_ms {
+        Some(mismatch)
+    } else {
+        None
+    }
+}
+
+/// 身份或开关变了，旧缓存立刻作废。
+pub fn invalidate(paths: &Paths) {
+    let _ = std::fs::remove_file(paths.file("props_cache"));
+}
+
 /// props-on / props-off：只动开关文件，真正的应用在下次 props-apply 或开机。
 pub fn set_masking(paths: &Paths, on: bool) -> Result<J> {
     let flag = paths.file("props_off");
@@ -175,6 +196,7 @@ pub fn set_masking(paths: &Paths, on: bool) -> Result<J> {
     }
     let mut d = J::obj();
     d.str("props_masking", if on { "on" } else { "off" });
+    invalidate(paths);
     Ok(d)
 }
 

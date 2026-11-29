@@ -48,10 +48,8 @@ fn early(paths: &Paths) -> Result<()> {
         // 属性在 post-fs-data 里就要就位：晚于 zygote 启动的 resetprop 对已缓存
         // SystemProperties 的进程无效，而三绿看的是这些进程读到的值。
         props::apply(paths)?;
-        let bad = props::rows(paths)
-            .iter()
-            .filter(|r| r.status() != "ok")
-            .count();
+        // apply 已经把「应用后与期望不符的项数」写进 props.cache，这里别再 fork 一次 getprop。
+        let bad = props::cached_mismatch(paths, 60_000).unwrap_or(0);
         log(paths, &format!("props applied mismatch={bad}"))?;
     }
     log(paths, "boot early")?;

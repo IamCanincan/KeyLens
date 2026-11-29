@@ -5,6 +5,8 @@
 
 use std::collections::BTreeMap;
 use std::fs;
+use std::os::unix::fs::MetadataExt;
+use std::path::Path;
 use std::process::Command;
 
 use crate::cmd::status::now_ms;
@@ -95,14 +97,46 @@ fn successor_hint(paths: &Paths, active_sec: i64) -> &'static str {
 
 fn selftest(paths: &Paths) -> Option<BTreeMap<String, String>> {
     let bin = paths.moddir.join("bin/keylens-km-selftest");
-    if !bin.exists() {
-        return None;
-    }
     let keybox = paths.file("keybox");
-    if !keybox.exists() {
+    if !bin.is_file() || !keybox.is_file() {
         return None;
     }
-    let out = Command::new(&bin).arg(&keybox).output().ok()?;
+    cached_selftest(paths, &bin, &keybox, Path::new("/proc/sys/kernel/random/boot_id"))
+}
+
+fn selftest_stamp(paths: &Paths, bin: &Path, keybox: &Path, boot_id: &Path) -> Option<String> {
+    let boot = fs::read_to_string(boot_id).ok()?;
+    if boot.trim().is_empty() {
+        return None;
+    }
+    let mut stamp = format!("1:{}", boot.trim());
+    let state_inputs = ["seed", "hal_info", "attest_ids", "rot"].map(|id| paths.file(id));
+    for input in [bin, keybox].into_iter().chain(state_inputs.iter().map(|p| p.as_path())) {
+        match fs::metadata(input) {
+            Ok(m) => {
+                use std::fmt::Write;
+                let _ = write!(stamp, ":{},{},{},{},{}", m.dev(), m.ino(), m.len(), m.ctime(), m.ctime_nsec());
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => stamp.push_str(":missing"),
+            Err(_) => return None,
+        }
+    }
+    Some(stamp)
+}
+
+fn cached_selftest(paths: &Paths, bin: &Path, keybox: &Path, boot_id: &Path) -> Option<BTreeMap<String, String>> {
+    use crate::state;
+
+    let cache = paths.file("selftest_cache");
+    let stamp = selftest_stamp(paths, bin, keybox, boot_id);
+    if let Some(stamp) = &stamp {
+        let cached = state::read_kv(&cache);
+        if cached.get("stamp") == Some(stamp) && ids_selftest_passed(&cached) {
+            return Some(cached);
+        }
+    }
+
+    let out = Command::new(bin).arg(keybox).output().ok()?;
     let text = String::from_utf8_lossy(&out.stdout).to_string();
     let mut map = BTreeMap::new();
     for line in text.lines() {
@@ -110,7 +144,18 @@ fn selftest(paths: &Paths) -> Option<BTreeMap<String, String>> {
             map.insert(k.trim().to_string(), v.trim().to_string());
         }
     }
+    // Cache only a complete pass observed with stable inputs. Transient failures can retry.
+    if paths.home.is_dir() && out.status.success() && ids_selftest_passed(&map) {
+        if let Some(stamp) = stamp.filter(|before| selftest_stamp(paths, bin, keybox, boot_id).as_ref() == Some(before)) {
+            let body = state::kv_text(&[("stamp", &stamp), ("ids_match", "ok"), ("ids_echo", "ok")]);
+            let _ = state::write_atomic(&cache, body.as_bytes(), "root:root", 0o600, None);
+        }
+    }
     Some(map)
+}
+
+fn ids_selftest_passed(result: &BTreeMap<String, String>) -> bool {
+    ["ids_match", "ids_echo"].iter().all(|key| result.get(*key).is_some_and(|value| value == "ok"))
 }
 
 fn doctor(paths: &Paths) -> Result<J> {
@@ -373,18 +418,21 @@ fn doctor(paths: &Paths) -> Result<J> {
     } else {
         rows.push(Row::ok("目标名单", format!("{n} 个包")));
     }
-    // 15 属性
-    let bad: Vec<String> = props::rows(paths)
-        .into_iter()
-        .filter(|r| r.status() != "ok")
-        .map(|r| r.name)
-        .collect();
-    if bad.is_empty() {
-        rows.push(Row::ok("属性", "17 项与期望一致"));
+    // 15 属性（优先读开机/应用时留下的缓存，省掉每次体检 fork 一次 getprop）
+    const PROPS_CACHE_MAX_AGE_MS: i64 = 15 * 60 * 1000;
+    let stale = match crate::props::cached_mismatch(paths, PROPS_CACHE_MAX_AGE_MS) {
+        Some(n) => n,
+        None => props::rows(paths)
+            .iter()
+            .filter(|r| r.status() != "ok")
+            .count(),
+    };
+    if stale == 0 {
+        rows.push(Row::ok("属性", format!("{} 项与期望一致", props::expected(paths).len())));
     } else {
         rows.push(Row::warn(
             "属性",
-            format!("{} 项与期望不符", bad.len()),
+            format!("{stale} 项与期望不符"),
             "到属性伪装页立即应用",
         ));
     }
@@ -392,9 +440,7 @@ fn doctor(paths: &Paths) -> Result<J> {
     let id = crate::state::read_kv(&paths.file("identity"));
     let idman = id.get("MANUFACTURER").cloned().unwrap_or_default();
     let idmodel = id.get("MODEL").cloned().unwrap_or_default();
-    let real_man = crate::sys::read_prop_file("/system/build.prop", "ro.product.manufacturer")
-        .or_else(|| getprop("ro.product.manufacturer"))
-        .unwrap_or_default();
+    let real_man = real_manufacturer();
     if !idman.is_empty() && !real_man.is_empty() && idman != real_man {
         rows.push(Row::warn(
             "身份一致性",
@@ -474,9 +520,35 @@ fn doctor(paths: &Paths) -> Result<J> {
 }
 
 fn getprop(name: &str) -> Option<String> {
-    let out = Command::new("getprop").arg(name).output().ok()?;
-    let v = String::from_utf8_lossy(&out.stdout).trim().to_string();
-    if v.is_empty() { None } else { Some(v) }
+    crate::sys::getprop(name)
+}
+
+/// 真机厂商名：先在各个分区的 build.prop 里找，找不到才 fork getprop
+/// （doctor 少一次进程创建，真机上省 30ms 上下）。
+fn real_manufacturer() -> String {
+    for file in [
+        "/system/build.prop",
+        "/vendor/build.prop",
+        "/product/build.prop",
+        "/odm/build.prop",
+        "/system_ext/build.prop",
+    ] {
+        if let Some(v) = getprop_in_file(file) {
+            return v;
+        }
+    }
+    getprop("ro.product.manufacturer").unwrap_or_default()
+}
+
+fn getprop_in_file(path: &str) -> Option<String> {
+    for key in ["ro.product.manufacturer", "ro.product.vendor.manufacturer"] {
+        if let Some(v) = crate::sys::read_prop_file(path, key) {
+            if !v.trim().is_empty() {
+                return Some(v.trim().to_string());
+            }
+        }
+    }
+    None
 }
 
 fn pid_alive(pid: i32) -> bool {
@@ -568,6 +640,53 @@ pub fn boot_source(paths: &Paths) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn selftest_cache_reuses_passes_and_retries_changed_inputs_or_failures() {
+        use std::os::unix::fs::PermissionsExt;
+        use std::time::{SystemTime, UNIX_EPOCH};
+
+        let nonce = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let dir = std::env::temp_dir().join(format!("keylens-selftest-{}-{nonce}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let paths = Paths { home: dir.clone(), moddir: dir.clone(), ks: dir.clone() };
+        let bin = dir.join("selftest");
+        let boot_id = dir.join("boot_id");
+        let keybox = paths.file("keybox");
+        let ids = paths.file("attest_ids");
+        let runs = dir.join("selftest.runs");
+        fs::write(&boot_id, "boot-1").unwrap();
+        fs::write(&keybox, "fixture").unwrap();
+        fs::write(&bin, r#"#!/bin/sh
+printf 'run\n' >> "$0.runs"
+printf 'ids_match=ok\nids_echo=ok\n'
+test ! -e "$0.fail"
+"#).unwrap();
+        fs::set_permissions(&bin, fs::Permissions::from_mode(0o700)).unwrap();
+        let run = || cached_selftest(&paths, &bin, &keybox, &boot_id).unwrap();
+        let count = || fs::read_to_string(&runs).unwrap().lines().count();
+        assert!(ids_selftest_passed(&run()));
+        assert!(ids_selftest_passed(&run()));
+        assert_eq!(count(), 1);
+
+        fs::write(&ids, "new state").unwrap();
+        run();
+        assert_eq!(count(), 2);
+        fs::write(&keybox, "updated fixture").unwrap();
+        run();
+        assert_eq!(count(), 3);
+
+        fs::write(&boot_id, "boot-2").unwrap();
+        fs::write(dir.join("selftest.fail"), "").unwrap();
+        run();
+        run();
+        assert_eq!(count(), 5);
+        fs::remove_file(dir.join("selftest.fail")).unwrap();
+        run();
+        run();
+        assert_eq!(count(), 6);
+        fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn patch_age_counts_days() {

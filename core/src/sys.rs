@@ -69,6 +69,42 @@ pub fn uid_from_packages_list(pkg: &str) -> Option<i32> {
     packages_table().get(pkg).copied()
 }
 
+/// 一次 `getprop` 全表，进程内复用：doctor 里属性行与身份行都要查属性，
+/// 每次 fork 一个 getprop 要 50ms 上下，合并成一次就够。
+pub fn props_table() -> Option<&'static HashMap<String, String>> {
+    static TABLE: OnceLock<Option<HashMap<String, String>>> = OnceLock::new();
+    TABLE
+        .get_or_init(|| {
+            let out = std::process::Command::new("getprop").output().ok()?;
+            let text = String::from_utf8_lossy(&out.stdout);
+            let mut map = HashMap::new();
+            collect_props(&text, &mut map);
+            Some(map)
+        })
+        .as_ref()
+}
+
+fn collect_props(text: &str, out: &mut HashMap<String, String>) {
+    for line in text.lines() {
+        let line = line.trim();
+        let Some(rest) = line.strip_prefix('[') else {
+            continue;
+        };
+        let Some((name, rest)) = rest.split_once("]: [") else {
+            continue;
+        };
+        out.insert(name.to_string(), rest.strip_suffix(']').unwrap_or(rest).to_string());
+    }
+}
+
+/// 读单个系统属性（走进程内那张表）。
+pub fn getprop(name: &str) -> Option<String> {
+    props_table()?
+        .get(name)
+        .filter(|v| !v.trim().is_empty())
+        .cloned()
+}
+
 /// 目标进程是否已加载指定 so（按 maps 里的路径子串判断）。
 pub fn process_mapped(pid: i32, needle: &str) -> bool {
     match fs::read_to_string(format!("/proc/{pid}/maps")) {
@@ -143,5 +179,19 @@ mod tests {
         assert_eq!(map.get("com.android.vending"), Some(&10099));
         assert_eq!(map.get("com.google.android.gms"), Some(&10101));
         assert_eq!(map.len(), 2);
+    }
+
+    #[test]
+    fn props_are_parsed_from_getprop_output() {
+        let text = "[ro.build.type]: [user]\n\
+                    [ro.build.tags]: [release-keys]\n\
+                    [ro.empty]: []\n\
+                    noise line\n";
+        let mut map = HashMap::new();
+        collect_props(text, &mut map);
+        assert_eq!(map.get("ro.build.type").map(|v| v.as_str()), Some("user"));
+        assert_eq!(map.get("ro.build.tags").map(|v| v.as_str()), Some("release-keys"));
+        assert_eq!(map.get("ro.empty").map(|v| v.as_str()), Some(""));
+        assert_eq!(map.len(), 3);
     }
 }
