@@ -25,11 +25,11 @@ userdebug / 第三方 ROM 上拿到 **BASIC + DEVICE + STRONG 三绿**。
 - `tools/verify-device.ps1` → `total=27 fail=0 warn=4`（warn 是 keybox 5 天到期、旧链、
   身份 Pixel 10 vs 真机 Sony）。
 - `doctor` = 22 项 `bad=0 warn=3`；`cargo test` 69 项；`tools/ui-render.mjs` 35 项。
-- 命令延迟（同机实测、取最快）：`doctor` 61–66ms（换包后第一轮 ~100ms，等 selftest 缓存重建）、
-  `targets` 15–25ms、`status` 58–60ms、`pi` 32ms、`audit` 82ms、`keybox-pool` 21ms、
-  `boot late` 194–238ms；体检里属性查缓存（过期时现查并回写）、名单页读 `packages.list`，
-  不再 fork `getprop`/`pm`；`lib_state` 的「运行中的库是否旧」用 (sha, 长度, mtime, inode)
-  指纹判断，命中就不再读 2.4MB 的库。
+- 命令延迟（2026-11-30 复测、同机、每项 3 次取最快）：`status` 103–136ms、`doctor` 127–130ms、
+  `targets` 22–40ms、`keybox-pool` 22–38ms、`pi` 47–52ms、`keybox-verify` 30ms、`env` 34ms、
+  `audit` 76ms、`attest-log` 22ms；`boot late` 约 320ms。这些是**冷进程**数字——每条命令都是
+  一次 fork+exec，`/proc` 扫描和 `getprop` 全表的固定成本就占了大头（进程内缓存只在同一条命令
+  里生效）。真要再压，得先量出 status/doctor 里哪一段最贵，别凭感觉改。
 
 ## 3. 目录结构（单树）
 
