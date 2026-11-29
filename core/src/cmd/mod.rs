@@ -105,11 +105,17 @@ pub fn dispatch(name: &str, mut args: Args, paths: &Paths) -> Result<J> {
     args.bind_positional(registry::find(name));
     let args = &args;
     // 写命令统一持锁；读命令不拿锁（status 在锁被占用时也要能答）。
+    // 锁只等 5 秒：keybox 热换要等 hook 回写状态、update-fetch 要等网络，这些命令
+    // 持锁几十秒，后来的写命令不该跟着挂住。等不到就照常跑（写盘都是 tmp+rename）。
     let _guard = match registry::find(name) {
-        Some(c) if !c.writes.is_empty() => Some(
-            crate::state::Lock::acquire(&paths.file("lock"))
-                .map_err(|e| Error::io("获取模块锁", e))?,
-        ),
+        Some(c) if !c.writes.is_empty() => {
+            let guard = crate::state::Lock::acquire_bounded(&paths.file("lock"), 5_000)
+                .map_err(|e| Error::io("获取模块锁", e))?;
+            if guard.is_none() {
+                let _ = crate::boot::log(paths, &format!("{name}: lock busy >5s, running anyway"));
+            }
+            guard
+        }
         _ => None,
     };
     match name {

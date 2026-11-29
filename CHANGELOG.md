@@ -25,6 +25,14 @@
   健壮性自检；开发分支 `codex/local-unreleased-*` 的 push 也会触发 `v5 checks`
   （`main` 仍是公开更新链 v3.0.7，两边并行）。
 * **清理**：删掉 `tests/fixtures/backends/*.awk`（v3 时代的 awk 夹具，v5 已不用）。
+* **导入密钥失败回落真 TEE**：软件 TA 内置的 AOSP kmr-ta 把 PKCS#8 `privateKey` 当裸标量解，
+  EC 密钥导入必失败（`Error::Km(-30000)`），路由到模块的 UID 一导入就报错。现在 `importKey`
+  在 TA 失败且**没请求证词**时转真 HAL（真 TEE 的 keyblob 之后按 magic 自动走真 HAL），
+  请求了证词的仍如实报错，不静默换链。
+* **热更后请重启已连着的应用**：热换时 `kill -9 keystore2` 会让「早就建立了 keystore 连接」的
+  长驻进程握着死 binder，它们之后所有 keystore 调用都失败（Duck Detector 就是这样误报
+  Bootloader 危险：`Cannot connect to Keystore daemon` + `DeadObjectException`）。重启该应用
+  即恢复；模块自己的体检/三绿脚本都走新进程，不受影响。
 
 #### 修复
 

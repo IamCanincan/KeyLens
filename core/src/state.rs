@@ -189,6 +189,9 @@ impl Lock {
 mod tests {
     use super::*;
 
+    // 拿锁会改进程级环境变量 KL_LOCK_HELD；凡是依赖它的测试都要串行，否则并行跑会互相干扰。
+    static ENV_GUARD: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     fn tmpdir(tag: &str) -> std::path::PathBuf {
         let p = env::temp_dir().join(format!("keylens-core-test-{tag}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&p);
@@ -227,12 +230,34 @@ mod tests {
 
     #[test]
     fn lock_file_is_private() {
+        let _g = ENV_GUARD.lock().unwrap();
         let dir = tmpdir("lock");
         let p = dir.join("home.lock");
         // 测试进程可能以任意 umask 运行；拿锁后文件必须收敛到 0600。
         env::remove_var("KL_LOCK_HELD");
         let _lock = Lock::acquire(&p).unwrap();
         assert_eq!(fs::metadata(&p).unwrap().permissions().mode() & 0o777, 0o600);
+    }
+
+    #[test]
+    fn bounded_wait_gives_up_and_keeps_going() {
+        let _g = ENV_GUARD.lock().unwrap();
+        // 锁被占住时，acquire_bounded 必须在超时后返回 None（dispatch 据此继续跑），
+        // 而不是像 acquire 那样无限等。flock 是每进程语义，所以另起一个子进程拿着锁。
+        let dir = tmpdir("bounded");
+        let p = dir.join("home.lock");
+        let mut child = std::process::Command::new("/bin/sh")
+            .arg("-c")
+            .arg(format!("flock -x '{}' sleep 5", p.display()))
+            .spawn()
+            .unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        let started = std::time::Instant::now();
+        let guard = Lock::acquire_bounded(&p, 400).unwrap();
+        assert!(guard.is_none(), "锁被占住却拿到了");
+        assert!(started.elapsed() >= std::time::Duration::from_millis(350));
+        let _ = child.kill();
+        let _ = child.wait();
     }
 
     #[test]
