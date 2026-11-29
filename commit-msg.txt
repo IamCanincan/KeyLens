@@ -1,0 +1,5 @@
+docs: HANDOFF 记下「PS 里的 git commit -m 会把中文写成 GBK」这个坑
+
+PowerShell 把 -m 的内容按 ANSI(GBK) 传给 git，本地 git log 看着正常，
+GitHub 上却是乱码。往后中文提交信息走 -F <文件>（写完用
+[System.IO.File]::WriteAllText(..., UTF8Encoding($false))），并顺手记进踩坑清单。

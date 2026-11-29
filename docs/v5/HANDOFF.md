@@ -128,6 +128,9 @@ node tools/pi-play.mjs --wait 40                                             # �
 - 真机 `/data/local/tmp` 里的二进制要 `chmod 755` 且必须是 aarch64（主机编的是 x86_64）。
 - 装机脚本的「重启成功」必须用三重证据（uptime 变小、boot_id 变化、`lib_state != stale`），
   只等 `adb wait-for-device` 会拿到上一轮状态。
+- **PowerShell 里 `git commit -m "中文…"` 会把提交信息写成 GBK**：本地 `git log` 看着正常，
+  GitHub 上全是乱码。中文提交信息写成 UTF-8 文件再 `git commit -F <文件>`
+  （写文件用 `[System.IO.File]::WriteAllText(..., UTF8Encoding($false))` 或 write 工具）。
 
 ## 8. 还没做的事（按价值排序）
 
