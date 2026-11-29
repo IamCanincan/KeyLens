@@ -111,7 +111,7 @@ struct Config {
           } else if (key.rfind("profile.", 0) == 0) {
             // `profile.<包名>.<KEY>=<VALUE>`
             const std::string rest = key.substr(8);
-            const size_t dot = rest.find('.');
+            const size_t dot = rest.rfind('.');  // ?????????????
             if (dot != std::string::npos && dot > 0) {
               profiles[rest.substr(0, dot)][rest.substr(dot + 1)] = val;
             }
