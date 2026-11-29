@@ -190,7 +190,35 @@ RunDeviceScript 'check-keybox-import.sh' 'keybox import OK' 'failure paths clean
 
 if (-not $Quiet) {
   Write-Host ''
-  Write-Host ("total={0} fail={1} warn={2}" -f $script:total, $script:fail, $script:warn)
+  # 32: per-app identity profile roundtrip (save -> launch -> log -> delete).
+$profPkg = 'com.android.settings'
+$profOk = $false
+$profDetail = ''
+try {
+  Sh 'logcat -c' | Out-Null
+  $saved = CoreJson ("profile-save pkg=" + $profPkg + " MODEL=KlCheck")
+  if ($saved -and $saved.ok -and $saved.data.saved) {
+    Sh ("am force-stop " + $profPkg) | Out-Null
+    Sh ("am start -n " + $profPkg + "/.Settings") | Out-Null
+    Start-Sleep -Seconds 4
+    $logs = Sh 'logcat -d -s KeyLensIdentity'
+    if ($logs -match 'scope hit com\.android\.settings .*profile=1') {
+      $profOk = $true
+      $profDetail = 'profile applied to ' + $profPkg
+    } else {
+      $profDetail = 'no profile=1 log for ' + $profPkg
+    }
+  } else {
+    $profDetail = 'profile-save did not report saved'
+  }
+} catch {
+  $profDetail = $_.Exception.Message
+} finally {
+  Core ("profile-delete pkg=" + $profPkg) | Out-Null
+}
+if ($profOk) { Report 'profile.roundtrip' 'PASS' $profDetail } else { Report 'profile.roundtrip' 'FAIL' $profDetail }
+
+Write-Host ("total={0} fail={1} warn={2}" -f $script:total, $script:fail, $script:warn)
 }
 if ($script:fail -gt 0) { exit 1 }
 if ($script:warn -gt 0 -and $Strict) { exit 1 }

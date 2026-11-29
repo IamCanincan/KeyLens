@@ -183,16 +183,23 @@ pub fn save(paths: &Paths, raw_b64: &str) -> Result<J> {
             ));
         }
     }
+    // 没提交的键沿用旧文件（spoofBuild 之类的开关）——所以只改一个开关也允许，
+    // 只要旧文件里已经有 FINGERPRINT。
+    let old = state::read_kv(&paths.file("identity"));
     let fp = submitted
         .iter()
         .find(|(k, _)| k == "FINGERPRINT")
         .map(|(_, v)| v.as_str())
         .unwrap_or("");
+    let fp = if fp.is_empty() {
+        old.get("FINGERPRINT").map(String::as_str).unwrap_or("")
+    } else {
+        fp
+    };
     if fp.is_empty() {
         return Err(Error::Usage("FINGERPRINT 不能为空".into()));
     }
-    // 没提交的键沿用旧文件（spoofBuild 之类的开关）。
-    let old = state::read_kv(&paths.file("identity"));
+    let _ = fp;
     let seen: Vec<&str> = submitted.iter().map(|(k, _)| k.as_str()).collect();
     let mut merged: Vec<(String, String)> = old
         .iter()
