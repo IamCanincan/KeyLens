@@ -69,6 +69,19 @@ jobs:
         run: |
           node tools/ui-render.mjs
 
+      # 下面几道闸原本只在 tools/build.sh 里跑，CI 上也要有：主机二进制 + 文档/健壮性/吊销自检。
+      - name: 主机二进制
+        run: cargo build --release --manifest-path core/Cargo.toml
+
+      - name: 文档路径自检
+        run: node tools/doc-check.mjs
+
+      - name: 吊销名单自检
+        run: sh tools/check-revoke.sh core/target/release/keylens-core
+
+      - name: 健壮性自检
+        run: sh tools/check-robust.sh core/target/release/keylens-core
+
   native:
     # 原生层里有两个产物没法在 CI 复现：
     #   keylens-watch      需要真机的 libbinder_ndk.so（NDK 的 stub 不导出 AServiceManager_*）
