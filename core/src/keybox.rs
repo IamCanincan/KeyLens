@@ -390,20 +390,29 @@ fn expired(paths: &Paths, name: &str, now: i64) -> bool {
 pub fn next(paths: &Paths) -> Result<J> {
     let entries = pool(paths);
     let now = now_ms() / 1000;
-    let mut best: Option<&PoolEntry> = None;
+    // 排序键与开机选箱一致：Google 根优先，其次到期最晚。
+    // 只按到期时间挑会出事：池里放着一份很晚到期的自制根时，手动「换下一份」会把三绿换没。
+    let mut best: Option<(bool, i64, String)> = None;
     for e in &entries {
         let Some(after) = e.not_after else { continue };
         let sec = if after > 10_000_000_000 { after / 1000 } else { after };
         if sec <= now || is_active(paths, &e.name) {
             continue;
         }
-        if best.map(|b| sec > b.not_after.unwrap_or(0) / 1000).unwrap_or(true) {
-            best = Some(e);
+        let google = fs::read(paths.file("pool_dir").join(&e.name))
+            .ok()
+            .map(|b| crate::x509::analyze_xml(&String::from_utf8_lossy(&b)).google_root)
+            .unwrap_or(false);
+        let better = match &best {
+            None => true,
+            Some((b_google, b_sec, _)) => (google, sec) > (*b_google, *b_sec),
+        };
+        if better {
+            best = Some((google, sec, e.name.clone()));
         }
     }
     match best {
-        Some(e) => {
-            let name = e.name.clone();
+        Some((_, _, name)) => {
             let mut d = use_name(paths, &name, false)?;
             d.str("rotated", &name);
             Ok(d)

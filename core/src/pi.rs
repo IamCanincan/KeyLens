@@ -172,6 +172,7 @@ pub fn inspect(paths: &Paths) -> Result<Verdict> {
     }
     if google_successors == 0 {
         notes.push("池里没有更晚的 Google 根可以接替，到期当天 STRONG 会掉".into());
+        notes.push("补链：把新 keybox 放到设备上，再跑 keylens-core keybox-import path=<文件>".into());
     }
     // 5. 吊销名单的时效：太旧就等于没查（断网设备很常见），只提醒，不当阻塞。
     let cache_ms = fs::metadata(paths.file("revoke_cache"))
