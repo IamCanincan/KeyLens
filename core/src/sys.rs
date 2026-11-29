@@ -69,6 +69,17 @@ pub fn uid_from_packages_list(pkg: &str) -> Option<i32> {
     packages_table().get(pkg).copied()
 }
 
+/// 全量「包名 → uid」表（读不到 `/data/system/packages.list` 时返回 None）。
+/// 比 `pm list packages -U` 快一个数量级，目标名单这类只读页面走这条。
+pub fn packages_index() -> Option<&'static HashMap<String, i32>> {
+    let table = packages_table();
+    if table.is_empty() {
+        None
+    } else {
+        Some(table)
+    }
+}
+
 /// 一次 `getprop` 全表，进程内复用：doctor 里属性行与身份行都要查属性，
 /// 每次 fork 一个 getprop 要 50ms 上下，合并成一次就够。
 pub fn props_table() -> Option<&'static HashMap<String, String>> {

@@ -21,6 +21,17 @@ pub fn run(name: &str, args: &Args, paths: &Paths) -> Result<J> {
     }
 }
 
+/// 包名 → uid：优先读 packages.list（一次读表，约 20ms），读不到才 fork `pm`。
+fn installed_map() -> BTreeMap<String, i32> {
+    if let Some(table) = crate::sys::packages_index() {
+        return table.iter().map(|(k, v)| (k.clone(), *v)).collect();
+    }
+    targets::installed(false)
+        .unwrap_or_default()
+        .into_iter()
+        .collect()
+}
+
 /// 名单 + 解析后的 uid 快照。UI 用 `rows` 渲染，脚本用 `packages`/`uids`。
 fn targets_cmd(args: &Args, paths: &Paths) -> Result<J> {
     let mut refresh = "";
@@ -30,10 +41,7 @@ fn targets_cmd(args: &Args, paths: &Paths) -> Result<J> {
         refresh = targets::refresh(paths)?;
     }
     let list = targets::read_list(paths);
-    let installed: BTreeMap<String, i32> = targets::installed(false)
-        .unwrap_or_default()
-        .into_iter()
-        .collect();
+    let installed: BTreeMap<String, i32> = installed_map();
     let uids: Vec<i64> = state::read_text(&paths.file("target_uids"))
         .unwrap_or_default()
         .lines()
@@ -62,10 +70,7 @@ fn targets_cmd(args: &Args, paths: &Paths) -> Result<J> {
 fn target_meta(args: &Args, paths: &Paths) -> Result<J> {
     let pkg = args.req("pkg")?;
     let list = targets::read_list(paths);
-    let installed: BTreeMap<String, i32> = targets::installed(false)
-        .unwrap_or_default()
-        .into_iter()
-        .collect();
+    let installed: BTreeMap<String, i32> = installed_map();
     let mut d = J::obj();
     d.str("pkg", pkg)
         .opt_int("uid", installed.get(pkg).map(|u| *u as i64))
