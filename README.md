@@ -103,7 +103,7 @@ powershell -File tools/three-green.ps1 -NoUnlock -TapRequest
 轮询 `uiautomator dump` 直到 `MEETS_BASIC/DEVICE/STRONG_INTEGRITY` 三行都出现，
 把 UI 树存到 `dist/three-green.xml` 作为证据。设备没有解锁时它只会失败退出，不会瞎点。
 
-产物在 `dist/`：`module/`（解包后的树）、`KeyLens-vX.Y.Z.zip`、`sha256sum.txt`、`update.candidate.json`。构建末尾会跑结构校验、AArch64 ELF 断言，以及兼容层自检（`tools/compat-test.mjs`、`tools/ui-selftest.mjs`，夹具来自真机）。core 的单测里还包含界面契约对拍：界面 `call('x')` 必须在注册表里，`bridge.js` 的 `EXPECT_API` 必须等于 `contract.api`。
+产物在 `dist/`：`module/`（解包后的树）、`KeyLens-vX.Y.Z.zip`、`sha256sum.txt`、`update.candidate.json`。构建末尾会跑结构校验、AArch64 ELF 断言、`webui-build --check`、`ui-render`（35 项页面渲染）、`check-revoke.sh`（吊销隔离）、`check-robust.sh`（坏输入下不许 panic）、`check-km-tests.sh`（TA 单测交叉编译）。core 自己的单测里还包含界面契约对拍：界面 `load()`/`write()` 用的每个命令都必须在注册表里，`api.js` 的 `API_EXPECTED` 必须等于 `contract.api`。
 
 原生层只有两处无法在纯 CI 里复现：`keylens-watch` 需要真机的 `libbinder_ndk.so`（NDK 的 stub 不导出 `AServiceManager_registerForServiceNotifications`），`keylens-km-selftest` 需要 aarch64 的 `libcrypto.so`。跑一次 `sh tools/pull-device-libs.sh` 把它们放进 `native/out/device-libs/` 后，`tools/build-native.sh` 会自动使用，缺任一份就明确跳过对应产物。
 

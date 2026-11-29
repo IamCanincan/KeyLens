@@ -267,7 +267,8 @@ v5 判定顺序（`route.cpp`，纯函数，主机可单测）：
 | --- | --- | --- |
 | P0 单树 + schema + 构建 | 完成 | `module/` 单树、`tools/build.sh` 一条命令出包、ZIP/ELF 校验 |
 | 遗留树收口 | 完成 | `rust/`、`webui/`、`native/automation/`、61 套 v3 套件、两条 v3 workflow 已删除；单树只剩 `module/ core/ native/ native/webui/ schema/ tools/ tests/fixtures/` |
-| P1 42 条命令 Rust 化 | 完成 | `cargo test` 55 项（含界面契约对拍、update 渠道解析）；新界面直接吃 JSON 契约；真机 22 项体检 bad=0 |
+| P1 42 条命令 Rust 化 | 完成 | `cargo test` 60 项（含界面契约对拍、update 渠道解析、`packages.list`/`getprop` 解析）；新界面直接吃 JSON 契约；真机 22 项体检 bad=0 |
+| 命令延迟 | 完成 | `doctor` 137→55ms（属性缓存 + 进程内 getprop + 分区 build.prop）、`targets` 82→19ms（改读 `packages.list`）、`selftest` 结果缓存（inode/ctime 戳）、EPIPE 安静退出 |
 | 运行时接线 | 完成 | `boot early/late`、lib 同步、注入、watch 守护、固定目标自愈 |
 | 构建 / 发布链 | 完成 | `tools/build.sh` 单入口（含原生层，可复现：两次构建 ZIP sha256 相同）；`tools/release.ps1` 默认仅打包，`-Install` 启用热更新与验收；CI 两条 job（core+界面、native） |
 | 证词 ROT | 完成 | 优先 keybox 叶证书的 attestation 扩展（`.kl-rot`），缺失回落 seed；真机那份 keybox 无扩展，`rot_present=false` |

@@ -176,15 +176,32 @@
   实测：真机那份 5841B 的 Google 根 keybox 不带该扩展（`rot_present=false`），
   所以本机仍走显式配置；装上有扩展的 keybox 后 `boot-hash` 会显示 `source=keybox`。
 
+#### 性能
+
+* **体检从 137ms 降到 55ms**（同机 `date +%s%N` 实测、取最快）：属性检查不再每次 fork
+  `getprop`——开机/应用/改身份时把「不符项数」写进 `props.cache`，体检读缓存（15 分钟过期，
+  改身份或切开关立即作废）；真机厂商名先在 `system`/`vendor`/`product`/`odm`/`system_ext`
+  的 `build.prop` 里找，找不到才回落 `getprop`；进程内所有属性查询共用一次全量 dump。
+* **目标名单页 82ms → 19ms**：`targets`/`target-meta` 的「包名 → uid」改读
+  `/data/system/packages.list`（一次读表），不再为了一页名单 fork `pm list packages -U`。
+* **`selftest` 结果缓存**：`keylens-km-selftest` 是子进程（~50ms），体检按
+  「boot_id + 二进制/keybox/seed/hal-info/attest-ids/rot 的 inode 与 ctime」做戳，
+  输入没变且上次 `ids_match=ok && ids_echo=ok` 就直接复用结果。
+* 输出对 `EPIPE` 安静退出（`keylens-core doctor | head` 不再 panic）。
+
 #### 验证
 
-* `cargo test` 44 项（含界面契约对拍：界面 `call()` 必须在注册表、`EXPECT_API` 必须等于
-  契约 api、keybox ROT 的 DER 解析、update 渠道解析）、`tools/compat-test.mjs` 14 条读命令 + 8 条写命令（含布尔必须发 0/1 的钉子）、`tools/ui-selftest.mjs` 14 条读命令、`tools/ui-render.mjs` 8 个页面渲染用例全过
-  （夹具来自真机 QV7709NLJ7 / XQ-DQ72 / Android 17）。
-* `tools/verify-device.ps1` 把真机验收固化成 25 项检查（文件权限、契约 api/命令数、
-  status 的注入/看门狗/库一致/名单/keybox、doctor bad=0、keybox 链、出证日志、
-  `keylens-km-selftest` 直连 Google 根 + 标识回显、shim、未知命令退出码），装完必跑；
-  最近一次 `total=25 fail=0 warn=5`（warn 是环境项：keybox 5 天到期、旧链、身份与真机不同、zygisk 未运行）。
+* `cargo test` 60 项（含界面契约对拍：界面 `load()`/`write()` 必须在注册表、`EXPECT_API` 必须等于
+  契约 api、keybox ROT 的 DER 解析、update 渠道解析、`packages.list` 与 `getprop` 解析）、
+  `tools/ui-render.mjs` 35 个页面渲染用例全过（夹具来自真机 QV7709NLJ7 / XQ-DQ72 / Android 17）。
+* `tools/verify-device.ps1` 把真机验收固化成 27 项检查（文件权限、契约 api/命令数、
+  status 的注入/看门狗/库一致/名单/keybox、hook 门禁、doctor bad=0、keybox 链、出证日志、
+  `keylens-km-selftest` 直连 Google 根 + 标识回显、环境自查、三绿就绪、RKP 现状、shim、
+  未知命令退出码），装完必跑；最近一次 `total=27 fail=0 warn=4`（warn 是环境项：keybox 4 天到期、
+  旧链、身份与真机不同、zygisk 未运行）。
+* 装/发/验脚本不再擅自重启设备：热更新 20 秒没注回就报错退出（不再回落 `adb reboot`），
+  `release.ps1` 默认只构建、装机要显式 `-Install`，构建只产 `dist/update.candidate.json`
+  （公开发布链仍指 v3.0.7，由维护者决定何时切换）。
 * 真机刷入 v5：`core status` 显示已注入、`lib_state=synced`、keybox 选中 Google 根那份
   （`root_cn=Key Attestation CA1`、`strong_ready=true`）、targets 134；`doctor` 21 项
   **bad=0**、warn=4（keybox 6 天后到期、旧链、身份与真机不同、zygisk）。
