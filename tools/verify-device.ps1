@@ -147,6 +147,22 @@ if ($rkp -and $rkp.ok) {
     else { Report 'rkp.present' 'WARN' 'no RKP instance on this device' }
 } else { Report 'rkp.present' 'WARN' 'rkp command unavailable' }
 
+# Backup roundtrip: snapshot the live state, inject a fake target, restore, and
+# require the file to come back byte-identical. This exercises the one path that
+# can silently eat a user's target list.
+$before = Sh 'sort /data/adb/keylens/targets | md5sum'
+Sh ("$MOD/bin/keylens-core backup-create name=verify-tmp") | Out-Null
+Sh 'echo com.example.backup.check >> /data/adb/keylens/targets' | Out-Null
+$injected = Sh 'grep -c backup.check /data/adb/keylens/targets'
+Sh ("$MOD/bin/keylens-core backup-restore name=verify-tmp") | Out-Null
+$after = Sh 'sort /data/adb/keylens/targets | md5sum'
+Sh ("$MOD/bin/keylens-core backup-delete name=verify-tmp") | Out-Null
+if ($before -and $before -eq $after -and [int]$injected -ge 1) {
+    Report 'backup.roundtrip' 'PASS' 'targets restored byte-identical'
+} else {
+    Report 'backup.roundtrip' 'FAIL' ("before=$before after=$after injected=$injected")
+}
+
 if (-not $Quiet) {
   Write-Host ''
   Write-Host ("total={0} fail={1} warn={2}" -f $script:total, $script:fail, $script:warn)

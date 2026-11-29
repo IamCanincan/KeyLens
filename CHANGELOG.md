@@ -150,6 +150,10 @@
   `intercepted: false`——GOT 补丁只处理 `IKeyMintDevice`，RKP 原样透传给真 HAL。
   这条命令不改任何状态，只用来留证「RKP 在跑，但它的信任根在芯片里，帮不上伪装」。
   `verify-device.ps1` 把它作为第 26 项（没有 RKP 的设备记 WARN，不算失败）。
+* **备份回环验收（第 28 项）**：`verify-device.ps1` 现在会「备份 → 往 `targets` 里塞一条假包名 →
+  恢复 → 要求文件 md5 与备份前逐字节一致 → 删掉临时备份」。这条覆盖的是唯一可能悄悄吃掉用户
+  名单的路径（`backup-restore` 会同时重写 targets / identity / 按需重建 `.kl-hal-info`），
+  真机上实测 `targets restored byte-identical`。
 * **界面全量重写（MD3）**：旧的 v4 界面（`native/webui/`）与其 kv/TSV 兼容层整块删除，换成
   `webui/src/` 下的原生 JS + Material 3 设计令牌（`--md-sys-color-*`、shape、elevation、typescale），
   直接读 core 的 JSON 信封。五个主页面（首页 / 名单 / 身份 / 证据 / 更多）+ 六个二级页，
