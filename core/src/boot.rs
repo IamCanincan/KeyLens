@@ -160,6 +160,14 @@ fn sync_lib(paths: &Paths) -> Result<()> {
     Ok(())
 }
 
+/// 模块库的 (字节数, mtime 秒)。用来在「没变过」时跳过 2.4MB 的 sha256——
+/// status / doctor 每次都要问一次「运行中的镜像是不是旧的」，不该每次都读整份库。
+fn lib_stat(paths: &Paths) -> Option<(u64, i64, u64)> {
+    use std::os::unix::fs::MetadataExt;
+    let md = fs::metadata(paths.file("lib_keylens")).ok()?;
+    Some((md.len(), md.mtime_nsec() + md.mtime() * 1_000_000_000, md.ino()))
+}
+
 fn lib_hash(paths: &Paths) -> Option<String> {
     let bytes = fs::read(paths.file("lib_keylens")).ok()?;
     if bytes.is_empty() {
@@ -170,9 +178,10 @@ fn lib_hash(paths: &Paths) -> Option<String> {
 
 fn record_loaded(paths: &Paths) {
     if let Some(h) = lib_hash(paths) {
+        let (len, mtime, ino) = lib_stat(paths).unwrap_or((0, 0, 0));
         let _ = state::write_atomic(
             &paths.file("lib_loaded"),
-            format!("{h}\n").as_bytes(),
+            format!("{h}\n{len}\n{mtime}\n{ino}\n").as_bytes(),
             "root:root",
             0o600,
             None,
@@ -183,13 +192,27 @@ fn record_loaded(paths: &Paths) {
 /// 运行中的映射是否已经落后于模块库（升级后没重启 keystore2）。注入后磁盘副本会被删掉，
 /// 光比文件看不出来，所以只认注入时记下的 sha256。
 pub fn lib_mapped_stale(paths: &Paths) -> bool {
+    // 记录里带 (len, mtime)：模块库没变过就不用读 2.4MB、不用算 sha。
+    let record = state::read_text(&paths.file("lib_loaded")).unwrap_or_default();
+    let mut lines = record.lines().map(str::trim);
+    let have_sha = lines.next().filter(|s| !s.is_empty()).map(str::to_string);
+    let rec_len: Option<u64> = lines.next().and_then(|s| s.parse().ok());
+    let rec_mtime: Option<i64> = lines.next().and_then(|s| s.parse().ok());
+    let rec_ino: Option<u64> = lines.next().and_then(|s| s.parse().ok());
+    let stat = lib_stat(paths);
+    if let (Some(have), Some((len, mtime, ino)), Some(rl), Some(rm), Some(ri)) =
+        (&have_sha, stat, rec_len, rec_mtime, rec_ino)
+    {
+        // 长度、mtime（纳秒）、inode 都没变 ⇒ 一定是同一份文件，不必读 2.4MB 算 sha。
+        if len == rl && mtime == rm && ino == ri {
+            return false;
+        }
+        return lib_hash(paths).map(|want| *have != want).unwrap_or(false);
+    }
     let Some(want) = lib_hash(paths) else {
         return false;
     };
-    let have = state::read_text(&paths.file("lib_loaded"))
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty());
-    matches!(have, Some(h) if h != want)
+    matches!(have_sha, Some(h) if h != want)
 }
 
 fn inject(paths: &Paths) -> Result<String> {

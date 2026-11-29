@@ -146,12 +146,19 @@ pub fn run(paths: &Paths) -> Result<J> {
     // missing=keystore 侧没有且未注入，absent=模块侧没有。
     let lib_mod = paths.file("lib_keylens");
     let lib_ks = paths.file("keylens_so");
-    let (mut lib_state, lib_bytes) = match (fs::read(&lib_mod), fs::read(&lib_ks)) {
-        (Ok(a), Ok(b)) if !a.is_empty() && a == b => ("synced", a.len()),
-        (Ok(a), Ok(_)) => ("stale", a.len()),
-        (Ok(a), Err(_)) if injected => ("loaded", a.len()),
-        (Ok(a), Err(_)) => ("missing", a.len()),
-        _ => ("absent", 0),
+    // 注入后 keystore 侧副本会被删掉，这时只需要模块库的大小，不必把 2.4MB 读进来。
+    let (mut lib_state, lib_bytes) = if lib_ks.exists() {
+        match (fs::read(&lib_mod), fs::read(&lib_ks)) {
+            (Ok(a), Ok(b)) if !a.is_empty() && a == b => ("synced", a.len()),
+            (Ok(a), Ok(_)) => ("stale", a.len()),
+            _ => ("missing", 0),
+        }
+    } else {
+        match fs::metadata(&lib_mod) {
+            Ok(md) if md.len() > 0 && injected => ("loaded", md.len() as usize),
+            Ok(md) if md.len() > 0 => ("missing", md.len() as usize),
+            _ => ("absent", 0),
+        }
     };
     // 注入后磁盘副本已删，光比文件看不出「升级了但没重启 keystore2」；比注入记录。
     if lib_state == "loaded" && injected && crate::boot::lib_mapped_stale(paths) {
