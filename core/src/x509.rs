@@ -197,10 +197,37 @@ pub fn parse(der: &[u8]) -> Option<Cert> {
     })
 }
 
-/// 从 keybox XML 里抠出所有 `<Certificate>` 的 base64 文本并解码成 DER。
+/// 从 keybox XML 里抠出所有 `<Certificate>` 的 base64 文本并解码成 DER（扁平列表）。
 pub fn keybox_certs(xml: &str) -> Vec<Vec<u8>> {
-    let mut out = Vec::new();
+    keybox_chains(xml).into_iter().flatten().collect()
+}
+
+/// 按 `<CertificateChain>` 分组解析：一个 keybox 里可能有多把 key（EC/RSA 各一条链），
+/// 真实的 TrickyStore / AOSP 测试 keybox 就是这种形状，混在一起看会误判「链不连续」。
+pub fn keybox_chains(xml: &str) -> Vec<Vec<Vec<u8>>> {
+    let mut chains = Vec::new();
     let mut rest = xml;
+    while let Some(i) = rest.find("<CertificateChain") {
+        let after = &rest[i..];
+        let Some(gt) = after.find('>') else { break };
+        let body = &after[gt + 1..];
+        let Some(end) = body.find("</CertificateChain>") else { break };
+        chains.push(certs_in(&body[..end]));
+        rest = &body[end..];
+    }
+    if chains.is_empty() {
+        let flat = certs_in(xml);
+        if !flat.is_empty() {
+            chains.push(flat);
+        }
+    }
+    chains.retain(|c| !c.is_empty());
+    chains
+}
+
+fn certs_in(text: &str) -> Vec<Vec<u8>> {
+    let mut out = Vec::new();
+    let mut rest = text;
     while let Some(i) = rest.find("<Certificate") {
         let after = &rest[i..];
         let Some(gt) = after.find('>') else { break };
@@ -241,6 +268,8 @@ pub fn pem_or_b64(text: &str) -> Option<Vec<u8>> {
 pub struct Chain {
     pub certs: usize,
     pub linked: bool,
+    /// 顺序是否为「叶 → 根」（TA 里 `X509::from_der(&chain[0])` 取叶，必须是这个方向）。
+    pub ordered: bool,
     pub google_root: bool,
     pub root_cn: String,
     pub leaf_cn: String,
@@ -256,6 +285,7 @@ impl Chain {
         let mut j = J::obj();
         j.int("certs", self.certs as i64)
             .boolean("linked", self.linked)
+            .boolean("ordered", self.ordered)
             .boolean("google_root", self.google_root)
             .str("root_cn", &self.root_cn)
             .str("leaf_cn", &self.leaf_cn)
@@ -271,19 +301,32 @@ impl Chain {
     }
 }
 
-/// 把 keybox 里的证书排成链：逐张校验 issuer == 下一张 subject，
+/// 把 keybox 里的证书排成链。只看**第一条** `<CertificateChain>`（签名用的那把 key），
+/// 方向不敏感（有的 keybox 把根写在最前面）：
+/// - `linked`：相邻两张能接上（叶在前或根在前都算），且整条是一根单链；
+/// - `ordered`：方向恰好是「叶 → 根」（签名侧要求的方向）。
 /// 根 CN 含 "Key Attestation" 视为 Google 根。
 pub fn analyze_xml(xml: &str) -> Chain {
-    let ders = keybox_certs(xml);
+    let chains = keybox_chains(xml);
+    let ders = chains.into_iter().next().unwrap_or_default();
     let certs: Vec<Cert> = ders.iter().filter_map(|d| parse(d)).collect();
-    let mut linked = certs.len() >= 2;
-    for w in certs.windows(2) {
-        if w[0].issuer != w[1].subject {
-            linked = false;
-        }
-    }
-    let root = certs.last();
-    let root_cn = root
+    let forward = certs.len() >= 2 && certs.windows(2).all(|w| w[0].issuer == w[1].subject);
+    let reverse = certs.len() >= 2 && certs.windows(2).all(|w| w[1].issuer == w[0].subject);
+    let linked = certs.len() >= 2 && (forward || reverse);
+    // 根：按链的方向取端点（叶 → 根 取最后一张，根 → 叶 取第一张）；
+    // 单向判定不出来时再用「subject 不是任何证书的 issuer」兜底。
+    let root_idx = if forward {
+        certs.len() - 1
+    } else if reverse {
+        0
+    } else {
+        certs
+            .iter()
+            .position(|c| !certs.iter().any(|o| o.issuer == c.subject))
+            .unwrap_or(certs.len().saturating_sub(1))
+    };
+    let root_cn = certs
+        .get(root_idx)
         .map(|c| {
             if c.subject_cn.is_empty() {
                 c.subject_display.clone()
@@ -292,13 +335,23 @@ pub fn analyze_xml(xml: &str) -> Chain {
             }
         })
         .unwrap_or_default();
+    // 叶：按顺序方向取端点（叶 → 根 取第一张，根 → 叶 取最后一张）。
+    let leaf_idx = if forward || (!reverse && certs.len() > 1) {
+        0
+    } else if reverse {
+        certs.len() - 1
+    } else {
+        0
+    };
+    let leaf = certs.get(leaf_idx);
     Chain {
         certs: certs.len(),
         linked,
+        ordered: forward,
         google_root: root_cn.contains("Key Attestation"),
         root_cn,
-        leaf_cn: certs.first().map(|c| c.subject_cn.clone()).unwrap_or_default(),
-        not_after: certs.first().map(|c| c.not_after).unwrap_or(0),
+        leaf_cn: leaf.map(|c| c.subject_cn.clone()).unwrap_or_default(),
+        not_after: leaf.map(|c| c.not_after).unwrap_or(0),
         items: certs
             .iter()
             .map(|c| {
@@ -509,6 +562,22 @@ mod tests {
         // 太短的证书体被 keybox_certs 的长度门槛挡掉，这里只验提取函数。
         assert_eq!(pem_or_b64(&pem).unwrap(), der);
         assert!(keybox_certs(&xml).is_empty());
+    }
+
+    #[test]
+    fn aosp_two_key_keybox_is_read_per_chain() {
+        // 真实 TrickyStore / AOSP 测试 keybox 有两把 key（EC/RSA），各一条链；
+        // 扁平收集会把两条链混成 4 张、误判「链不连续」。
+        let xml = include_str!("../../tests/fixtures/keybox-tricky-aosp.xml");
+        let chains = keybox_chains(xml);
+        assert_eq!(chains.len(), 2, "应解析出两条 CertificateChain");
+        assert!(chains.iter().all(|c| c.len() == 2));
+        let chain = analyze_xml(xml);
+        assert_eq!(chain.certs, 2, "只看第一条链");
+        assert!(chain.linked);
+        assert!(chain.ordered, "AOSP 夹具是叶 → 根");
+        assert_eq!(chain.root_cn, "Android Keystore Software Attestation Root");
+        assert!(!chain.google_root, "AOSP 测试根不是 Key Attestation CA1");
     }
 
     fn len_bytes(n: usize) -> Vec<u8> {

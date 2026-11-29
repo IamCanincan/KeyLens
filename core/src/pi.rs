@@ -94,6 +94,9 @@ pub fn inspect(paths: &Paths) -> Result<Verdict> {
             if !chain.linked {
                 blockers.push("keybox 证书链不连续（上级 issuer 对不上下级 subject）".into());
             }
+            if chain.certs >= 2 && !chain.ordered {
+                blockers.push("keybox 证书顺序不是「叶 → 根」，软件 TA 会把第一张当叶证书".into());
+            }
             if !chain.google_root {
                 blockers.push(format!(
                     "keybox 根不是 Google Key Attestation CA（当前根 `{root_cn}`），STRONG 不会通过"

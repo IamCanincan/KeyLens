@@ -276,10 +276,16 @@ fn store(paths: &Paths, decoded: Vec<u8>, name_hint: Option<&str>) -> Result<J> 
         .uint("bytes", decoded.len() as u64)
         .int("not_after", not_after)
         .int("certs", chain.certs as i64)
+        .boolean("linked", chain.linked)
+        .boolean("ordered", chain.ordered)
         .boolean("google_root", chain.google_root)
         .str("root_cn", &chain.root_cn);
     if !chain.google_root {
         d.str("warning", "这份 keybox 的根不是 Google Key Attestation CA，STRONG 不会通过");
+    }
+    // TA 里用第一条 <CertificateChain> 的第一张当叶证书，根写在最前面就会签出反序链。
+    if chain.certs >= 2 && !chain.ordered {
+        d.str("warning", "证书顺序不是「叶 → 根」，软件 TA 会把第一张当叶证书，请用原始 keybox 重新导出");
     }
     // 保存时就把过期说清楚：hook 会把 not_after 补成 now+1h，事后看状态看不出问题。
     if chain.not_after * 1000 <= now_ms() {
