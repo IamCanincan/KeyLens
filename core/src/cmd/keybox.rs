@@ -59,6 +59,7 @@ pub fn run(name: &str, args: &Args, paths: &Paths) -> Result<J> {
         }
         "keybox-use" => keybox::use_name(paths, args.req("name")?, args.flag("force")),
         "keybox-verify" => keybox::verify(paths, args.get("name")),
+        "keybox-fetch" => keybox::fetch_sources(paths, args.get("url")),
         "keybox-next" => keybox::next(paths),
         "keybox-delete" => keybox::delete(paths, args.req("name")?),
         "keybox-prune" => Ok(keybox::prune_json(paths)),

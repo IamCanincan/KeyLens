@@ -389,8 +389,91 @@ pub fn use_name(paths: &Paths, name: &str, force: bool) -> Result<J> {
     Ok(d)
 }
 
-fn expired(paths: &Paths, name: &str, now: i64) -> bool {
-    pool(paths)
+/// Download candidates from `keybox.sources` (or one explicit URL) and import the
+/// first one that really chains to a live Google root.
+///
+/// The module never trusts a downloaded file: `x509::analyze_xml` has to accept it,
+/// otherwise the entry is rejected and the current keybox stays untouched.
+pub fn fetch_sources(paths: &Paths, url: Option<&str>) -> Result<J> {
+    let urls: Vec<String> = match url {
+        Some(u) => vec![u.to_string()],
+        None => std::fs::read_to_string(paths.file("keybox_sources"))
+            .unwrap_or_default()
+            .lines()
+            .map(|l| l.trim().to_string())
+            .filter(|l| !l.is_empty() && !l.starts_with('#'))
+            .collect(),
+    };
+    let tmp = paths.home.join(".keybox.fetch");
+    let mut tried: Vec<String> = Vec::new();
+    let mut rejected: Vec<String> = Vec::new();
+    let mut imported = J::obj();
+    let mut got = false;
+
+    for u in &urls {
+        tried.push(u.clone());
+        let _ = std::fs::remove_file(&tmp);
+        let out = std::process::Command::new("curl")
+            .arg("-fsSL")
+            .arg("--connect-timeout")
+            .arg("5")
+            .arg("--max-time")
+            .arg("45")
+            .arg("-o")
+            .arg(&tmp)
+            .arg(u)
+            .output();
+        let text = match out {
+            Err(e) => {
+                rejected.push(format!("{u}: curl 不可用（{e}）"));
+                continue;
+            }
+            Ok(o) if !o.status.success() => {
+                let err = String::from_utf8_lossy(&o.stderr);
+                rejected.push(format!("{u}: 下载失败（{}）", err.trim()));
+                continue;
+            }
+            Ok(_) => String::from_utf8_lossy(&std::fs::read(&tmp).unwrap_or_default()).to_string(),
+        };
+        let chain = crate::x509::analyze_xml(&text);
+        let bad = if chain.certs < 2 {
+            Some("证书少于 2 张".to_string())
+        } else if !chain.linked {
+            Some("链不连续".to_string())
+        } else if !chain.google_root {
+            Some(format!("根不是 Google（{}）", chain.root_cn))
+        } else if chain.not_after * 1000 < now_ms() {
+            Some("叶证书已过期".to_string())
+        } else {
+            None
+        };
+        if let Some(reason) = bad {
+            rejected.push(format!("{u}: {reason}"));
+            continue;
+        }
+        match save_file(paths, &tmp.to_string_lossy(), None) {
+            Ok(body) => {
+                imported = body;
+                imported.str("source", u);
+                got = true;
+                break;
+            }
+            Err(e) => rejected.push(format!("{u}: 保存失败（{e}）")),
+        }
+    }
+    let _ = std::fs::remove_file(&tmp);
+
+    let mut d = J::obj();
+    d.boolean("imported", got)
+        .arr_str("tried", &tried)
+        .arr_str("rejected", &rejected);
+    if got {
+        d.raw("keybox", &imported.finish());
+    }
+    Ok(d)
+}
+
+fn expired(paths: &Paths, name: &str, now: i64) -> bool {    pool(paths)
         .into_iter()
         .find(|e| e.name == name)
         .and_then(|e| e.not_after)

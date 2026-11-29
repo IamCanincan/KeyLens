@@ -16,6 +16,17 @@
 - 目的：为「旧链重签」铺路——用当前 keybox 给已存在的密钥重签证书链，再通过
   `IKeystoreService.updateSubcomponent` 写回。还缺 TA 侧的签链能力（见 `docs/v5/ARCH.md` §7.4）。
 
+#### 2026-11-30 keybox 候选自动拉取
+
+- 新增 `keybox-fetch [url=<链接>]`：读 `home/keybox.sources`（每行一个链接，`#` 注释）或直接给一条
+  链接，下载后先过 `x509::analyze_xml`——**链不连续 / 根不是 Google / 叶已过期一律拒绝**，
+  通过才按 sha256 入池（同内容复用旧条目）。回包带 `tried`/`rejected`，被拒原因逐条可见。
+- 管家循环里加了一步 `keybox-fetch`；没有 `keybox.sources` 时立刻返回、不联网。
+- 证据页新增「拉取候选」按钮。
+- 真机验证：`url=file://…/bad.xml`（AOSP 自签根）→ `imported:false`、原因「根不是 Google
+  （Android Keystore Software Attestation Root）」；`keybox.sources` 两行（坏链接 + 当前生效那份）
+  → 第一行被拒、第二行 `imported:true` 并复用 `integritybox.xml`。
+
 #### 2026-11-30 换链后自动重签旧链
 
 - `keys` 新增 `all=1`：遍历 `.kl-target-uids` 里的每个应用，逐个以该应用身份读、签、写。

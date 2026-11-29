@@ -250,6 +250,18 @@ export async function render(ctx) {
       ctx.refresh();
     },
   }));
+  acts.appendChild(btn('拉取候选', {
+    icon: 'download',
+    variant: 'tonal',
+    onClick: async () => {
+      const r = await write('keybox-fetch');
+      if (!r.ok) toast('拉取失败：' + r.error, 'bad');
+      else if (r.data.imported) toast('已入库 ' + (r.data.keybox.file || '新 keybox'), 'ok');
+      else if ((r.data.tried || []).length) toast('候选都没通过校验：' + (r.data.rejected || [])[0], 'warn');
+      else toast('没有配置 keybox.sources（可写 url=… 直接指定一个链接）', 'warn');
+      ctx.refresh();
+    },
+  }));
   acts.appendChild(btn('吊销检查', {
     icon: 'shield',
     variant: 'tonal',

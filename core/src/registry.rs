@@ -57,6 +57,7 @@ pub const COMMANDS: &[Cmd] = &[
     Cmd { name: "keybox-delete", group: "keybox", summary: "从池里删除一份 keybox", args: &[arg("name", true, "池内名字")], writes: &["pool_dir"], page: "keybox" },
     Cmd { name: "keybox-verify", group: "keybox", summary: "体检一份 keybox 的证书链（根是否 Google）", args: &[arg("name", false, "池内名字，缺省为当前生效")], writes: &[], page: "keybox" },
     Cmd { name: "keybox-prune", group: "keybox", summary: "把池里已过期的条目挪进 expired/", args: &[], writes: &["pool_dir"], page: "keybox" },
+    Cmd { name: "keybox-fetch", group: "keybox", summary: "从 keybox.sources（或 url=）拉候选，验过 Google 链才入库", args: &[arg("url", false, "单个候选链接，缺省读 keybox.sources")], writes: &["pool_dir"], page: "keybox" },
     Cmd { name: "keybox-revoke-check", group: "keybox", summary: "对照 Google 吊销名单隔离已作废的 keybox", args: &[arg("force", false, "忽略缓存重新拉名单")], writes: &["pool_dir", "revoke_cache"], page: "keybox" },
 
     Cmd { name: "attest-log", group: "attest", summary: "出证审计（最近 N 条）", args: &[arg("limit", false, "默认 50")], writes: &[], page: "logs" },
@@ -101,7 +102,7 @@ mod tests {
             assert!(seen.insert(c.name), "重复命令 {}", c.name);
             assert!(!c.summary.is_empty());
         }
-        assert_eq!(COMMANDS.len(), 43, "契约仍是 43 条");
+        assert_eq!(COMMANDS.len(), 44, "契约仍是 44 条");
     }
 
     #[test]

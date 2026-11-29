@@ -57,9 +57,11 @@ echo $! >"$HOME_DIR/watchdog.pid"
     while true; do
         sleep 21600
         "$CORE" keybox-prune >/dev/null 2>&1
+        # 有 keybox.sources 才真的去拉；没配置时它立刻返回，不连网络。
+        "$CORE" keybox-fetch >/dev/null 2>&1
         "$CORE" keybox-revoke-check >/dev/null 2>&1
         "$CORE" boot late >/dev/null 2>&1
-        echo "=== $(date) housekeeping: keybox-prune + keybox-revoke-check + boot late"
+        echo "=== $(date) housekeeping: keybox-prune + keybox-fetch + keybox-revoke-check + boot late"
     done
 ) &
 echo "$!" >"$HOME_DIR/housekeeping.pid"
