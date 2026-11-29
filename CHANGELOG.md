@@ -6,10 +6,20 @@
 
 #### 2026-11-29 WebUI 读不到状态（KernelSU 通道形态）
 
-- **根因**：KernelSU 的 JS 接口是 `ksu.exec(cmd, opts, (errno, stdout, stderr) => …)`，三参数；旧代码按「单个结果对象」解析，于是 `errno` 被当成整个结果、`stdout` 永远为空 —— 每个命令都落到 `E_BAD_OUTPUT`，首屏就成了「读不到状态」。现在两种形态都归一化（结果对象 / JSON 字符串 / 三参数）。
-- `tools/webui-boot-check.mjs`（新）：用最小 DOM 影子跑**随包的那份单文件页面**，分别用两种通道形态各启动一次，断言首屏有内容、没有落到错误页；已接进 `tools/build.sh`。
+- **根因**：KernelSU 的 JS 接口是 `exec(cmd, optionsJson, callbackName)` —— `options` 是 JSON
+  **字符串**，第三个参数是**全局函数的名字**（Java 侧拼成 `callbackName(code, stdout, stderr)`
+  再以 `javascript:` 执行）。旧代码传的是对象 + 函数对象，WebView 做 Java 参数转换时直接抛
+  `Java exception was raised during method invocation`，于是每个命令都失败、首屏成了「读不到状态」。
+  现在 `webui/src/api.js` 会探测三种已知形态（名字回调 / 位置参数回调 / 单结果对象回调）并把
+  命中的那种缓存下来，之后所有命令都走它。
+- `tools/webui-boot-check.mjs`（新）：用最小 DOM 影子跑**随包的那份单文件页面**，三种通道形态各
+  启动一次，断言首屏有内容、没有落到错误页；已接进 `tools/build.sh`（改 `api.js` 后必须
+  `node tools/webui-build.mjs` 重建页面，否则测的是旧页面）。
 - 失败文案改成可排查的：`命令没有回 JSON（errno=N · stdout=… · stderr=…）`，首页显示 `读不到状态（E_XXX）：<原因>`。
 - 模块目录原来落成 771（管理器若以非 root 进程读 `webroot` 会读不到），`tools/build.sh` 与 `tools/install-device.*` 现在把 `bin/lib/webroot/zygisk` 明确设成 755。
+- keybox 换箱等待从 25×1s 收成 20×250ms：hook 的 inotify 回调通常一帧就到，等 25 秒只会把
+  写锁和界面一起卡住；5 秒内没回写就回滚并报「hook 没接受这份 keybox」。
+
 
 #### 2026-11-29 TEE 卡片排查 + 热更新重启修复
 

@@ -133,6 +133,12 @@ node tools/pi-play.mjs --wait 40                                             # �
 - **PowerShell 里 `git commit -m "中文…"` 会把提交信息写成 GBK**：本地 `git log` 看着正常，
   GitHub 上全是乱码。中文提交信息写成 UTF-8 文件再 `git commit -F <文件>`
   （写文件用 `[System.IO.File]::WriteAllText(..., UTF8Encoding($false))` 或 write 工具）。
+- **WebUI 只能按 KernelSU 声明的形态调**：`ksu.exec(cmd, optionsJson, callbackName)`，
+  `options` 是 JSON **字符串**（`'{}'`），第三个参数是**全局函数的名字**（Java 侧拼成
+  `callbackName(code, stdout, stderr)` 再 `loadUrl` 执行），传函数对象会得到
+  `Java exception was raised during method invocation`。`webui/src/api.js` 现在会探测
+  三种形态并缓存命中的那种；改完必须 `node tools/webui-build.mjs` 重建随包页面，
+  否则 `tools/webui-boot-check.mjs` 测的还是旧页面（这个坑真的踩过）。
 
 ## 8. 还没做的事（按价值排序）
 

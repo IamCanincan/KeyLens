@@ -185,8 +185,10 @@ fn activate(paths: &Paths, bytes: &[u8]) -> Result<i64> {
     let _ = fs::remove_file(paths.file("status"));
     state::write_atomic(&active, bytes, "keystore:keystore", 0o600, Some("keystore_data_file"))
         .map_err(|e| Error::io("写 keybox", e))?;
-    for _ in 0..25 {
-        std::thread::sleep(Duration::from_secs(1));
+    // hook 的 inotify 回调通常在 1 帧内就到；5 秒还没回来说明它根本没在听，
+    // 与其握着写锁等 25 秒（界面里就是「卡住」），不如早点回滚、把原因报清楚。
+    for _ in 0..20 {
+        std::thread::sleep(Duration::from_millis(250));
         if let Some(v) = active_not_after(paths) {
             return Ok(v);
         }
