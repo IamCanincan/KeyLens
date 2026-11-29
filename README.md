@@ -70,6 +70,16 @@ powershell -File tools/release.ps1
 powershell -File tools/release.ps1 -Install
 powershell -File tools/release.ps1 -Install -ThreeGreen
 
+发版（需要 gh 已登录或有 GH_TOKEN，且能 push）：
+
+```powershell
+powershell -File tools/publish-release.ps1 -DryRun   # 先看它会做什么
+$env:GH_TOKEN = 'ghp_...'
+powershell -File tools/publish-release.ps1           # 构建 -> gh release -> 推进 update.json
+```
+
+`tools/build.sh` 只写 `dist/update.json`（候选）；根 `update.json` 是线上渠道，只有 `publish-release.ps1`（或手工 `node tools/make-update-json.mjs --write-root`）才会推进它。
+
 # 单独调原生层（在 WSL 里跑）
 sh tools/build-native.sh          # 或 --only km|hook|inject|watch|identity|selftest
 

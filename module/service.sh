@@ -50,9 +50,10 @@ done
 ) &
 echo $! >"$HOME_DIR/watchdog.pid"
 
-# 定时管家：每 6 小时做一次「清过期 keybox + 重新选箱」。
+# 定时管家：每 6 小时做一次「清过期 keybox + 重新选箱 + 重签新出现的旧链」。
 # 三绿依赖 keybox 的叶证书，箱到期后如果不换，STRONG 会静默掉；
 # 这里不需要网络、不需要用户操作，到期当天就会被换到池里最远的那份。
+# `keys all=1` 是增量的：已被当前 keybox 签过的链会跳过，只补新出现的。
 (
     while true; do
         sleep 21600
@@ -61,7 +62,8 @@ echo $! >"$HOME_DIR/watchdog.pid"
         "$CORE" keybox-fetch >/dev/null 2>&1
         "$CORE" keybox-revoke-check >/dev/null 2>&1
         "$CORE" boot late >/dev/null 2>&1
-        echo "=== $(date) housekeeping: keybox-prune + keybox-fetch + keybox-revoke-check + boot late"
+        "$CORE" keys all=1 >/dev/null 2>&1
+        echo "=== $(date) housekeeping: keybox-prune + keybox-fetch + keybox-revoke-check + keys all=1 + boot late"
     done
 ) &
 echo "$!" >"$HOME_DIR/housekeeping.pid"

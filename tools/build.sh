@@ -181,27 +181,16 @@ with zipfile.ZipFile(dst) as z:
 print("zip 权限校验通过")
 PY
 
-echo "== sha256 / update.candidate.json"
-python3 - "$OUT" "$ZIP" "$version" "$code" <<'PY'
-import hashlib, json, os, sys
-out, name, ver, code = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
-p = os.path.join(out, name)
-digest = hashlib.sha256(open(p, "rb").read()).hexdigest()
+echo "== sha256 / dist/update.json"
+python3 - "$OUT" "$ZIP" <<'PY'
+import hashlib, os, sys
+out, name = sys.argv[1], sys.argv[2]
+digest = hashlib.sha256(open(os.path.join(out, name), "rb").read()).hexdigest()
 with open(os.path.join(out, "sha256sum.txt"), "w") as f:
     f.write(digest + "  " + name + "\n")
-bare = ver.lstrip("v")
-doc = {
-    "version": ver,
-    "versionCode": int(code),
-    "zipUrl": "https://github.com/IamCanincan/KeyLens/releases/download/v" + bare + "/" + name,
-    "sha256": digest,
-    "changelog": "https://raw.githubusercontent.com/IamCanincan/KeyLens/main/CHANGELOG.md",
-}
-# The repository-root update.json is the live channel. Advance it separately after release.
-with open(os.path.join(out, "update.candidate.json"), "w", encoding="utf-8") as f:
-    json.dump(doc, f, ensure_ascii=False, indent=2)
-    f.write("\n")
 print("sha256:", digest)
 PY
+# 候选 update.json（真正发版时才写根 update.json，见 tools/make-update-json.mjs）
+"$NODE" tools/make-update-json.mjs
 
 echo "== 完成：$OUT/$ZIP"
