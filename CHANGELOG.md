@@ -4,6 +4,18 @@
 
 ### 5.0.0 - 2026-11-28
 
+#### 2026-11-30 旧链重签开工：keystore2 只读检查器
+
+- 新增 `keylens-keys`（`native/keys-tool.cpp`）：走 keystore2 的 AIDL 接口
+  `listEntriesBatched` + `getKeyEntry`，按 uid 列出密钥并读出证书/证书链。
+  真机（GMS uid 10101）实测：`keys 2`、`kl_attest_probe cert=673 chain=2488`，
+  两个字段都是纯 DER（叶子单张、链多张连写）。
+- 工具链：`tools/fetch-aidl.sh` 取 build-tools 的 `aidl`，`tools/aidl-gen.sh` 生成 NDK 风格
+  C++ 绑定（keymint + keystore2 + secureclock + sharedsecret），`native/build-keys.sh` 链接设备
+  `libbinder_ndk.so`；`tools/build-native.sh --only keys` 一并接上（缺依赖时打印跳过原因）。
+- 目的：为「旧链重签」铺路——用当前 keybox 给已存在的密钥重签证书链，再通过
+  `IKeystoreService.updateSubcomponent` 写回。还缺 TA 侧的签链能力（见 `docs/v5/ARCH.md` §7.4）。
+
 #### 2026-11-30 界面补齐 RKP 卡片 + 锁测试去抖
 
 - **关于页新增 RKP 卡片**：显示远端配置组件在不在、协议版本、以及「是否被我们拦截」——

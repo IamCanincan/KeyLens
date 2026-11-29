@@ -76,5 +76,16 @@ if want selftest; then
   fi
 fi
 
+# --- keys：keystore2 只读检查器（需要 aidl 编译器 + 设备 libbinder_ndk）----
+if want keys; then
+  say "keylens-keys（keystore2 密钥/证书只读查看）"
+  if [ -x build/aidl-tools/aidl ] && [ -f native/out/device-libs/libbinder_ndk.so ]; then
+    sh tools/aidl-gen.sh
+    sh native/build-keys.sh
+  else
+    skip "keylens-keys" "缺 build/aidl-tools/aidl（sh tools/fetch-aidl.sh）或 native/out/device-libs/libbinder_ndk.so"
+  fi
+fi
+
 say "产物"
 ls -l native/out/*.so native/out/keylens-* 2>/dev/null || true

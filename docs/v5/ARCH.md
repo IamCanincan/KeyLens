@@ -181,6 +181,29 @@ v5 判定顺序（`route.cpp`，纯函数，主机可单测）：
   `waitForService` 换对象，真机确认 keystore2 导入这两个符号）留到需要接管 RPC 或区分
   StrongBox 时再做，细节见 `docs/v5/RELAY-PLAN.md`。
 
+### 7.4 旧链重签（2026-11-30 开工）
+
+目标：换 keybox 后，让**已经存在的密钥**也拿到当前 keybox 的证书链，而不是只提醒「旧链」。
+
+- 写回通道：keystore2 的官方 binder 接口
+  `IKeystoreService.updateSubcomponent(key, publicCert?, certificateChain?)`——只替换证书链，
+  不动密钥材料（AOSP 自带用例 `keystore2/tests/keystore2_client_update_subcomponent_tests.rs`）。
+- 只读检查器（已完成）：`native/keys-tool.cpp` → `native/out/keylens-keys`。
+  - `keylens-keys list <uid>`：`listEntriesBatched(Domain::APP, uid)`，逐个 `getKeyEntry`，打印
+    `alias / cert=<n> / chain=<n>`。
+  - `keylens-keys dump <uid> <alias>`：打印证书与链的 DER 头，用来确认 blob 形状。
+  - 真机实测（GMS uid 10101）：`keys 2`、`kl_attest_probe cert=673 chain=2488`；
+    `cert_hex` 以 `3082029d` 开头、`chain_hex` 以 `30820230` 开头 ⇒ **两个字段都是纯 DER**
+    （`certificate` 是单张叶子，`certificateChain` 是多张 DER 连写，不是 CBOR）。
+- 工具链（一次性）：`tools/fetch-aidl.sh` 取 build-tools r34 的 `aidl`（需 `LD_LIBRARY_PATH=<build-tools>/lib64`），
+  `tools/aidl-gen.sh` 用 `--lang=ndk --structured --stability=vintf` 把 `native/third_party/interfaces/security/{keymint,keystore2,secureclock,sharedsecret}/aidl`
+  生成为 `build/aidl-ks2-ndk/`；`native/build-keys.sh` 对着设备 `libbinder_ndk.so` 链接。
+  CI 没有 aidl 与设备库，`tools/build-native.sh --only keys` 会打印跳过原因。
+- 还缺（下一步）：TA 侧「用 keybox 叶私钥给外部公钥签一条新链」的 C ABI
+  （现 ABI 只有 generate/import/begin/update/finish/getKeyCharacteristics/upgradeKey，没有 mint），
+  拿到后 `keylens-keys resign <uid> <alias> [--dry-run]` 调 `updateSubcomponent` 写回，
+  再由 core 的 `keys` 命令与 WebUI 串起来。
+
 ## 8. 证词保真
 
 - `verified boot key/hash`、`deviceLocked`、osVersion、patchLevel 来源优先级：
