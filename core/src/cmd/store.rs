@@ -67,6 +67,31 @@ pub fn run(_paths: &Paths) -> Result<J, Error> {
     // GMS 在不在、以及商店版本号能不能读到。
     let gms = sys::uid_from_packages_list("com.google.android.gms").is_some();
     out.boolean("gms_present", gms);
+    // provider：Play Integrity 的 provider 由 GMS 注册，名字里带 integrity；没有它时
+    // 检测方会直接报错，PIF 的 spoofProvider 就是给这种机器兜底的。
+    let gms_dump = if gms { dumpsys_package("com.google.android.gms") } else { None };
+    let mut names: Vec<String> = Vec::new();
+    if let Some(text) = gms_dump.as_deref() {
+        for line in text.lines() {
+            let line = line.trim();
+            if !line.starts_with("Provider{") {
+                continue;
+            }
+            // Provider{9a1b2c3 com.google.android.gms/....Provider}
+            if let Some(rest) = line.split_whitespace().nth(1) {
+                let name = rest.trim_end_matches('}').to_string();
+                if !name.is_empty() && !names.iter().any(|n| n == &name) {
+                    names.push(name);
+                }
+            }
+        }
+    }
+    let integrity = names.iter().any(|n| n.to_ascii_lowercase().contains("integrity"));
+    names.sort();
+    names.truncate(8);
+    out.arr_str("gms_providers", &names);
+    out.boolean("integrity_provider_seen", integrity);
+
     let mut notes: Vec<String> = Vec::new();
     match genuine {
         Some(true) => notes.push("Play 商店是原版签名，spoofSignature 不需要".into()),
@@ -75,6 +100,12 @@ pub fn run(_paths: &Paths) -> Result<J, Error> {
     }
     if !gms {
         notes.push("GMS 不在，Play Integrity 本身不可用".into());
+    }
+    if gms && !integrity {
+        notes.push(
+            "GMS 的 provider 里没看到名字带 integrity 的（三绿正常时很常见，只有检测器报 provider 缺失才需要 spoofProvider）"
+                .into(),
+        );
     }
     notes.push("spoofProvider 的强制实现依赖 system_server 侧 hook（PIF 用注入 dex 做），本模块只有检测".into());
     out.arr_str("notes", &notes);
