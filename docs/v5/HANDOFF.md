@@ -88,7 +88,7 @@ wsl -d Debian --cd 'D:\Github Repositories\KeyLens' -- sh tools/build.sh
 powershell -NoProfile -ExecutionPolicy Bypass -File tools\install-device.ps1
 
 # 验收
-powershell -NoProfile -ExecutionPolicy Bypass -File tools\verify-device.ps1   # 28 项
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\verify-device.ps1   # 29 项
 node tools/pi-play.mjs --wait 40                                             # 三绿（需解锁）
 ```
 
@@ -105,7 +105,7 @@ node tools/pi-play.mjs --wait 40                                             # �
 | `tools/build.sh` | 唯一构建入口（core 单测 → 原生 → 界面 → 组装 → ZIP → 自检） |
 | `tools/build-native.sh` | 原生层按需编译 |
 | `tools/install-device.ps1` / `.sh` | 热更新装机（推文件 → 重启管家 → 重启 keystore2） |
-| `tools/verify-device.ps1` | 28 项真机验收（注入、库、契约、体检、keybox、pi、hook、rkp、审计、备份回环） |
+| `tools/verify-device.ps1` | 29 项真机验收（注入、库、契约、体检、keybox、pi、hook、rkp、审计、备份回环、健壮性） |
 | `tools/pi-play.mjs` | 走 Play 商店 → 头像 → 设置 → 常规 → 开发者选项 → 检查完整性，读 Labels |
 | `tools/three-green.ps1` | 备选入口（侧载 SPIC）；SPIC 恒 `UNEVALUATED`，**不能当证据** |
 | `tools/check-robust.sh` | 18 项坏输入健壮性自检（构建里跑） |

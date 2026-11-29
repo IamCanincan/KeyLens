@@ -154,6 +154,10 @@
   恢复 → 要求文件 md5 与备份前逐字节一致 → 删掉临时备份」。这条覆盖的是唯一可能悄悄吃掉用户
   名单的路径（`backup-restore` 会同时重写 targets / identity / 按需重建 `.kl-hal-info`），
   真机上实测 `targets restored byte-identical`。
+* **健壮性验收（第 29 项）**：`tools/check-robust.sh` 原样推到设备上跑——把二进制的 targets、
+  坏 XML、坏 manifest、坏 kv、二进制日志和不存在的 keybox 全塞进临时 `KEYLENS_MODDIR/HOME/KS`
+  里，18 项命令必须回 JSON 信封、退出码 0..3、stderr 里不许出现 `panicked at`。理由很直接：
+  这个二进制挂在 `post-fs-data`/`service` 里，panic 一次就是开不了机或注入不回来。
 * **界面全量重写（MD3）**：旧的 v4 界面（`native/webui/`）与其 kv/TSV 兼容层整块删除，换成
   `webui/src/` 下的原生 JS + Material 3 设计令牌（`--md-sys-color-*`、shape、elevation、typescale），
   直接读 core 的 JSON 信封。五个主页面（首页 / 名单 / 身份 / 证据 / 更多）+ 六个二级页，

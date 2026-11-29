@@ -72,3 +72,5 @@ if [ "$fail" -gt 0 ]; then
     exit 1
 fi
 echo "健壮性自检通过（$n 项）"
+# ASCII 标记：verify-device.ps1 只认这一行（PS 5.1 脚本正文要保持纯 ASCII）。
+echo "robust OK ($n checks)"

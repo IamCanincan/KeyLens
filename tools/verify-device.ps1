@@ -163,6 +163,18 @@ if ($before -and $before -eq $after -and [int]$injected -ge 1) {
     Report 'backup.roundtrip' 'FAIL' ("before=$before after=$after injected=$injected")
 }
 
+# Robustness: run tools/check-robust.sh on the device against the installed
+# binary. It feeds binary targets, broken XML, bad manifests and unwritable dirs,
+# and requires JSON errors (never a panic) - a panic in this binary is a bootloop
+# or a keystore that never comes back.
+$rb = Join-Path $PSScriptRoot 'check-robust.sh'
+if (Test-Path $rb) {
+    & adb push $rb /data/local/tmp/kl-robust.sh 2>&1 | Out-Null
+    $rob = Sh 'TMPDIR=/data/local/tmp sh /data/local/tmp/kl-robust.sh /data/adb/modules/keylens/bin/keylens-core'
+    if ($rob -like '*robust OK*') { Report 'robust.inputs' 'PASS' '18 hostile inputs, no panic' }
+    else { Report 'robust.inputs' 'FAIL' $rob.Substring(0, [Math]::Min(140, $rob.Length)) }
+} else { Report 'robust.inputs' 'WARN' 'tools/check-robust.sh not found' }
+
 if (-not $Quiet) {
   Write-Host ''
   Write-Host ("total={0} fail={1} warn={2}" -f $script:total, $script:fail, $script:warn)
