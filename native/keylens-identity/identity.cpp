@@ -81,7 +81,10 @@ struct Config {
           const std::string key = trim(line.substr(0, eq));
           const std::string val = trim(line.substr(eq + 1));
           if (key.rfind("target.", 0) == 0) {
-            if (!val.empty()) targets[val] = true;
+            // 下发格式是 `target.<包名>=1`：包名在 key 里，值只是占位符。
+            std::string pkg = trim(key.substr(7));
+            if (pkg.empty()) pkg = val;
+            if (!pkg.empty()) targets[pkg] = true;
           } else {
             values[key] = val;
           }
@@ -697,12 +700,20 @@ class KeyLensIdentity : public zygisk::ModuleBase {
     // 默认只服务 Play DroidGuard 与 Play 商店；IDENTITY_SCOPE=targets 时扩到
     // 拦截名单里的包，=all 时扩到所有应用（代价是每个进程都要过一次 companion）。
     const bool broad = config_.scope != "play";
+    // 进程名可能是 `包名:子进程`，名单按包名匹配。
+    const std::string pkg = name.substr(0, name.find(':'));
+    const bool named =
+        config_.targets.count(name) > 0 || config_.targets.count(pkg) > 0;
     const bool in_scope = unstable_ || vending_ || config_.scope == "all" ||
-                          (config_.scope == "targets" && config_.targets.count(name) > 0);
+                          (config_.scope == "targets" && named);
     if (!in_scope) {
+      LOGI("skip %s (scope=%s targets=%zu unstable=%d vending=%d)", name.c_str(),
+           config_.scope.c_str(), config_.targets.size(), (int)unstable_, (int)vending_);
       api_->setOption(zygisk::DLCLOSE_MODULE_LIBRARY);
       return;
     }
+    LOGI("scope hit %s (scope=%s targets=%zu)", name.c_str(), config_.scope.c_str(),
+         config_.targets.size());
     api_->setOption(zygisk::FORCE_DENYLIST_UNMOUNT);
     loaded_ = true;
     if (config_.spoof_props && (unstable_ || broad)) apply_properties(config_);

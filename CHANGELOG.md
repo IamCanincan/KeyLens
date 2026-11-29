@@ -11,6 +11,9 @@
 - 作用域非 `play` 时，Build 字段与系统属性对名单内进程一并伪装——之前只有 DroidGuard 能拿到属性。
 - 体检新增「身份层」行：伪装开关开着但 Zygisk 没跑时直接点名，避免「以为开了、其实没生效」。
 - 注意：Zygisk 在进程孵化时 mmap `zygisk/arm64-v8a.so`，换身份层**必须重启**才生效（核心与 `libkeylens.so` 仍可热换）。
+- 修复：`target.<包名>=1` 下发后曾把「值」当包名收进名单（名单只剩一个 `1`，作用域对谁都不命中）；
+  同时进程名带 `:子进程` 后缀时按包名前缀匹配。重启后实测 `targets=13`、Duck Detector 命中并拿到
+  `Build spoofed for scoped app`，Play 仍 `3/3 [BASIC DEVICE STRONG]`。
 
 
 #### 2026-11-30 旧链重签开工：keystore2 只读检查器
