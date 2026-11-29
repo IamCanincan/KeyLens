@@ -26,7 +26,7 @@ rm -f /data/adb/modules/keylens/disable /data/adb/modules/keylens/update
 rm -rf /data/local/tmp/kl5
 cat /data/adb/modules/keylens/module.prop | head -3
 '
-echo "install: 装好了，热更新生效（未重启；改了 post-fs-data.sh / sepolicy.rule 才需要 adb reboot）"
+echo "install: 模块文件已上传"
 
 if [ "$reboot_after" = 1 ]; then
     adb reboot
@@ -50,6 +50,5 @@ while [ "$i" -lt 20 ]; do
     fi
     i=$((i + 1))
 done
-echo "install: 热更新没重新注入，退回整机重启" >&2
-adb reboot
+echo "install: 热更新在 20 秒内未重新注入，设备未重启" >&2
 exit 1

@@ -2,7 +2,7 @@
 # 唯一的构建入口：schema 自检 → core（musl 静态）→ WebUI → 组装 → ZIP → 校验 → sha256。
 # 在 WSL 里跑（需要 cargo / node / python3）：
 #   wsl -d Debian --cd 'D:\Github Repositories\KeyLens' -- sh tools/build.sh
-# 产物：dist/module/（解包后的模块树）、dist/KeyLens-vX.Y.Z.zip、dist/update.json
+# 产物：dist/module/（解包后的模块树）、dist/KeyLens-vX.Y.Z.zip、dist/update.candidate.json
 set -eu
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -164,7 +164,7 @@ with zipfile.ZipFile(dst) as z:
 print("zip 权限校验通过")
 PY
 
-echo "== sha256 / update.json"
+echo "== sha256 / update.candidate.json"
 python3 - "$OUT" "$ZIP" "$version" "$code" <<'PY'
 import hashlib, json, os, sys
 out, name, ver, code = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
@@ -180,8 +180,10 @@ doc = {
     "sha256": digest,
     "changelog": "https://raw.githubusercontent.com/IamCanincan/KeyLens/main/CHANGELOG.md",
 }
-json.dump(doc, open(os.path.join(out, "update.json"), "w"), ensure_ascii=False, indent=2)
-json.dump(doc, open("update.json", "w"), ensure_ascii=False, indent=2)
+# The repository-root update.json is the live channel. Advance it separately after release.
+with open(os.path.join(out, "update.candidate.json"), "w", encoding="utf-8") as f:
+    json.dump(doc, f, ensure_ascii=False, indent=2)
+    f.write("\n")
 print("sha256:", digest)
 PY
 

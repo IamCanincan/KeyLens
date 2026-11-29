@@ -43,8 +43,14 @@ function CheckFile([string]$path, [string]$mode) {
   else { Report ("file:" + $path) 'PASS' ("$perm $owner") }
 }
 
-& adb root 2>&1 | Out-Null
-Start-Sleep -Milliseconds 500
+if ((Sh 'id -u') -ne '0') {
+  & adb root 2>&1 | Out-Null
+  Start-Sleep -Milliseconds 500
+  if ((Sh 'id -u') -ne '0') {
+    Write-Error 'Device verification requires a connected device with root ADB access.'
+    exit 1
+  }
+}
 
 $boot = Sh 'getprop sys.boot_completed'
 if ($boot -eq '1') { Report 'boot_completed' 'PASS' '1' } else { Report 'boot_completed' 'FAIL' $boot }

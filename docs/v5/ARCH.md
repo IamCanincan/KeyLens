@@ -212,7 +212,7 @@ v5 判定顺序（`route.cpp`，纯函数，主机可单测）：
 
 - 唯一入口：`node tools/build.mjs [--release]`，步骤：schema 生成自检 → Rust core（musl，静态）→
   WebUI → native（WSL/NDK，见下）→ 组装 `dist/module/` → `dist/KeyLens-vX.zip` → 结构校验 →
-  `sha256` → `dist/update.json` 片段。
+  `sha256` → `dist/update.candidate.json` 片段。
 - native 交叉编译在 WSL 里跑（Windows 无链接器），脚本固定 `NDK=/opt/android-ndk`、不用 `/home/Can`
   绝对路径；core 用 `aarch64-unknown-linux-musl` 静态链接（真机已验证可用）。
 - CI：`build.yml` = 主机测试 + schema/contract 闸 + Rust 单测；`release.yml` = ubuntu 容器（NDK r27 +
@@ -269,7 +269,7 @@ v5 判定顺序（`route.cpp`，纯函数，主机可单测）：
 | 遗留树收口 | 完成 | `rust/`、`webui/`、`native/automation/`、61 套 v3 套件、两条 v3 workflow 已删除；单树只剩 `module/ core/ native/ native/webui/ schema/ tools/ tests/fixtures/` |
 | P1 42 条命令 Rust 化 | 完成 | `cargo test` 55 项（含界面契约对拍、update 渠道解析）；新界面直接吃 JSON 契约；真机 22 项体检 bad=0 |
 | 运行时接线 | 完成 | `boot early/late`、lib 同步、注入、watch 守护、固定目标自愈 |
-| 构建 / 发布链 | 完成 | `tools/build.sh` 单入口（含原生层，可复现：两次构建 ZIP sha256 相同）；`tools/release.ps1` 构建→装机→验收一条命令；CI 两条 job（core+界面、native） |
+| 构建 / 发布链 | 完成 | `tools/build.sh` 单入口（含原生层，可复现：两次构建 ZIP sha256 相同）；`tools/release.ps1` 默认仅打包，`-Install` 启用热更新与验收；CI 两条 job（core+界面、native） |
 | 证词 ROT | 完成 | 优先 keybox 叶证书的 attestation 扩展（`.kl-rot`），缺失回落 seed；真机那份 keybox 无扩展，`rot_present=false` |
 | 界面过渡 | 完成（11-28 替换） | 旧的 `native/webui/` 与 `compat.js` 已删除；新界面 `webui/src/**` 直接吃 JSON 契约，`tools/webui-build.mjs` 出单文件产物，`ui-render` 35 项渲染断言 + 两条跨层单测 |
 | 真机三绿 | 完成 | 2026-11-28 实测 Play 商店「检查完整性」返回 `MEETS_BASIC_INTEGRITY, MEETS_DEVICE_INTEGRITY, MEETS_STRONG_INTEGRITY`。根因是 TA 拒绝 ID 证词（`CANNOT_ATTEST_IDS`：GMS 按真实机型请求、模块预置伪装身份），改成回显调用方请求后通过；验收 `node tools/pi-play.mjs`，细节见 `docs/v5/PI-DEBUG.md` |
@@ -294,7 +294,7 @@ v5 判定顺序（`route.cpp`，纯函数，主机可单测）：
 ```sh
 wsl -d Debian --cd '<repo>' -- sh tools/dev-core.sh test      # 单元 + 契约对拍
 wsl -d Debian --cd '<repo>' -- sh tools/build.sh              # 构建 + 兼容层/界面链路自检
-powershell -File tools/release.ps1                             # 构建 + 装机重启 + 验收
+powershell -File tools/release.ps1 -Install                    # 构建 + 热更新 + 验收
 powershell -File tools/verify-device.ps1                       # 只跑真机验收（27 项，含 audit/pi/rkp/hook）
 node tools/pi-play.mjs                                         # 三绿验收（Play 商店「检查完整性」）
 adb shell /data/adb/modules/keylens/bin/keylens-core pi        # 三绿就绪自检（不打开 Play）

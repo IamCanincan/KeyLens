@@ -1,12 +1,12 @@
 # KeyLens v5 - one-shot release pipeline.
 #
-#   build (WSL, single entry) -> install + reboot -> device acceptance -> optional three-green
+#   Build in WSL. Device installation and verification require -Install.
 #
 # Usage:
 #   powershell -NoProfile -ExecutionPolicy Bypass -File tools\release.ps1
-#   ... -SkipInstall        # only build, print sha256
-#   ... -SkipVerify         # build + install
-#   ... -ThreeGreen         # also wait for unlock and read Play Integrity verdicts
+#   ... -Install             # build, hot-install, then verify
+#   ... -Install -SkipVerify # build and hot-install only
+#   ... -Install -ThreeGreen # also wait for unlock and read Play Integrity verdicts
 #   ... -SkipNative         # reuse existing native/out artifacts
 #
 # Keep this file pure ASCII: PowerShell 5.1 reads BOM-less UTF-8 as ANSI.
@@ -15,8 +15,12 @@ param(
   [switch]$SkipInstall,
   [switch]$SkipVerify,
   [switch]$ThreeGreen,
-  [switch]$SkipNative
+  [switch]$SkipNative,
+  [switch]$Install
 )
+
+if ($Install -and $SkipInstall) { throw 'Choose either -Install or -SkipInstall.' }
+if ($ThreeGreen -and (-not $Install -or $SkipVerify)) { throw '-ThreeGreen requires -Install with verification enabled.' }
 
 $ErrorActionPreference = 'Continue'
 $root = Split-Path -Parent $PSScriptRoot
@@ -41,7 +45,7 @@ if (Test-Path -LiteralPath $sumFile) {
   Write-Host 'WARN dist/sha256sum.txt missing'
 }
 
-if ($SkipInstall) {
+if (-not $Install) {
   Write-Host ''
   Write-Host 'release: built only (install skipped)'
   exit 0

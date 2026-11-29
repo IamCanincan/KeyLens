@@ -11,8 +11,9 @@ KeyLens 是一个 Android KernelSU / Magisk 模块：**自托管的软件 KeyMin
 keybox 签出完整证明链；其余请求原样交给真 TEE。目的是让 Play Integrity 在
 userdebug / 第三方 ROM 上拿到 **BASIC + DEVICE + STRONG 三绿**。
 
-当前版本 **v5.0.0**（versionCode 2026112800），HEAD `551c3dc`，`origin/main` 已同步，CI 两个
-job（`core + 界面 + 契约`、`native`）全绿。
+本地开发版本 **v5.0.0**（versionCode 2026112800）保存在 `codex/local-unreleased-2026-11-29`。
+公开的 `origin/main`、Release 和更新清单以 **v3.0.7** 为准。下文的真机记录是此前对 v5 的实测。
+当前设备提供电脑网络热点，真机装机和验收前需考虑连接是否会中断。
 
 ## 2. 现在的真实状态（别怀疑，都实测过）
 
@@ -75,7 +76,7 @@ docs/v5/     ARCH.md（决策与现状）、PI-DEBUG.md（三绿根因）、DUCK
 ```sh
 # 构建（唯一入口）：NDK 用 /opt/android-ndk/android-ndk-r27d
 wsl -d Debian --cd 'D:\Github Repositories\KeyLens' -- sh tools/build.sh
-# 产物：dist/KeyLens-v5.0.0.zip、dist/module/、dist/sha256sum.txt、dist/update.json
+# 产物：dist/KeyLens-v5.0.0.zip、dist/module/、dist/sha256sum.txt、dist/update.candidate.json
 #   KL_SKIP_NATIVE=1 沿用现有原生产物；KL_REBUILD_NATIVE=1 强制重编原生层
 
 # 装机（Windows 侧，热更新，不重启；改 sepolicy/post-fs-data 才加 -Reboot）
@@ -90,7 +91,7 @@ node tools/pi-play.mjs --wait 40                                             # �
 `watch` 需要真机 `/system/lib64/libbinder_ndk.so`、`selftest` 需要 aarch64 `libcrypto.so`，
 用 `sh tools/pull-device-libs.sh` 拉到 `native/out/device-libs/`（CI 上这两项跳过）。
 
-`tools/release.ps1` = 构建 → 装机 → 验收 →（可选）三绿，一条命令。
+`tools/release.ps1` 默认只打包。显式加 `-Install` 才热更新并验收。热更新失败会报错，整机重启需直接调用装机脚本并显式传 `-Reboot`。
 
 ## 6. 工具清单
 
@@ -130,12 +131,12 @@ node tools/pi-play.mjs --wait 40                                             # �
 1. **keybox 供应（唯一硬风险）**：池里唯一 Google 根那份叶证书 **2026-12-04 到期**，
    `pi.successors=0`（没有更晚的 Google 根可接替）。到期当天 STRONG 会掉，需要用户放
    1–2 份长期有效的 keybox。
-2. **发布链闭环**：`update.json` 指向 `releases/download/v5.0.0/KeyLens-v5.0.0.zip`，
-   但 GitHub 上没有这个 release（`gh` 未登录）。需要一 token 建 release 并上传
-   `dist/KeyLens-v5.0.0.zip`，否则 `update-fetch` 只能拿到 `E_BAD_STATE`。
-3. **可选项**：`doctor` 的 selftest 结果开机缓存一次（再省 ~50ms）；多模块 GOT；
+2. **发布链闭环**：根目录 `update.json` 是已发布版本的更新入口，目前指向 v3.0.7。构建只生成 `dist/update.candidate.json` 候选清单。正式发布时先上传并核对 ZIP，再更新根目录清单。
+3. **可选项**：多模块 GOT；
    注入提前到 keystore2 启动前（现在入口 A 只是兜底——keystore2 启动时就把 HAL 取进缓存，
    证据见 `docs/v5/RELAY-PLAN.md` 的 M0 结论）；真机 UI 手点一遍（脚本只验文本）。
+
+`doctor` 的 selftest 成功结果已按开机和输入文件状态缓存。首次体检运行自检。自检程序、keybox 或相关状态变更后重新检查。2026-11-29 在 XQ-DQ72 上用临时 ARM64 二进制和独立 `KEYLENS_HOME` 测了 10 组。整条 `doctor` 命令的中位耗时从冷缓存 142.2 ms 降至热缓存 105.0 ms（约 26%）。每组冷、热输出逐字节一致，热读未重写缓存。临时副本测试已清理，手机在测试前后保持同一开机会话。
 
 ## 9. 已验证的否决记录（别重做）
 

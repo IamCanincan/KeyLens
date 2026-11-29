@@ -64,9 +64,11 @@ tools/build.sh     唯一构建入口（WSL）
 # （有 NDK 就重编，KL_SKIP_NATIVE=1 沿用现有产物）→ 组装 → 自检 → ZIP
 wsl -d Debian --cd '<repo>' -- sh tools/build.sh
 
-# 一步到位：构建 → 装机重启 → 真机验收（→ 可选三绿）
+# 默认仅打包。dist/update.candidate.json 是候选清单，仓库根目录的清单只在正式发版后更新。
 powershell -File tools/release.ps1
-powershell -File tools/release.ps1 -ThreeGreen
+# 显式热更新并验收
+powershell -File tools/release.ps1 -Install
+powershell -File tools/release.ps1 -Install -ThreeGreen
 
 # 单独调原生层（在 WSL 里跑）
 sh tools/build-native.sh          # 或 --only km|hook|inject|watch|identity|selftest
@@ -74,7 +76,7 @@ sh tools/build-native.sh          # 或 --only km|hook|inject|watch|identity|sel
 # 一次性拉真机上的两份「NDK 没有」的库到 native/out/device-libs（可重复执行）
 sh tools/pull-device-libs.sh
 
-# 真机：adb root 直装 dist/module，然后重启
+# 真机：adb root 直装 dist/module。整机重启需显式传 -Reboot。
 powershell -File tools/install-device.ps1
 
 # 装完验收（文件权限 / 契约 / 注入 / 体检 / 出证日志 / 三绿就绪 / RKP 现状 / HAL 门禁，共 27 项）
@@ -101,7 +103,7 @@ powershell -File tools/three-green.ps1 -NoUnlock -TapRequest
 轮询 `uiautomator dump` 直到 `MEETS_BASIC/DEVICE/STRONG_INTEGRITY` 三行都出现，
 把 UI 树存到 `dist/three-green.xml` 作为证据。设备没有解锁时它只会失败退出，不会瞎点。
 
-产物在 `dist/`：`module/`（解包后的树）、`KeyLens-vX.Y.Z.zip`、`sha256sum.txt`、`update.json`。构建末尾会跑结构校验、AArch64 ELF 断言，以及兼容层自检（`tools/compat-test.mjs`、`tools/ui-selftest.mjs`，夹具来自真机）。core 的单测里还包含界面契约对拍：界面 `call('x')` 必须在注册表里，`bridge.js` 的 `EXPECT_API` 必须等于 `contract.api`。
+产物在 `dist/`：`module/`（解包后的树）、`KeyLens-vX.Y.Z.zip`、`sha256sum.txt`、`update.candidate.json`。构建末尾会跑结构校验、AArch64 ELF 断言，以及兼容层自检（`tools/compat-test.mjs`、`tools/ui-selftest.mjs`，夹具来自真机）。core 的单测里还包含界面契约对拍：界面 `call('x')` 必须在注册表里，`bridge.js` 的 `EXPECT_API` 必须等于 `contract.api`。
 
 原生层只有两处无法在纯 CI 里复现：`keylens-watch` 需要真机的 `libbinder_ndk.so`（NDK 的 stub 不导出 `AServiceManager_registerForServiceNotifications`），`keylens-km-selftest` 需要 aarch64 的 `libcrypto.so`。跑一次 `sh tools/pull-device-libs.sh` 把它们放进 `native/out/device-libs/` 后，`tools/build-native.sh` 会自动使用，缺任一份就明确跳过对应产物。
 

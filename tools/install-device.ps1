@@ -81,17 +81,7 @@ if ($Reboot) {
         if ($st -match '"injected":true') { $injected = $true; break }
     }
     if (-not $injected) {
-        Write-Host "install: hot swap did not re-inject; falling back to a reboot"
-        adb reboot 2>&1 | Out-Null
-        Start-Sleep -Seconds 3
-        Wait-ForDevice
-        for ($i = 0; $i -lt 60; $i++) {
-            Start-Sleep -Seconds 3
-            $b = (adb shell getprop sys.boot_completed 2>$null) -join ''
-            if ($b.Trim() -eq "1") { break }
-        }
-        adb root 2>&1 | Out-Null
-        Start-Sleep -Seconds 4
+        throw "install: hot swap did not re-inject within 20s; device was not rebooted"
     }
 }
 
