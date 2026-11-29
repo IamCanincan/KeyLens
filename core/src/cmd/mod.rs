@@ -140,7 +140,13 @@ pub fn dispatch(name: &str, mut args: Args, paths: &Paths) -> Result<J> {
                     "用法：keys uid=<应用 uid> [alias=<别名>] [dry_run=1]".into(),
                 ));
             }
-            crate::keys::resign(paths, uid, args.get("alias"), args.flag("dry_run"))
+            crate::keys::resign(
+                paths,
+                uid,
+                args.get("alias"),
+                args.flag("dry_run"),
+                args.flag("restore"),
+            )
         }
         "rkp" => rkp::run(paths),
         "audit" => audit::run(paths, args),

@@ -46,8 +46,22 @@ fn parse_aliases(text: &str) -> Vec<String> {
     out
 }
 
+/// Keep a copy of what we are about to overwrite, so `keys ... restore=1` can undo it.
+fn backup_dir(paths: &Paths, uid: i64, alias: &str) -> std::path::PathBuf {
+    paths.home.join("keys-backup").join(uid.to_string()).join(alias)
+}
+
 /// Re-attest every key of `uid` (or a single `alias`) with the active keybox.
-pub fn resign(paths: &Paths, uid: i64, alias: Option<&str>, dry_run: bool) -> Result<J, Error> {
+pub fn resign(
+    paths: &Paths,
+    uid: i64,
+    alias: Option<&str>,
+    dry_run: bool,
+    restore: bool,
+) -> Result<J, Error> {
+    if restore {
+        return restore_chains(paths, uid, alias);
+    }
     let keys_bin = paths.file("bin_keys");
     let selftest = paths.file("bin_selftest");
     let keybox = paths.file("keybox");
@@ -83,6 +97,12 @@ pub fn resign(paths: &Paths, uid: i64, alias: Option<&str>, dry_run: bool) -> Re
                 ],
             )?;
             if !dry_run {
+                let keep = backup_dir(paths, uid, name);
+                state::ensure_dir_private(&keep).map_err(|e| Error::io("backup dir", e))?;
+                std::fs::copy(&leaf, keep.join("leaf.der"))
+                    .map_err(|e| Error::io("backup leaf", e))?;
+                std::fs::copy(&chain, keep.join("chain.der"))
+                    .map_err(|e| Error::io("backup chain", e))?;
                 exec(&keys_bin, &["set", &uid_s, name, &chain.to_string_lossy()])?;
             }
             Ok(())
@@ -104,6 +124,47 @@ pub fn resign(paths: &Paths, uid: i64, alias: Option<&str>, dry_run: bool) -> Re
         .str("challenge", &challenge)
         .boolean("dry_run", dry_run)
         .arr_str("resigned", &ok)
+        .raw("failed", &format!("[{}]", failed.join(",")));
+    Ok(out)
+}
+
+/// Put the chains saved by a previous `resign` back.
+fn restore_chains(paths: &Paths, uid: i64, alias: Option<&str>) -> Result<J, Error> {
+    let keys_bin = paths.file("bin_keys");
+    let root = paths.home.join("keys-backup").join(uid.to_string());
+    let mut names: Vec<String> = Vec::new();
+    if let Ok(rd) = std::fs::read_dir(&root) {
+        for entry in rd.flatten() {
+            if let Some(name) = entry.file_name().to_str() {
+                if alias.map(|a| a == name).unwrap_or(true) {
+                    names.push(name.to_string());
+                }
+            }
+        }
+    }
+    if names.is_empty() {
+        return Err(Error::NotFound(format!("uid {uid} has no saved chains")));
+    }
+    names.sort();
+    let uid_s = uid.to_string();
+    let mut ok = Vec::new();
+    let mut failed: Vec<String> = Vec::new();
+    for name in &names {
+        let chain = root.join(name).join("chain.der");
+        match exec(&keys_bin, &["set", &uid_s, name, &chain.to_string_lossy()]) {
+            Ok(_) => ok.push(name.clone()),
+            Err(e) => {
+                let mut j = J::obj();
+                j.str("alias", name).str("error", &e.to_string());
+                failed.push(j.finish());
+            }
+        }
+    }
+    let mut out = J::obj();
+    out.uint("uid", uid as u64)
+        .uint("checked", names.len() as u64)
+        .boolean("restore", true)
+        .arr_str("restored", &ok)
         .raw("failed", &format!("[{}]", failed.join(",")));
     Ok(out)
 }
