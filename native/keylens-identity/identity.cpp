@@ -9,6 +9,7 @@
 // companion because app processes cannot read /data/adb.
 
 #include <android/log.h>
+#include <dlfcn.h>
 #include <dirent.h>
 #include <fcntl.h>
 #include <linux/futex.h>
@@ -736,6 +737,46 @@ class KeyLensIdentity : public zygisk::ModuleBase {
     env_ = env;
   }
 
+  // ---- spoofSignature（第一步：探针）----------------------------------------
+  // 应用进程里 `PackageManager` 的查询最终走 android.os.BinderProxy.transact 这个
+  // JNI 原生方法。先把它接下来、打印 code，确认我们能看见 IPackageManager 的调用
+  // 与回包，再决定是否改写 reply（改写要按 Parcel 布局重排，必须实测）。
+  static Config g_sig_cfg;
+  static bool g_sig_hooked;
+  static int g_sig_seen;
+  static jboolean (*g_sig_orig)(JNIEnv*, jobject, jint, jobject, jobject, jint);
+
+  static jboolean SigTransact(JNIEnv* env, jobject self, jint code, jobject data,
+                              jobject reply, jint flags) {
+    if (!g_sig_orig) return JNI_FALSE;
+    const jboolean ok = g_sig_orig(env, self, code, data, reply, flags);
+    if (g_sig_cfg.get("spoofSignature") == "true" && g_sig_seen < 8) {
+      ++g_sig_seen;
+      LOGI("sig-hook: code=%d ok=%d", (int)code, (int)ok);
+    }
+    return ok;
+  }
+
+  static bool InstallSigHook(zygisk::Api* api, JNIEnv* env) {
+    if (g_sig_hooked) return true;
+    void* handle = dlopen("libandroid_runtime.so", RTLD_NOW);
+    if (!handle) return false;
+    g_sig_orig = reinterpret_cast<decltype(g_sig_orig)>(dlsym(
+        handle,
+        "_ZN7android14android_os_BinderProxy_transactEP7_JNIEnvP8_jobjectiP8_"
+        "jobjectS5_i"));
+    if (!g_sig_orig) {
+      LOGW("sig-hook: transact symbol not found");
+      return false;
+    }
+    JNINativeMethod m{"transact", "(ILandroid/os/Parcel;Landroid/os/Parcel;I)Z",
+                      reinterpret_cast<void*>(&SigTransact)};
+    api->hookJniNativeMethods(env, "android/os/BinderProxy", &m, 1);
+    g_sig_hooked = true;
+    LOGI("sig-hook installed");
+    return true;
+  }
+
   void preAppSpecialize(zygisk::AppSpecializeArgs* args) override {
     loaded_ = false;
     unstable_ = false;
@@ -766,6 +807,7 @@ class KeyLensIdentity : public zygisk::ModuleBase {
     const std::string pkg = name.substr(0, name.find(':'));
     const bool has_profile = config_.profiles.count(pkg) > 0;
     active_ = config_.for_package(pkg);
+    g_sig_cfg = active_;
     profiled_ = has_profile;
     const bool named =
         config_.targets.count(name) > 0 || config_.targets.count(pkg) > 0;
@@ -782,6 +824,7 @@ class KeyLensIdentity : public zygisk::ModuleBase {
          active_.scope.c_str(), config_.targets.size(), (int)has_profile);
     api_->setOption(zygisk::FORCE_DENYLIST_UNMOUNT);
     loaded_ = true;
+    if (active_.get("spoofSignature") == "true") InstallSigHook(api_, env_);
     if (active_.spoof_props && (unstable_ || broad || has_profile)) apply_properties(active_);
   }
 
