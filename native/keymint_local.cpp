@@ -454,8 +454,10 @@ class KlOperation : public BnKeyMintOperation {
 // 按 uid 选 keybox：`/data/adb/keylens/keybox-map` 每行 `<uid>\t<池内文件名>`。
 // 命中且与当前 TA 用的箱子不同，就按池文件重开一个 TA（keyblob 与 KEK/KAK 都来自 seed，
 // 换箱只换签名链，不动已存在的密钥）。文件不改就只 stat 一次。
-constexpr const char* kKeyboxMap = "/data/adb/keylens/keybox-map";
-constexpr const char* kKeyboxPool = "/data/adb/keylens/keyboxes";
+// hook 跑在 keystore2 进程里（uid keystore），读不到 /data/adb，所以绑定表和
+// 池文件的副本都放在 keystore 自己的私有目录里。
+constexpr const char* kKeyboxMap = "/data/misc/keystore/.kl-keybox-map";
+constexpr const char* kKeyboxPool = "/data/misc/keystore";
 
 std::mutex g_map_mu;
 time_t g_map_mtime = 0;
