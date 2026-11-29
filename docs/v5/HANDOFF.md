@@ -24,9 +24,10 @@ userdebug / 第三方 ROM 上拿到 **BASIC + DEVICE + STRONG 三绿**。
   `play: 3/3 [BASIC DEVICE STRONG]`（需要手机解锁）。
 - `tools/verify-device.ps1` → `total=27 fail=0 warn=4`（warn 是 keybox 5 天到期、旧链、
   身份 Pixel 10 vs 真机 Sony）。
-- `doctor` = 22 项 `bad=0 warn=3`；`cargo test` 60 项；`tools/ui-render.mjs` 35 项。
-- 命令延迟（同机实测、取最快）：`doctor` 55ms、`targets` 19ms、`status` 17ms、`pi` 34ms、
-  `audit` 55ms、`apps` 39ms；体检里属性查缓存、名单页读 `packages.list`，不再 fork `getprop`/`pm`。
+- `doctor` = 22 项 `bad=0 warn=3`；`cargo test` 63 项；`tools/ui-render.mjs` 35 项。
+- 命令延迟（同机实测、取最快）：`doctor` 50–70ms（换包后第一轮 ~110ms，等 selftest 缓存重建）、
+  `targets` 19ms、`status` 17–60ms、`pi` 34ms、`audit` 55ms、`apps` 39ms；
+  体检里属性查缓存（过期时现查并回写）、名单页读 `packages.list`，不再 fork `getprop`/`pm`。
 
 ## 3. 目录结构（单树）
 

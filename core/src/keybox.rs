@@ -387,12 +387,27 @@ fn expired(paths: &Paths, name: &str, now: i64) -> bool {
 }
 
 /// 启用「下一份」：未过期、不是当前活跃、notAfter 最远的。
+/// 换箱候选的排序：Google 根优先，其次到期更晚。抽成纯函数便于单测。
+fn pick_next(cands: Vec<(bool, i64, String)>) -> Option<String> {
+    let mut best: Option<(bool, i64, String)> = None;
+    for (google, sec, name) in cands {
+        let better = match &best {
+            None => true,
+            Some((b_google, b_sec, _)) => (google, sec) > (*b_google, *b_sec),
+        };
+        if better {
+            best = Some((google, sec, name));
+        }
+    }
+    best.map(|(_, _, name)| name)
+}
+
 pub fn next(paths: &Paths) -> Result<J> {
     let entries = pool(paths);
     let now = now_ms() / 1000;
     // 排序键与开机选箱一致：Google 根优先，其次到期最晚。
     // 只按到期时间挑会出事：池里放着一份很晚到期的自制根时，手动「换下一份」会把三绿换没。
-    let mut best: Option<(bool, i64, String)> = None;
+    let mut cands: Vec<(bool, i64, String)> = Vec::new();
     for e in &entries {
         let Some(after) = e.not_after else { continue };
         let sec = if after > 10_000_000_000 { after / 1000 } else { after };
@@ -403,16 +418,10 @@ pub fn next(paths: &Paths) -> Result<J> {
             .ok()
             .map(|b| crate::x509::analyze_xml(&String::from_utf8_lossy(&b)).google_root)
             .unwrap_or(false);
-        let better = match &best {
-            None => true,
-            Some((b_google, b_sec, _)) => (google, sec) > (*b_google, *b_sec),
-        };
-        if better {
-            best = Some((google, sec, e.name.clone()));
-        }
+        cands.push((google, sec, e.name.clone()));
     }
-    match best {
-        Some((_, _, name)) => {
+    match pick_next(cands) {
+        Some(name) => {
             let mut d = use_name(paths, &name, false)?;
             d.str("rotated", &name);
             Ok(d)
@@ -565,6 +574,27 @@ pub fn delete(paths: &Paths, name: &str) -> Result<J> {
 mod tests {
     use super::*;
     use std::env;
+
+    #[test]
+    fn next_prefers_google_root_over_later_self_signed() {
+        // 自制根到期再晚，也不该用「换下一份」把三绿换掉。
+        let cands = vec![
+            (false, 2_000_000_000, "self.xml".to_string()),
+            (true, 1_800_000_000, "google.xml".to_string()),
+        ];
+        assert_eq!(pick_next(cands).as_deref(), Some("google.xml"));
+    }
+
+    #[test]
+    fn next_picks_latest_among_same_trust() {
+        let cands = vec![
+            (true, 1_800_000_000, "a.xml".to_string()),
+            (true, 1_900_000_000, "b.xml".to_string()),
+            (false, 2_000_000_000, "c.xml".to_string()),
+        ];
+        assert_eq!(pick_next(cands).as_deref(), Some("b.xml"));
+        assert_eq!(pick_next(Vec::new()), None);
+    }
 
     fn paths(tag: &str) -> Paths {
         let root = env::temp_dir().join(format!("kl-kb-{tag}-{}", std::process::id()));
