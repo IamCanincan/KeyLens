@@ -239,6 +239,17 @@ export async function render(ctx) {
       ctx.refresh();
     },
   }));
+  acts.appendChild(btn('重签旧链', {
+    icon: 'key',
+    variant: 'tonal',
+    onClick: async () => {
+      const r = await write('keys', { all: '1' });
+      if (!r.ok) toast('重签失败：' + r.error, 'bad');
+      else if (!r.data.rewritten) toast('名单里没有带证书的旧链（' + (r.data.uids || 0) + ' 个应用都是对称密钥）', 'ok');
+      else toast('已重签 ' + r.data.rewritten + ' 条旧链' + (r.data.failed ? '，失败 ' + r.data.failed : ''), r.data.failed ? 'warn' : 'ok');
+      ctx.refresh();
+    },
+  }));
   acts.appendChild(btn('吊销检查', {
     icon: 'shield',
     variant: 'tonal',

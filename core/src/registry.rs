@@ -65,7 +65,7 @@ pub const COMMANDS: &[Cmd] = &[
     Cmd { name: "pi", group: "diag", summary: "三绿就绪自检：链/到期/吊销/TA/名单", args: &[], writes: &[], page: "doctor" },
     Cmd { name: "rkp", group: "diag", summary: "RKP 现状：平台实例/版本/是否被我们拦截", args: &[], writes: &[], page: "doctor" },
     Cmd { name: "audit", group: "diag", summary: "环境隐藏自查：模块是否有其他应用可读的文件/属性", args: &[], writes: &[], page: "doctor" },
-    Cmd { name: "keys", group: "keybox", summary: "旧链重签：用当前 keybox 给已存在的密钥重签证书链", args: &[arg("uid", true, "目标应用 uid"), arg("alias", false, "只处理这个别名"), arg("dry_run", false, "1 = 只签发不写回"), arg("restore", false, "1 = 用备份的旧链写回")], writes: &[], page: "evidence" },
+    Cmd { name: "keys", group: "keybox", summary: "旧链重签：用当前 keybox 给已存在的密钥重签证书链", args: &[arg("uid", false, "目标应用 uid"), arg("all", false, "1 = 处理名单里所有应用"), arg("alias", false, "只处理这个别名"), arg("dry_run", false, "1 = 只签发不写回"), arg("restore", false, "1 = 用备份的旧链写回")], writes: &[], page: "evidence" },
     Cmd { name: "log", group: "diag", summary: "模块日志尾部", args: &[arg("lines", false, "默认 200")], writes: &[], page: "logs" },
     Cmd { name: "clear-log", group: "diag", summary: "清空模块日志", args: &[], writes: &["log"], page: "logs" },
 

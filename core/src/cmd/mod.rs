@@ -132,12 +132,19 @@ pub fn dispatch(name: &str, mut args: Args, paths: &Paths) -> Result<J> {
         "log" | "clear-log" | "doctor" => diag::run(name, args, paths),
         "pi" => crate::pi::run(paths),
         "keys" => {
+            if args.flag("all") {
+                return crate::keys::resign_targets(
+                    paths,
+                    args.flag("dry_run"),
+                    args.flag("restore"),
+                );
+            }
             let uid = args
                 .int_or("uid", 0)
                 .map_err(|_| crate::error::Error::Usage("uid 必须是数字".into()))?;
             if uid <= 0 {
                 return Err(crate::error::Error::Usage(
-                    "用法：keys uid=<应用 uid> [alias=<别名>] [dry_run=1]".into(),
+                    "用法：keys uid=<应用 uid> [alias=<别名>] [dry_run=1]，或 keys all=1".into(),
                 ));
             }
             crate::keys::resign(

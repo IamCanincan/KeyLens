@@ -62,8 +62,19 @@ pub fn resign(
     dry_run: bool,
     restore: bool,
 ) -> Result<J, Error> {
+    resign_counts(paths, uid, alias, dry_run, restore).map(|(j, _, _)| j)
+}
+
+/// Same as [`resign`], but also reports how many keys were rewritten / failed.
+fn resign_counts(
+    paths: &Paths,
+    uid: i64,
+    alias: Option<&str>,
+    dry_run: bool,
+    restore: bool,
+) -> Result<(J, usize, usize), Error> {
     if restore {
-        return restore_chains(paths, uid, alias);
+        return restore_chains(paths, uid, alias).map(|j| (j, 0, 0));
     }
     let keys_bin = paths.file("bin_keys");
     let selftest = paths.file("bin_selftest");
@@ -152,6 +163,53 @@ pub fn resign(
         .boolean("dry_run", dry_run)
         .arr_str("resigned", &ok)
         .raw("failed", &format!("[{}]", failed.join(",")));
+    Ok((out, ok.len(), failed.len()))
+}
+
+/// Re-attest the certificate-bearing keys of every app on the target list.
+///
+/// Used after swapping the keybox: keys created earlier still carry the old
+/// leaf as their issuer, which is what the doctor calls an "old chain".
+pub fn resign_targets(paths: &Paths, dry_run: bool, restore: bool) -> Result<J, Error> {
+    let text = std::fs::read_to_string(paths.file("target_uids")).unwrap_or_default();
+    let mut uids: Vec<i64> = text
+        .lines()
+        .filter_map(|line| line.trim().parse::<i64>().ok())
+        .filter(|uid| *uid > 0)
+        .collect();
+    uids.sort_unstable();
+    uids.dedup();
+
+    let mut rows: Vec<String> = Vec::new();
+    let mut rewritten = 0usize;
+    let mut failed = 0usize;
+    for uid in &uids {
+        match resign_counts(paths, *uid, None, dry_run, restore) {
+            Ok((body, ok, bad)) => {
+                rewritten += ok;
+                failed += bad;
+                let mut row = J::obj();
+                row.uint("uid", *uid as u64)
+                    .uint("resigned", ok as u64)
+                    .uint("failed", bad as u64)
+                    .raw("detail", &body.finish());
+                rows.push(row.finish());
+            }
+            Err(e) => {
+                failed += 1;
+                let mut row = J::obj();
+                row.uint("uid", *uid as u64).str("error", &e.to_string());
+                rows.push(row.finish());
+            }
+        }
+    }
+
+    let mut out = J::obj();
+    out.uint("uids", uids.len() as u64)
+        .uint("rewritten", rewritten as u64)
+        .uint("failed", failed as u64)
+        .boolean("dry_run", dry_run)
+        .raw("rows", &format!("[{}]", rows.join(",")));
     Ok(out)
 }
 

@@ -368,11 +368,24 @@ pub fn use_name(paths: &Paths, name: &str, force: bool) -> Result<J> {
     // 换了链，GMS/Vending 手里还是旧链的缓存；重启它们让应用重新出证，
     // 不然用户要等到「下次装新应用」才看到三绿回来。
     let restarted = crate::identity::restart_consumers();
+    // 换链之后，目标应用**已经存在**的密钥还挂在旧叶子上；顺手重签一遍，
+    // 不让用户自己去翻「旧链」。失败不影响换箱本身（有的设备/应用没有链可换）。
+    let resign = crate::keys::resign_targets(paths, false, false);
     let mut d = J::obj();
     d.boolean("used", true)
         .str("file", name)
         .int("not_after", not_after)
         .arr_str("restarted", &restarted);
+    match resign {
+        Ok(body) => {
+            d.raw("resign", &body.finish());
+        }
+        Err(e) => {
+            let mut warn = J::obj();
+            warn.str("error", &e.to_string());
+            d.raw("resign", &warn.finish());
+        }
+    }
     Ok(d)
 }
 
