@@ -146,6 +146,33 @@ export async function render(ctx) {
   }
   page.appendChild(section('伪装项', swBox));
 
+  /* 身份层作用域：只改 identity.prop 的一行，新启动的应用立即按新作用域走 */
+  const scBox = card('kl-card-pad');
+  const scRow = el('div', 'kl-row kl-row-wrap');
+  const SCOPES = [
+    ['play', '只服务 Play', '只对 GMS 的 DroidGuard 与商店生效（默认）'],
+    ['targets', '按拦截名单', '名单里的每个应用都看到伪装后的机型与属性'],
+    ['all', '所有应用', '对设备上所有应用生效，副作用最大'],
+  ];
+  const current = (id.data.fields || []).find((f) => f.key === 'IDENTITY_SCOPE');
+  const scValue = (current && current.value) || 'play';
+  for (const [key, label, hint] of SCOPES) {
+    const b = btn(label, {
+      variant: key === scValue ? 'filled' : 'text',
+      onClick: async () => {
+        const r = await write('identity-scope', { scope: key });
+        if (!r.ok) return toast(r.error || '切换失败');
+        toast('作用域已设为 ' + key + '（新启动的应用生效）');
+        ctx.refresh();
+      },
+    });
+    b.title = hint;
+    scRow.appendChild(b);
+  }
+  scBox.appendChild(scRow);
+  scBox.appendChild(el('p', 'kl-hint', '作用域改的是配置，立刻对新启动的应用生效；身份层代码本身要重启手机才换。'));
+  page.appendChild(section('身份层作用域', scBox));
+
   /* 编辑表单 */
   const form = card('kl-card-pad');
   form.appendChild(field({

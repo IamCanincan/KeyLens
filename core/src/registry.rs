@@ -43,6 +43,7 @@ pub const COMMANDS: &[Cmd] = &[
 
     Cmd { name: "identity", group: "identity", summary: "当前伪装身份（brand/device/…）", args: &[], writes: &[], page: "identity" },
     Cmd { name: "identity-save", group: "identity", summary: "保存身份并应用到证词与属性", args: &[arg("data", false, "b64 的 KEY=VALUE；也可直接 FINGERPRINT=… MODEL=…")], writes: &["identity", "hal_info", "attest_ids"], page: "identity" },
+    Cmd { name: "identity-scope", group: "identity", summary: "身份层作用域：play 只服务 Play / targets 拦截名单 / all 所有应用", args: &[arg("scope", true, "play|targets|all")], writes: &["identity"], page: "identity" },
     Cmd { name: "props", group: "props", summary: "17 项属性伪装的当前值", args: &[], writes: &[], page: "props" },
     Cmd { name: "props-apply", group: "props", summary: "重新应用属性伪装", args: &[], writes: &[], page: "props" },
     Cmd { name: "props-on", group: "props", summary: "打开属性伪装", args: &[], writes: &["props_off"], page: "props" },
@@ -102,7 +103,7 @@ mod tests {
             assert!(seen.insert(c.name), "重复命令 {}", c.name);
             assert!(!c.summary.is_empty());
         }
-        assert_eq!(COMMANDS.len(), 44, "契约仍是 44 条");
+        assert_eq!(COMMANDS.len(), 45, "契约仍是 45 条");
     }
 
     #[test]

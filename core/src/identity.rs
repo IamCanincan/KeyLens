@@ -70,8 +70,31 @@ pub fn scope(paths: &Paths) -> String {
     }
 }
 
-pub fn run(paths: &Paths) -> Result<J> {
-    let pairs = fields(paths);
+/// 设置身份层作用域：只改 `IDENTITY_SCOPE` 这一行，其余键原样保留。
+pub fn set_scope(paths: &Paths, value: &str) -> Result<String> {
+    let value = match value {
+        "play" | "targets" | "all" => value,
+        other => {
+            return Err(Error::Usage(format!(
+                "IDENTITY_SCOPE 只能是 play|targets|all，收到 {other}"
+            )))
+        }
+    };
+    let path = paths.file("identity");
+    let mut lines: Vec<String> = state::read_text(&path)
+        .unwrap_or_default()
+        .lines()
+        .filter(|l| !l.starts_with("IDENTITY_SCOPE="))
+        .map(|l| l.to_string())
+        .collect();
+    lines.push(format!("IDENTITY_SCOPE={value}"));
+    let body: String = lines.iter().map(|l| format!("{l}\n")).collect();
+    state::write_atomic(&path, body.as_bytes(), "root:root", 0o600, None)
+        .map_err(|e| Error::io("写 identity.prop", e))?;
+    Ok(value.to_string())
+}
+
+pub fn run(paths: &Paths) -> Result<J> {    let pairs = fields(paths);
     let map: std::collections::BTreeMap<&str, &str> =
         pairs.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
     let fp = map.get("FINGERPRINT").copied().unwrap_or("");
