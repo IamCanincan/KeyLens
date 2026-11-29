@@ -147,6 +147,81 @@ fn installed_index() -> Option<Vec<(String, i32)>> {
     crate::sys::packages_index().map(|m| m.iter().map(|(k, v)| (k.clone(), *v)).collect())
 }
 
+/// 工作资料 / 副用户的 uid：主用户的 uid 在 packages.list 里，副用户只能问 `pm`。
+/// 只在真的存在副用户时才会多 fork（多数机器只有一个用户）。
+fn other_user_uids(want: &[String]) -> Vec<i32> {
+    let mut out: Vec<i32> = Vec::new();
+    let Some(users) = pm_lines("list users") else {
+        return out;
+    };
+    for id in parse_user_ids(&users) {
+        if id == 0 {
+            continue;
+        }
+        let Some(list) = pm_lines(&format!("list packages -U --user {id}")) else {
+            continue;
+        };
+        for (pkg, uid) in parse_package_uids(&list) {
+            if want.iter().any(|w| w == &pkg) && !out.contains(&uid) {
+                out.push(uid);
+            }
+        }
+    }
+    out.sort_unstable();
+    out
+}
+
+fn pm_lines(args: &str) -> Option<String> {
+    for bin in ["pm", "/system/bin/pm"] {
+        let Ok(out) = std::process::Command::new(bin).args(args.split(' ')).output() else {
+            continue;
+        };
+        if out.status.success() {
+            return Some(String::from_utf8_lossy(&out.stdout).to_string());
+        }
+    }
+    None
+}
+
+/// `pm list users` 的输出里取 `UserInfo{<id>:…}` 的 id。
+fn parse_user_ids(text: &str) -> Vec<i32> {
+    let mut ids = Vec::new();
+    for line in text.lines() {
+        if let Some(start) = line.find("UserInfo{") {
+            let rest = &line[start + 9..];
+            if let Some(end) = rest.find(':') {
+                if let Ok(id) = rest[..end].trim().parse::<i32>() {
+                    ids.push(id);
+                }
+            }
+        }
+    }
+    ids
+}
+
+/// `pm list packages -U` 的 `package:<名> uid:<uid>` 行。
+fn parse_package_uids(text: &str) -> Vec<(String, i32)> {
+    let mut out = Vec::new();
+    for line in text.lines() {
+        let line = line.trim();
+        let Some(rest) = line.strip_prefix("package:") else {
+            continue;
+        };
+        let mut parts = rest.split_whitespace();
+        let pkg = parts.next().unwrap_or("").to_string();
+        let mut uid = None;
+        for p in parts {
+            if let Some(v) = p.strip_prefix("uid:") {
+                uid = v.parse::<i32>().ok();
+            }
+        }
+        if let (false, Some(uid)) = (pkg.is_empty(), uid) {
+            out.push((pkg, uid));
+        }
+    }
+    out
+}
+
 fn resolve_with(paths: &Paths, installed: Option<&[(String, i32)]>) -> Result<&'static str> {
     let want = read_list(paths);
     if want.is_empty() {
@@ -166,6 +241,11 @@ fn resolve_with(paths: &Paths, installed: Option<&[(String, i32)]>) -> Result<&'
     }
     if uids.is_empty() {
         return Ok("no-match");
+    }
+    for uid in other_user_uids(&want) {
+        if !uids.contains(&uid) {
+            uids.push(uid);
+        }
     }
     uids.sort_unstable();
     let mut body = String::from("0\n");
@@ -276,5 +356,15 @@ mod tests {
         assert_eq!(v.len(), 2);
         assert_eq!(v[0], ("com.android.vending".to_string(), 10123));
         assert_eq!(parse_pm_line("garbage"), None);
+    }
+
+    #[test]
+    fn parses_secondary_user_uids() {
+        let users = "Users:\n\tUserInfo{0:Owner:13} running\n\tUserInfo{10:Work:13} running\n";
+        assert_eq!(parse_user_ids(users), vec![0, 10]);
+        let pkgs = "package:com.example.work uid:1010123\npackage:com.other uid:1010999\n";
+        let v = parse_package_uids(pkgs);
+        assert_eq!(v.len(), 2);
+        assert_eq!(v[0], ("com.example.work".to_string(), 1010123));
     }
 }
