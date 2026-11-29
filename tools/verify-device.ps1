@@ -163,17 +163,30 @@ if ($before -and $before -eq $after -and [int]$injected -ge 1) {
     Report 'backup.roundtrip' 'FAIL' ("before=$before after=$after injected=$injected")
 }
 
+function RunDeviceScript([string]$name, [string]$marker, [string]$detail) {
+  $p = Join-Path $PSScriptRoot $name
+  if (-not (Test-Path $p)) { Report $name 'WARN' 'script not found'; return }
+  $remote = '/data/local/tmp/' + $name
+  & adb push $p $remote 2>&1 | Out-Null
+  $out = Sh ("TMPDIR=/data/local/tmp sh $remote " + $MOD + '/bin/keylens-core')
+  if ($out -like "*$marker*") { Report $name 'PASS' $detail }
+  else { Report $name 'FAIL' $out.Substring(0, [Math]::Min(140, $out.Length)) }
+}
+
 # Robustness: run tools/check-robust.sh on the device against the installed
 # binary. It feeds binary targets, broken XML, bad manifests and unwritable dirs,
 # and requires JSON errors (never a panic) - a panic in this binary is a bootloop
 # or a keystore that never comes back.
-$rb = Join-Path $PSScriptRoot 'check-robust.sh'
-if (Test-Path $rb) {
-    & adb push $rb /data/local/tmp/kl-robust.sh 2>&1 | Out-Null
-    $rob = Sh 'TMPDIR=/data/local/tmp sh /data/local/tmp/kl-robust.sh /data/adb/modules/keylens/bin/keylens-core'
-    if ($rob -like '*robust OK*') { Report 'robust.inputs' 'PASS' '18 hostile inputs, no panic' }
-    else { Report 'robust.inputs' 'FAIL' $rob.Substring(0, [Math]::Min(140, $rob.Length)) }
-} else { Report 'robust.inputs' 'WARN' 'tools/check-robust.sh not found' }
+RunDeviceScript 'check-robust.sh' 'robust OK' '18 hostile inputs, no panic'
+
+# Update channel: file:// channel with a newer version must download, an older
+# one must not, all inside a scratch KEYLENS_MODDIR/HOME.
+RunDeviceScript 'check-update-channel.sh' 'update channel OK' 'newer downloads, older is a no-op'
+
+# keybox import: curl path, cleanup of the temporary download, and argument
+# validation. The sandbox has no hook, so a successful download still has to fail
+# cleanly at the "hook accepts it" step.
+RunDeviceScript 'check-keybox-import.sh' 'keybox import OK' 'failure paths clean, temp file removed'
 
 if (-not $Quiet) {
   Write-Host ''

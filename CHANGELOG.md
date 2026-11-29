@@ -158,6 +158,12 @@
   坏 XML、坏 manifest、坏 kv、二进制日志和不存在的 keybox 全塞进临时 `KEYLENS_MODDIR/HOME/KS`
   里，18 项命令必须回 JSON 信封、退出码 0..3、stderr 里不许出现 `panicked at`。理由很直接：
   这个二进制挂在 `post-fs-data`/`service` 里，panic 一次就是开不了机或注入不回来。
+* **更新渠道 / keybox 导入也上真机（第 30、31 项）**：`tools/check-update-channel.sh` 用
+  `file://` 造一份更新渠道：版本更高必须 `available:true` 并真的下载到 `update.cache`，
+  版本更低必须 `available:false` 且不写缓存；`tools/check-keybox-import.sh` 走一遍
+  `keybox-import url=file://…`：沙盒里没有 hook，所以下载成功后必然卡在「hook 接受」并回
+  JSON 错误——这正是要验的失败路径（临时下载文件要清掉、坏链接要报「下载失败」、缺参数要报
+  `E_USAGE`）。两个脚本都用 `KEYLENS_MODDIR/HOME/KS` 重定向，真机状态零改动。
 * **界面全量重写（MD3）**：旧的 v4 界面（`native/webui/`）与其 kv/TSV 兼容层整块删除，换成
   `webui/src/` 下的原生 JS + Material 3 设计令牌（`--md-sys-color-*`、shape、elevation、typescale），
   直接读 core 的 JSON 信封。五个主页面（首页 / 名单 / 身份 / 证据 / 更多）+ 六个二级页，
