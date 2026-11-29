@@ -35,30 +35,37 @@ for (const name of ['status', 'env', 'contract', 'targets', 'apps', 'props', 'do
 install(globalThis);
 
 const MODES = [
-  { name: 'object', ksuMode: 'object' },
-  { name: 'positional', ksuMode: 'positional' },
+  { name: 'kernelsu-name', ksuMode: 'ksu-name' },
+  { name: 'callback-positional', ksuMode: 'fn-positional' },
+  { name: 'callback-object', ksuMode: 'fn-object' },
 ];
 
 let calls = 0;
 
-function runOnce(mode) {
+function runOnce(kind) {
   let execs = 0;
+  const answer = (cmd) => {
+    const argv = String(cmd).split(/\s+/).filter(Boolean);
+    /* sh <moddir>/webui.sh a b=c → 取首个非 sh/路径 的参数 */
+    const name = argv.slice(1).find((a) => !a.startsWith('/') && a !== 'sh') || 'status';
+    return fixtures.get(name) || '{"ok":true,"api":5,"version":"5.0.0","data":{}}';
+  };
   const bridge = {
-    exec(cmd, opts, cb) {
+    exec(cmd, a, b) {
       execs++;
       calls++;
-      const done = typeof opts === 'function' ? opts : cb;
-      const argv = String(cmd).split(/\s+/).filter(Boolean);
-      /* sh <moddir>/webui.sh a b=c → 取首个非 sh/路径 的参数 */
-      const name = argv.slice(1).find((a) => !a.startsWith('/') && a !== 'sh') || 'status';
-      const body = fixtures.get(name) || '{"ok":true,"api":5,"version":"5.0.0","data":{}}';
-      if (typeof done === 'function') {
-        /* KernelSU 的接口是 (errno, stdout, stderr)；另一种实现是单个对象。 */
-        if (mode === 'positional') done(0, body, '');
-        else done({ errno: 0, stdout: body, stderr: '' });
-      } else {
-        return Promise.resolve({ errno: 0, stdout: body, stderr: '' });
+      const body = answer(cmd);
+      if (kind === 'ksu-name') {
+        /* KernelSU：exec(cmd, optionsJson, callbackName)，回调是全局函数名 */
+        if (typeof a === 'string' && typeof b === 'string' && typeof globalThis[b] === 'function') {
+          setTimeout(() => globalThis[b](0, body, ''), 0);
+          return;
+        }
+        throw new Error('Java exception was raised during method invocation');
       }
+      const done = typeof a === 'function' ? a : b;
+      if (typeof done !== 'function') throw new Error('no callback');
+      setTimeout(() => (kind === 'fn-object' ? done({ errno: 0, stdout: body, stderr: '' }) : done(0, body, '')), 0);
     },
   };
   globalThis.ksu = bridge;

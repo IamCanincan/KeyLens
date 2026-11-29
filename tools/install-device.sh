@@ -23,6 +23,7 @@ chmod 755 /data/adb/modules/keylens/*.sh /data/adb/modules/keylens/bin/*
 chmod 644 /data/adb/modules/keylens/lib/*.so /data/adb/modules/keylens/zygisk/*.so \
           /data/adb/modules/keylens/identity.prop /data/adb/modules/keylens/sepolicy.rule \
           /data/adb/modules/keylens/webroot/index.html /data/adb/modules/keylens/module.prop
+chmod 644 /data/adb/modules/keylens/webroot/*
 rm -f /data/adb/modules/keylens/disable /data/adb/modules/keylens/update
 rm -rf /data/local/tmp/kl5
 cat /data/adb/modules/keylens/module.prop | head -3

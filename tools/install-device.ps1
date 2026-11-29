@@ -33,7 +33,8 @@ cp -a /data/local/tmp/kl5 /data/adb/modules/keylens
 chown -R root:root /data/adb/modules/keylens
 chmod 755 /data/adb/modules/keylens /data/adb/modules/keylens/bin /data/adb/modules/keylens/lib /data/adb/modules/keylens/webroot /data/adb/modules/keylens/zygisk
 chmod 755 /data/adb/modules/keylens/*.sh /data/adb/modules/keylens/bin/*
-chmod 644 /data/adb/modules/keylens/lib/*.so /data/adb/modules/keylens/zygisk/*.so /data/adb/modules/keylens/identity.prop /data/adb/modules/keylens/sepolicy.rule /data/adb/modules/keylens/webroot/index.html /data/adb/modules/keylens/module.prop
+chmod 644 /data/adb/modules/keylens/lib/*.so /data/adb/modules/keylens/zygisk/*.so /data/adb/modules/keylens/identity.prop /data/adb/modules/keylens/sepolicy.rule /data/adb/modules/keylens/module.prop
+chmod 644 /data/adb/modules/keylens/webroot/*
 rm -f /data/adb/modules/keylens/disable /data/adb/modules/keylens/update
 rm -rf /data/local/tmp/kl5
 head -3 /data/adb/modules/keylens/module.prop

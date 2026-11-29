@@ -73,36 +73,99 @@ function normalize(a, b, c) {
   return { errno, stdout: pick(res.stdout), stderr: pick(res.stderr) };
 }
 
-function rawExec(full, timeout) {
-  if (transport) return Promise.resolve(transport(full));
-  const ksu = globalThis.ksu;
-  if (!ksu || typeof ksu.exec !== 'function') {
-    return Promise.reject(Object.assign(new Error('没有可用的管理器通道（不在 KernelSU/APatch 里？）'), { code: 'E_NO_BRIDGE' }));
-  }
+/* ---------- 管理器通道 ---------- */
+/*
+ * KernelSU 的 Java 接口是：
+ *   exec(cmd: String) -> String
+ *   exec(cmd: String, callbackName: String)
+ *   exec(cmd: String, optionsJson: String, callbackName: String)
+ * 也就是说 **options 是 JSON 字符串、回调是全局函数名**（Java 端把它拼成
+ * `callbackName(errno, stdout, stderr)` 再 eval）。把对象/函数直接传进去会被
+ * WebView 的参数转换拒绝，报「Java exception was raised during method invocation」。
+ *
+ * 别的管理器（APatch / KSU-Next / MMRL 之类）用的是 exec(cmd, opts, fn) 回调函数。
+ * 所以这里按「先试名字回调、再试函数回调」的顺序探一次，记住能用的形态。
+ */
+const SHAPES = ['name', 'fn', 'two'];
+
+let shape = null;
+let seq = 0;
+
+export function resetTransportShape() {
+  shape = null;
+}
+
+function execName(ksu, full, timeout) {
   return new Promise((resolve, reject) => {
+    const key = '__klExec' + (++seq);
     let done = false;
-    const timer = setTimeout(() => {
-      if (done) return;
-      done = true;
-      reject(Object.assign(new Error('命令超时（' + Math.round(timeout / 1000) + 's）'), { code: 'E_TIMEOUT' }));
-    }, timeout);
-    const cb = (a, b, c) => {
+    const finish = (fn, arg) => {
       if (done) return;
       done = true;
       clearTimeout(timer);
-      resolve(normalize(a, b, c));
+      try {
+        delete globalThis[key];
+      } catch (e) { /* 无所谓 */ }
+      fn(arg);
     };
+    const timer = setTimeout(() => finish(reject, Object.assign(new Error('命令超时（' + Math.round(timeout / 1000) + 's）'), { code: 'E_TIMEOUT' })), timeout);
+    globalThis[key] = (errno, stdout, stderr) => finish(resolve, normalize(errno, stdout, stderr));
     try {
-      // 两种 exec 形态都见过：exec(cmd, opts, cb) 与 exec(cmd, cb)
-      const r = ksu.exec(full, {}, cb);
-      if (r && typeof r === 'object' && typeof r.then === 'function') r.then(cb, cb);
+      ksu.exec(full, '{}', key);
     } catch (e) {
-      if (done) return;
-      done = true;
-      clearTimeout(timer);
-      reject(e);
+      finish(reject, e);
     }
   });
+}
+
+function execFn(ksu, full, timeout, two) {
+  return new Promise((resolve, reject) => {
+    let done = false;
+    const finish = (fn, arg) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      fn(arg);
+    };
+    const timer = setTimeout(() => finish(reject, Object.assign(new Error('命令超时（' + Math.round(timeout / 1000) + 's）'), { code: 'E_TIMEOUT' })), timeout);
+    const cb = (a, b, c) => finish(resolve, normalize(a, b, c));
+    try {
+      const r = two ? ksu.exec(full, cb) : ksu.exec(full, {}, cb);
+      if (r && typeof r.then === 'function') r.then(cb, (e) => finish(reject, e));
+    } catch (e) {
+      finish(reject, e);
+    }
+  });
+}
+
+function runShape(name, full, timeout) {
+  const ksu = globalThis.ksu;
+  if (name === 'name') return execName(ksu, full, timeout);
+  if (name === 'two') return execFn(ksu, full, timeout, true);
+  return execFn(ksu, full, timeout, false);
+}
+
+async function rawExec(full, timeout) {
+  if (transport) return transport(full);
+  const ksu = globalThis.ksu;
+  if (!ksu || typeof ksu.exec !== 'function') {
+    throw Object.assign(new Error('没有可用的管理器通道（不在 KernelSU/APatch 里？）'), { code: 'E_NO_BRIDGE' });
+  }
+  if (shape) return runShape(shape, full, timeout);
+  /* 第一次调用：按顺序探形态，第一个回包的就是这台的约定。
+   * 探测期间用较短超时：真正的命令可能在几千毫秒之外，别把探测拖长。 */
+  const errors = [];
+  const probeTimeout = Math.min(timeout, 3000);
+  for (const s of SHAPES) {
+    try {
+      const res = await runShape(s, full, probeTimeout);
+      shape = s;
+      return res;
+    } catch (e) {
+      errors.push(s + ': ' + ((e && e.message) || e));
+    }
+  }
+  throw Object.assign(new Error('管理器通道不可用（' + errors.join('；') + '）'), { code: 'E_EXEC' });
 }
 
 function argLine(args) {
