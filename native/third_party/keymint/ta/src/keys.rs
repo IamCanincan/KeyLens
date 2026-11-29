@@ -215,6 +215,51 @@ impl crate::KeyMintTa {
         Ok(keymint::Certificate { encoded_certificate: cert_data })
     }
 
+    /// Mint a certificate chain for a public key that already exists outside the TA.
+    ///
+    /// The attestation key (loaded from the user's keybox) signs a fresh leaf that carries
+    /// an attestation extension for `challenge`, so a key created under an older keybox can
+    /// be re-attested under the current one. Returns leaf-first DER certificates.
+    pub fn mint_chain(
+        &self,
+        spki_der: &[u8],
+        params: &[KeyParam],
+        challenge: &[u8],
+        app_id: &[u8],
+    ) -> Result<Vec<keymint::Certificate>, Error> {
+        if challenge.len() > MAX_ATTESTATION_CHALLENGE_LEN {
+            return Err(km_err!(
+                InvalidInputLength,
+                "attestation challenge too large: {} bytes",
+                challenge.len()
+            ));
+        }
+        let spki = SubjectPublicKeyInfoOwned::from_der(spki_der)
+            .map_err(|e| der_err!(e, "failed to parse public key"))?;
+        let algo_hint = if spki.algorithm.oid == crate::crypto::ec::X509_NIST_OID {
+            device::SigningAlgorithm::Ec
+        } else {
+            device::SigningAlgorithm::Rsa
+        };
+        let mut info = self.get_signing_info(device::SigningKeyType {
+            which: device::SigningKey::Batch,
+            algo_hint,
+        })?;
+        info.attestation_info = Some((challenge, app_id));
+        let chain_tail = info.chain.clone();
+        // `characteristics_at` needs a characteristics list that covers this security level;
+        // synthesize one from the caller-supplied parameters.
+        let chars = [KeyCharacteristics {
+            security_level: self.hw_info.security_level,
+            authorizations: try_to_vec(params)?,
+        }];
+        let leaf = self.generate_cert(Some(info), spki, params, &chars)?;
+        let mut chain = Vec::with_capacity(chain_tail.len() + 1);
+        chain.push(leaf);
+        chain.extend(chain_tail);
+        Ok(chain)
+    }
+
     /// Perform a complete signing operation using default modes.
     fn sign_cert_data(&self, signing_key: KeyMaterial, tbs_data: &[u8]) -> Result<Vec<u8>, Error> {
         match signing_key {

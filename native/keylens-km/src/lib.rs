@@ -339,6 +339,42 @@ impl RetrieveAttestationIds for FileAttestIds {
     }
 }
 
+/// Re-attest an existing public key (SPKI DER) with the current keybox.
+///
+/// Returns leaf-first DER certificates, or an error string for the C caller.
+pub fn mint_chain(
+    ta: &KeyMintTa,
+    spki_der: &[u8],
+    challenge: &[u8],
+    alg: i32,
+) -> Result<Vec<Vec<u8>>, String> {
+    let now = now_ms();
+    let not_before = DateTime { ms_since_epoch: now - 60_000 };
+    let not_after = DateTime { ms_since_epoch: now + 24 * 60 * 60 * 1000 };
+    let params = if alg == 0 {
+        vec![
+            KeyParam::Algorithm(Algorithm::Ec),
+            KeyParam::EcCurve(EcCurve::P256),
+            KeyParam::Purpose(KeyPurpose::Sign),
+            KeyParam::Digest(Digest::Sha256),
+            KeyParam::CertificateNotBefore(not_before),
+            KeyParam::CertificateNotAfter(not_after),
+        ]
+    } else {
+        vec![
+            KeyParam::Algorithm(Algorithm::Rsa),
+            KeyParam::Purpose(KeyPurpose::Sign),
+            KeyParam::Digest(Digest::Sha256),
+            KeyParam::CertificateNotBefore(not_before),
+            KeyParam::CertificateNotAfter(not_after),
+        ]
+    };
+    let chain = ta
+        .mint_chain(spki_der, &params, challenge, APP_ID_DER)
+        .map_err(|e| format!("mint: {e:?}"))?;
+    Ok(chain.into_iter().map(|c| c.encoded_certificate).collect())
+}
+
 pub fn build_ta(keybox_xml: &str) -> Result<(KeyMintTa, i64, [u8; 8], i32, i32), String> {
     let keybox = parse_keybox(keybox_xml)?;
     let keybox_not_after = keybox.not_after_ms;

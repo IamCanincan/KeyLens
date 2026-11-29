@@ -347,6 +347,52 @@ pub unsafe extern "C" fn kl_km_reload(handle: *mut c_void, keybox: *const u8, le
 }
 
 #[no_mangle]
+pub unsafe extern "C" fn kl_km_mint_chain(
+    handle: *mut c_void,
+    spki: *const u8,
+    spki_len: usize,
+    challenge: *const u8,
+    challenge_len: usize,
+    alg: i32,
+    out: *mut *mut u8,
+    out_len: *mut usize,
+) -> i32 {
+    if handle.is_null() || out.is_null() || out_len.is_null() {
+        return 1;
+    }
+    let Some(spki_bytes) = slice(spki, spki_len) else { return 1 };
+    if spki_bytes.is_empty() {
+        return 1;
+    }
+    let challenge_bytes = slice(challenge, challenge_len).unwrap_or(&[]);
+    let state = &*(handle as *const KlTa);
+    let _g = lock();
+    match crate::mint_chain(&state.ta, spki_bytes, challenge_bytes, alg) {
+        Ok(chain) => {
+            let mut buf: Vec<u8> = Vec::new();
+            for c in chain {
+                buf.extend_from_slice(&c);
+            }
+            let mut boxed = buf.into_boxed_slice();
+            *out_len = boxed.len();
+            *out = boxed.as_mut_ptr();
+            std::mem::forget(boxed);
+            0
+        }
+        Err(_) => 1,
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn kl_km_free_bytes(p: *mut u8, len: usize) {
+    if p.is_null() || len == 0 {
+        return;
+    }
+    drop(Vec::from_raw_parts(p, len, len));
+}
+
+
+#[no_mangle]
 pub unsafe extern "C" fn kl_km_free(handle: *mut c_void) {
     if handle.is_null() {
         return;

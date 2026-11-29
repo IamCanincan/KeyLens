@@ -80,9 +80,105 @@ static int do_dump(IKeystoreService& svc, int64_t uid, const std::string& alias)
     return 0;
 }
 
+static bool write_file(const std::string& path, const std::vector<uint8_t>& data) {
+    FILE* f = fopen(path.c_str(), "wb");
+    if (!f) return false;
+    size_t n = fwrite(data.data(), 1, data.size(), f);
+    fclose(f);
+    return n == data.size();
+}
+
+static bool read_file(const std::string& path, std::vector<uint8_t>* out) {
+    FILE* f = fopen(path.c_str(), "rb");
+    if (!f) return false;
+    uint8_t buf[4096];
+    size_t n;
+    while ((n = fread(buf, 1, sizeof(buf), f)) > 0) out->insert(out->end(), buf, buf + n);
+    fclose(f);
+    return true;
+}
+
+static int do_show(IKeystoreService& svc, int64_t uid, const std::string& alias,
+                   const std::string& dir) {
+    KeyDescriptor k;
+    k.domain = Domain::APP;
+    k.nspace = uid;
+    k.alias = alias;
+    KeyEntryResponse r;
+    auto st = svc.getKeyEntry(k, &r);
+    if (!st.isOk()) {
+        fprintf(stderr, "getKeyEntry: %s\n", st.getDescription().c_str());
+        return 1;
+    }
+    if (!r.metadata.certificate || r.metadata.certificate->empty()) {
+        fprintf(stderr, "no certificate\n");
+        return 1;
+    }
+    std::string leaf = dir + "/leaf.der";
+    std::string chain = dir + "/chain.der";
+    if (!write_file(leaf, *r.metadata.certificate)) {
+        fprintf(stderr, "write %s failed\n", leaf.c_str());
+        return 1;
+    }
+    std::vector<uint8_t> empty;
+    const auto& chainData = r.metadata.certificateChain ? *r.metadata.certificateChain : empty;
+    if (!write_file(chain, chainData)) {
+        fprintf(stderr, "write %s failed\n", chain.c_str());
+        return 1;
+    }
+    printf("alias\t%s\nleaf\t%s\t%zu\nchain\t%s\t%zu\n", alias.c_str(), leaf.c_str(),
+           r.metadata.certificate->size(), chain.c_str(), chainData.size());
+    return 0;
+}
+
+// Length of the first DER TLV in `data` (certificate), or 0 when malformed.
+static size_t first_der_len(const std::vector<uint8_t>& data) {
+    if (data.size() < 2 || data[0] != 0x30) return 0;
+    size_t len = data[1];
+    size_t hdr = 2;
+    if (len & 0x80) {
+        size_t n = len & 0x7f;
+        if (n == 0 || n > 3 || data.size() < 2 + n) return 0;
+        len = 0;
+        for (size_t i = 0; i < n; i++) len = (len << 8) | data[2 + i];
+        hdr = 2 + n;
+    }
+    size_t total = hdr + len;
+    return total <= data.size() ? total : 0;
+}
+
+static int do_set(IKeystoreService& svc, int64_t uid, const std::string& alias,
+                  const std::string& chainPath) {
+    std::vector<uint8_t> chain;
+    if (!read_file(chainPath, &chain)) {
+        fprintf(stderr, "read %s failed\n", chainPath.c_str());
+        return 1;
+    }
+    size_t leafLen = first_der_len(chain);
+    if (leafLen == 0) {
+        fprintf(stderr, "chain does not start with a DER certificate\n");
+        return 1;
+    }
+    std::vector<uint8_t> leaf(chain.begin(), chain.begin() + leafLen);
+    KeyDescriptor k;
+    k.domain = Domain::APP;
+    k.nspace = uid;
+    k.alias = alias;
+    auto st = svc.updateSubcomponent(k, leaf, chain);
+    if (!st.isOk()) {
+        fprintf(stderr, "updateSubcomponent: %s\n", st.getDescription().c_str());
+        return 1;
+    }
+    printf("updated\t%s\tleaf=%zu\tchain=%zu\n", alias.c_str(), leaf.size(), chain.size());
+    return 0;
+}
+
 int main(int argc, char** argv) {
     if (argc < 3) {
-        fprintf(stderr, "usage: %s list <uid> | dump <uid> <alias>\n", argv[0]);
+        fprintf(stderr,
+                "usage: %s list <uid> | dump <uid> <alias> | show <uid> <alias> <dir> | "
+                "set <uid> <alias> <leaf.der> <chain.der>\n",
+                argv[0]);
         return 2;
     }
     auto svc = open_service();
@@ -93,6 +189,8 @@ int main(int argc, char** argv) {
     int64_t uid = strtoll(argv[2], nullptr, 10);
     if (strcmp(argv[1], "list") == 0) return do_list(*svc, uid);
     if (strcmp(argv[1], "dump") == 0 && argc >= 4) return do_dump(*svc, uid, argv[3]);
+    if (strcmp(argv[1], "show") == 0 && argc >= 5) return do_show(*svc, uid, argv[3], argv[4]);
+    if (strcmp(argv[1], "set") == 0 && argc >= 5) return do_set(*svc, uid, argv[3], argv[4]);
     fprintf(stderr, "unknown command\n");
     return 2;
 }

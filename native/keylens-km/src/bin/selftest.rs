@@ -13,7 +13,104 @@ fn common_name(cert: &X509) -> String {
         .unwrap_or_default()
 }
 
+/// EC public key OID `1.2.840.10045.2.1` in DER content bytes.
+fn is_ec_spki(spki: &[u8]) -> bool {
+    spki.windows(7).any(|w| w == [0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01])
+}
+
+/// `mint <keybox.xml> <leaf.der> <out.chain> [challenge]` — re-sign the public key of
+/// `leaf.der` with the current keybox and write the leaf-first DER chain to `out.chain`.
+fn mint(argv: &[String]) {
+    if argv.len() < 5 {
+        eprintln!("usage: keylens-km-selftest mint <keybox.xml> <leaf.der> <out.chain> [challenge]");
+        std::process::exit(2);
+    }
+    let xml = fs::read_to_string(&argv[2]).unwrap_or_else(|e| {
+        eprintln!("read {}: {e}", argv[2]);
+        std::process::exit(1);
+    });
+    let leaf_der = fs::read(&argv[3]).unwrap_or_else(|e| {
+        eprintln!("read {}: {e}", argv[3]);
+        std::process::exit(1);
+    });
+    let out = &argv[4];
+    let challenge = argv.get(5).map(|s| s.as_bytes().to_vec()).unwrap_or_default();
+    let leaf = match X509::from_der(&leaf_der) {
+        Ok(x) => x,
+        Err(e) => {
+            println!("mint=fail leaf={e}");
+            std::process::exit(1);
+        }
+    };
+    let spki = match leaf.public_key().and_then(|k| k.public_key_to_der()) {
+        Ok(v) => v,
+        Err(e) => {
+            println!("mint=fail spki={e}");
+            std::process::exit(1);
+        }
+    };
+    let alg = if is_ec_spki(&spki) { 0 } else { 1 };
+    let (ta, _, _, _, _) = match keylens_km::build_ta(&xml) {
+        Ok(v) => v,
+        Err(e) => {
+            println!("mint=fail error={e}");
+            std::process::exit(1);
+        }
+    };
+    let chain = match keylens_km::mint_chain(&ta, &spki, &challenge, alg) {
+        Ok(v) => v,
+        Err(e) => {
+            println!("mint=fail error={e}");
+            std::process::exit(1);
+        }
+    };
+    let mut joined = Vec::new();
+    for der in &chain {
+        joined.extend_from_slice(der);
+    }
+    if let Err(e) = fs::write(out, &joined) {
+        println!("mint=fail write={e}");
+        std::process::exit(1);
+    }
+    let mut certs = Vec::new();
+    for der in &chain {
+        match X509::from_der(der) {
+            Ok(x) => certs.push(x),
+            Err(e) => {
+                println!("mint=fail parse={e}");
+                std::process::exit(1);
+            }
+        }
+    }
+    let mut linked = certs.len() >= 2;
+    for i in 0..certs.len().saturating_sub(1) {
+        match certs[i + 1].public_key() {
+            Ok(key) if matches!(certs[i].verify(&key), Ok(true)) => {}
+            _ => linked = false,
+        }
+    }
+    let root_cn = certs.last().map(common_name).unwrap_or_default();
+    let leaf_cn = certs.first().map(common_name).unwrap_or_default();
+    let challenge_present = !challenge.is_empty()
+        && chain
+            .first()
+            .map(|c| c.windows(challenge.len()).any(|w| w == challenge.as_slice()))
+            .unwrap_or(false);
+    println!("mint=ok");
+    println!("chain_certs={}", certs.len());
+    println!("chain_linked={}", if linked { "yes" } else { "no" });
+    println!("root_cn={root_cn}");
+    println!("leaf_cn={leaf_cn}");
+    println!("challenge_present={}", if challenge_present { "yes" } else { "no" });
+    println!("chain_bytes={}", joined.len());
+}
+
 fn main() {
+    let argv: Vec<String> = std::env::args().collect();
+    if argv.get(1).map(|s| s.as_str()) == Some("mint") {
+        mint(&argv);
+        return;
+    }
     let path = match std::env::args().nth(1) {
         Some(p) => p,
         None => {

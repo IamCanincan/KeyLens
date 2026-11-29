@@ -42,6 +42,14 @@ typedef struct KlTimeStampToken {
 void* kl_km_new(const uint8_t* keybox, size_t len);
 int kl_km_reload(void* handle, const uint8_t* keybox, size_t len);
 void kl_km_free(void* handle);
+/* 用当前 keybox 的叶私钥给外部公钥（SPKI DER）签一条新链。
+   成功时 *out 指向 leaf-first DER 拼接缓冲（可直接作为 keystore2 的
+   certificateChain），*out_len 为总长，用 kl_km_free_bytes 释放。
+   alg: 0 = EC P-256，其它 = RSA。 */
+int kl_km_mint_chain(void* handle, const uint8_t* spki, size_t spki_len,
+                     const uint8_t* challenge, size_t challenge_len, int32_t alg,
+                     uint8_t** out, size_t* out_len);
+void kl_km_free_bytes(uint8_t* p, size_t len);
 int kl_km_last_error(void);
 int64_t kl_km_not_after(void* handle);
 int32_t kl_km_attest_version(void* handle);
