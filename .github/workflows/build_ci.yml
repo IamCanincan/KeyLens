@@ -2,7 +2,8 @@ name: v5 checks
 
 on:
   push:
-    branches: [ "main" ]
+    # main 是公开更新链（v3.0.7），v5 的开发在 codex/local-unreleased-* 分支上，两条都要跑闸。
+    branches: [ "main", "codex/local-unreleased-*" ]
     paths:
       - 'core/**'
       - 'module/**'
@@ -11,6 +12,8 @@ on:
       - 'tools/**'
       - 'tests/**'
       - 'docs/v5/**'
+      - 'CHANGELOG.md'
+      - 'README.md'
       - '.github/**'
   pull_request:
     branches: [ "main" ]
