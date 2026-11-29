@@ -4,6 +4,14 @@
 
 ### 5.0.0 - 2026-11-28
 
+#### 2026-11-30 界面补齐 RKP 卡片 + 锁测试去抖
+
+- **关于页新增 RKP 卡片**：显示远端配置组件在不在、协议版本、以及「是否被我们拦截」——
+  我们的 hook 只拦 `IKeyMintDevice`，RKP 原样交给真 TEE，这行把这件事讲明白（以前只有
+  `rkp` 命令能看，界面没有入口）。
+- `core/src/state.rs` 的 `bounded_wait_gives_up_and_keeps_going` 去抖：改成轮询「子进程是否
+  真的拿住锁」，最多等 2 秒；环境里没有 `flock` 时跳过而不是假失败（CI 上偶发过一次）。
+
 #### 2026-11-29 WebUI 读不到状态（KernelSU 通道形态）
 
 - **根因**：KernelSU 的 JS 接口是 `exec(cmd, optionsJson, callbackName)` —— `options` 是 JSON

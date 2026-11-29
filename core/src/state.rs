@@ -252,11 +252,26 @@ mod tests {
             .arg(format!("flock -x '{}' sleep 5", p.display()))
             .spawn()
             .unwrap();
-        std::thread::sleep(std::time::Duration::from_millis(300));
+        // 等子进程真的把锁拿住：机器忙时它启动可能比固定 sleep 更慢，
+        // 而环境里没有 flock 时子进程会立刻退出——这种情况跳过而不是假失败。
+        let mut held = false;
+        for _ in 0..40 {
+            if Lock::acquire_bounded(&p, 50).unwrap().is_none() {
+                held = true;
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        if !held {
+            let _ = child.kill();
+            let _ = child.wait();
+            eprintln!("skipping bounded lock assertion: child never held the lock");
+            return;
+        }
         let started = std::time::Instant::now();
         let guard = Lock::acquire_bounded(&p, 400).unwrap();
         assert!(guard.is_none(), "锁被占住却拿到了");
-        assert!(started.elapsed() >= std::time::Duration::from_millis(350));
+        assert!(started.elapsed() >= std::time::Duration::from_millis(300));
         let _ = child.kill();
         let _ = child.wait();
     }

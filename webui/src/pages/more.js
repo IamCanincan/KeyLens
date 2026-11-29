@@ -258,8 +258,9 @@ async function settingsPage(ctx) {
 /* ---------- 关于 ---------- */
 
 async function aboutPage(ctx) {
-  const [env, contract, au, backend] = await Promise.all([
+  const [env, contract, au, backend, rkp] = await Promise.all([
     load('env'), load('contract', {}, { noCache: true }), load('audit'), load('backend-info'),
+    load('rkp'),
   ]);
   const page = el('div', 'kl-page');
   page.appendChild(backHead('关于', '版本、路径与契约', ctx));
@@ -325,6 +326,18 @@ async function aboutPage(ctx) {
     a.appendChild(row('检查项', au.data.checked));
     a.appendChild(el('p', 'kl-hint', au.data.summary || ''));
     page.appendChild(section('环境', a));
+  }
+
+  if (rkp.data) {
+    /* RKP 原样交给真 TEE，我们不拦；这里只是把“在不在、会不会被我们改”讲清楚 */
+    const k = card('kl-card-pad');
+    k.appendChild(row('远端配置组件', rkp.data.present ? '有' : '没有'));
+    if (rkp.data.present) {
+      k.appendChild(row('协议版本', String(rkp.data.version || '—')));
+      k.appendChild(row('由我们拦截', rkp.data.intercepted ? '是' : '否，原样交给真 TEE'));
+    }
+    k.appendChild(el('p', 'kl-hint', rkp.data.note || ''));
+    page.appendChild(section('RKP', k));
   }
 
   const foot = el('p', 'kl-foot');
