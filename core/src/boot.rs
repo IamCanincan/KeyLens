@@ -73,8 +73,9 @@ fn late(paths: &Paths) -> Result<()> {
     if !pruned.is_empty() {
         log(paths, &format!("keybox prune moved={}", pruned.len()))?;
     }
-    // 吊销名单：缓存还新鲜就不联网，命中就把池里那份隔离，选箱下一行会换掉它。
-    match crate::revoke::run(paths, false) {
+    // 吊销名单：开机只认缓存，不联网（网络可能还没起来，curl 挂着只会拖慢开机）；
+    // 缓存新鲜时命中就隔离，选箱下一行会换掉它。
+    match crate::revoke::run_cached(paths) {
         Ok(j) => {
             let text = j.finish();
             if text.contains("\"revoked\":[\"") {

@@ -90,13 +90,16 @@ fn create(args: &Args, paths: &Paths) -> Result<J> {
         let src = paths.file(id);
         if let Ok(bytes) = fs::read(&src) {
             let dst = target.join(id);
-            fs::write(&dst, &bytes).map_err(|e| Error::io(format!("写备份 {id}"), e))?;
+            // 进程 umask=0，裸 fs::write 会留 0644；备份里是身份/名单，没必要给别的应用读。
+            state::write_atomic(&dst, &bytes, "root:root", 0o600, None)
+                .map_err(|e| Error::io(format!("写备份 {id}"), e))?;
             copied += 1;
         }
     }
     // 手放 keybox 也进快照，否则恢复后可能落到池里的另一份。
     if let Ok(bytes) = fs::read(paths.home.join("keybox.xml")) {
-        fs::write(target.join("keybox.xml"), &bytes).map_err(|e| Error::io("写备份 keybox", e))?;
+        state::write_atomic(&target.join("keybox.xml"), &bytes, "root:root", 0o600, None)
+            .map_err(|e| Error::io("写备份 keybox", e))?;
         copied += 1;
     }
     let mut d = J::obj();
@@ -169,4 +172,31 @@ fn check_name(name: &str) -> Result<()> {
         return Err(Error::Usage(format!("非法备份名：{name:?}")));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn snapshot_files_are_private() {
+        let root = std::env::temp_dir().join(format!("kl-backup-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("home")).unwrap();
+        fs::create_dir_all(root.join("ks")).unwrap();
+        let paths = Paths {
+            moddir: root.join("mod"),
+            home: root.join("home"),
+            ks: root.join("ks"),
+        };
+        state::write_atomic(&paths.file("identity"), b"FINGERPRINT=a/b/c:1/x/y:user/release-keys\n", "root:root", 0o600, None).unwrap();
+        let args = Args::parse(&["name=t1".to_string()]);
+        create(&args, &paths).unwrap();
+        let mode = fs::metadata(paths.home.join("backups/t1/identity")).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600, "备份文件不该给同组/其他读");
+        let dmode = fs::metadata(paths.home.join("backups/t1")).unwrap().permissions().mode() & 0o777;
+        assert_eq!(dmode, 0o700);
+        let _ = fs::remove_dir_all(root);
+    }
 }

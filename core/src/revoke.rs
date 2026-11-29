@@ -80,7 +80,7 @@ pub fn fetch(paths: &Paths) -> bool {
     let p = paths.file("revoke_cache");
     let tmp = p.with_extension("tmp");
     let ok = Command::new("curl")
-        .args(["-fsSL", "--max-time", "40", "-o"])
+        .args(["-fsSL", "--connect-timeout", "5", "--max-time", "20", "-o"])
         .arg(&tmp)
         .arg(URL)
         .status()
@@ -99,6 +99,18 @@ pub struct Report {
     pub network: &'static str,
     pub checked: usize,
     pub revoked: Vec<String>,
+}
+
+/// 开机路径用：只用缓存、不联网。缓存过期就跳过——开机时网络可能还没起来，
+/// curl 挂着只会把 boot late 拖慢；管家（6h）会在有条件时刷新。
+pub fn run_cached(paths: &Paths) -> Result<J> {
+    if !cache_is_fresh(&paths.file("revoke_cache"), now_ms()) {
+        let mut d = J::obj();
+        d.boolean("skipped", true)
+            .str("reason", "吊销名单缓存过期，等管家刷新");
+        return Ok(d);
+    }
+    run(paths, false)
 }
 
 pub fn run(paths: &Paths, force: bool) -> Result<J> {
