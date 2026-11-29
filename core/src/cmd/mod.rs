@@ -10,6 +10,7 @@ pub mod identity;
 pub mod keybox;
 pub mod meta;
 pub mod profile;
+pub mod store;
 pub mod props;
 pub mod rkp;
 pub mod settings;
@@ -132,6 +133,7 @@ pub fn dispatch(name: &str, mut args: Args, paths: &Paths) -> Result<J> {
         "props" | "props-apply" | "props-on" | "props-off" => props::run(name, args, paths),
         n if n.starts_with("keybox-") => keybox::run(name, args, paths),
         "log" | "clear-log" | "doctor" => diag::run(name, args, paths),
+        "store-check" => crate::cmd::store::run(paths),
         "pi" => crate::pi::run(paths),
         "keys" => {
             if args.flag("all") {

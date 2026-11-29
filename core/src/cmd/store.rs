@@ -1,0 +1,99 @@
+//! 商店状态：Play Store 是不是原版签名的，以及完整性 provider 在不在。
+//!
+//! `spoofSignature` / `spoofProvider` 两个开关只在「商店被重签 / provider 被删」的
+//! 机器上才有意义；这个命令负责先把「你这台机器到底需不需要」量出来。
+
+use crate::error::Error;
+use crate::json::J;
+use crate::paths::Paths;
+use crate::sys;
+
+const PLAY_CERT_PREFIX: &str = "98deb0ca";
+
+fn play_cert(sig_line: &str) -> Option<String> {
+    // signatures=PackageSignatures{9d2c4b7 version:3, signatures:[98deb0ca], past signatures:[...]}
+    let idx = sig_line.find("signatures:[")?;
+    let rest = &sig_line[idx + "signatures:[".len()..];
+    let end = rest.find(']')?;
+    let inner = &rest[..end];
+    let first = inner.split(',').next()?.trim().trim_start_matches("0x");
+    if first.is_empty() || !first.chars().all(|c| c.is_ascii_hexdigit()) {
+        return None;
+    }
+    Some(first.to_ascii_lowercase())
+}
+
+fn dumpsys_package(pkg: &str) -> Option<String> {
+    let out = std::process::Command::new("/system/bin/dumpsys")
+        .arg("package")
+        .arg(pkg)
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    Some(String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+pub fn run(_paths: &Paths) -> Result<J, Error> {
+    let mut out = J::obj();
+    let dump = dumpsys_package("com.android.vending");
+    let installed = dump.is_some();
+    out.boolean("installed", installed);
+
+    let mut cert: Option<String> = None;
+    if let Some(text) = dump.as_deref() {
+        for line in text.lines() {
+            let line = line.trim();
+            if line.starts_with("signatures=") {
+                if let Some(c) = play_cert(line) {
+                    cert = Some(c);
+                    break;
+                }
+            }
+        }
+    }
+    let cert = cert.unwrap_or_default();
+    let genuine = if cert.is_empty() {
+        None
+    } else {
+        Some(cert.starts_with(PLAY_CERT_PREFIX))
+    };
+    out.str("play_signature", &cert);
+    out.boolean("genuine", genuine == Some(true));
+    out.boolean("needs_spoof_signature", genuine == Some(false));
+
+    // provider 是否存在：Play Integrity 的 provider 通常由 GMS 提供，这里只能判断
+    // GMS 在不在、以及商店版本号能不能读到。
+    let gms = sys::uid_from_packages_list("com.google.android.gms").is_some();
+    out.boolean("gms_present", gms);
+    let mut notes: Vec<String> = Vec::new();
+    match genuine {
+        Some(true) => notes.push("Play 商店是原版签名，spoofSignature 不需要".into()),
+        Some(false) => notes.push("Play 商店签名不是 Google 原版，需要 spoofSignature（本模块暂未实现强制路径）".into()),
+        None => notes.push("读不到商店签名，无法判断是否需要 spoofSignature".into()),
+    }
+    if !gms {
+        notes.push("GMS 不在，Play Integrity 本身不可用".into());
+    }
+    notes.push("spoofProvider 的强制实现依赖 system_server 侧 hook（PIF 用注入 dex 做），本模块只有检测".into());
+    out.arr_str("notes", &notes);
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_first_signature() {
+        let line = "signatures=PackageSignatures{a03a710 version:3, signatures:[98deb0ca], past signatures:[e3ca78d8 flags: 17]}";
+        assert_eq!(play_cert(line).as_deref(), Some("98deb0ca"));
+    }
+
+    #[test]
+    fn rejects_empty_signature_block() {
+        let line = "signatures=PackageSignatures{d19062f version:0, signatures:[], past signatures:[]}";
+        assert_eq!(play_cert(line), None);
+    }
+}
