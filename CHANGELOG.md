@@ -16,6 +16,15 @@
 - 目的：为「旧链重签」铺路——用当前 keybox 给已存在的密钥重签证书链，再通过
   `IKeystoreService.updateSubcomponent` 写回。还缺 TA 侧的签链能力（见 `docs/v5/ARCH.md` §7.4）。
 
+#### 2026-11-30 换链后自动重签旧链
+
+- `keys` 新增 `all=1`：遍历 `.kl-target-uids` 里的每个应用，逐个以该应用身份读、签、写。
+- `keybox-use` 成功后顺手跑一遍 `keys all=1`（回包多一个 `resign` 字段）；只动「有证书链」的
+  密钥，对称密钥（`cert=0`）跳过并计入 `skipped_no_cert`，单个应用失败不影响换箱本身。
+- 证据页新增「重签旧链」按钮。
+- 真机（6 个目标 uid）：41 条链重签、0 失败；抽查 GMS `Stats_Key_EC` 的新链为
+  `leaf → O=TEE,CN=da993da3… → Droid CA3 → Droid CA2 → Key Attestation CA1`。
+
 #### 2026-11-30 旧链重签可用：以应用身份读、签、写
 
 - `core/src/keys.rs`：`keys uid=<uid> [alias=] [dry_run=1] [restore=1]` 一条命令完成
