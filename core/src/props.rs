@@ -143,7 +143,9 @@ pub fn apply(paths: &Paths) -> Result<J> {
             .iter()
             .map(|(k, v)| format!("{k}={v}\n"))
             .collect();
-        let batched = std::fs::write(&tmp, body.as_bytes()).is_ok()
+        // 进程 umask=0，裸 fs::write 会留 0644；这份临时文件里是整个伪装表，写 0600。
+        let wrote = state::write_atomic(&tmp, body.as_bytes(), "root:root", 0o600, None).is_ok();
+        let batched = wrote
             && Command::new(&bin)
                 .arg("-n")
                 .arg("--file")

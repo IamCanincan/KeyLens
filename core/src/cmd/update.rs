@@ -100,16 +100,28 @@ pub struct Release {
 
 pub fn parse_release(text: &str) -> Option<Release> {
     let version = field(text, "tag_name").unwrap_or("").trim_start_matches('v').to_string();
-    let zip = text
-        .split("\"browser_download_url\":\"")
-        .filter_map(|s| s.split('"').next())
-        .find(|u| u.ends_with(".zip"))
-        .unwrap_or("")
-        .to_string();
-    if zip.is_empty() {
-        return None;
-    }
+    let zip = zip_url(text)?;
     Some(Release { version, zip })
+}
+
+/// GitHub 的 API 是「冒号后带空格」的排版，之前按 `"browser_download_url":"` 精确切，
+/// 真机上永远匹配不到 → 明明有 ZIP 也报「没有 ZIP 资产」。改成先找键、再找紧跟着的 URL。
+fn zip_url(text: &str) -> Option<String> {
+    const KEY: &str = "\"browser_download_url\"";
+    let mut rest = text;
+    while let Some(i) = rest.find(KEY) {
+        let after = &rest[i + KEY.len()..];
+        // 跳过 `:` 与空白，URL 在下一个引号对里。
+        let Some(q1) = after.find('"') else { break };
+        let body = &after[q1 + 1..];
+        let Some(q2) = body.find('"') else { break };
+        let url = &body[..q2];
+        if url.starts_with("http") && url.ends_with(".zip") {
+            return Some(url.to_string());
+        }
+        rest = body;
+    }
+    None
 }
 
 pub fn run(name: &str, args: &Args, paths: &Paths) -> Result<J> {
@@ -279,5 +291,20 @@ mod tests {
             Some("https://raw.githubusercontent.com/x/y/main/update.json")
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+    #[test]
+    fn parses_pretty_printed_release_with_spaces() {
+        // GitHub API 实际返回是带空格与换行的排版，不是紧凑 JSON。
+        let text = r#"{
+  "tag_name": "v5.0.1",
+  "assets": [
+    {
+      "browser_download_url": "https://github.com/IamCanincan/KeyLens/releases/download/v5.0.1/KeyLens-v5.0.1.zip"
+    }
+  ]
+}"#;
+        let r = parse_release(text).expect("release");
+        assert_eq!(r.version, "5.0.1");
+        assert!(r.zip.ends_with("KeyLens-v5.0.1.zip"), "zip={}", r.zip);
     }
 }
