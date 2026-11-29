@@ -4,6 +4,13 @@
 
 ### 5.0.0 - 2026-11-28
 
+#### 2026-11-29 WebUI 读不到状态（KernelSU 通道形态）
+
+- **根因**：KernelSU 的 JS 接口是 `ksu.exec(cmd, opts, (errno, stdout, stderr) => …)`，三参数；旧代码按「单个结果对象」解析，于是 `errno` 被当成整个结果、`stdout` 永远为空 —— 每个命令都落到 `E_BAD_OUTPUT`，首屏就成了「读不到状态」。现在两种形态都归一化（结果对象 / JSON 字符串 / 三参数）。
+- `tools/webui-boot-check.mjs`（新）：用最小 DOM 影子跑**随包的那份单文件页面**，分别用两种通道形态各启动一次，断言首屏有内容、没有落到错误页；已接进 `tools/build.sh`。
+- 失败文案改成可排查的：`命令没有回 JSON（errno=N · stdout=… · stderr=…）`，首页显示 `读不到状态（E_XXX）：<原因>`。
+- 模块目录原来落成 771（管理器若以非 root 进程读 `webroot` 会读不到），`tools/build.sh` 与 `tools/install-device.*` 现在把 `bin/lib/webroot/zygisk` 明确设成 755。
+
 #### 2026-11-29 TEE 卡片排查 + 热更新重启修复
 
 * **TEE 卡片为什么是危险**：Duck Detector 里唯一的不一致是 `RKP map[3]=nubia` 与

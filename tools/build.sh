@@ -101,9 +101,16 @@ echo "== 界面自检"
 "$NODE" tools/webui-build.mjs --check || { echo "build: WebUI 产物不是最新（跑 node tools/webui-build.mjs）" >&2; exit 1; }
 if [ -d tests/fixtures/corejson ]; then
     "$NODE" tools/ui-render.mjs || { echo "build: 界面渲染自检失败" >&2; exit 1; }
+    # 用随包的那份单文件页面跑一遍：既验「脚本能启动」，也验两种管理器通道形态
+    # （KernelSU 是 exec(cmd, opts, (errno, stdout, stderr))，另一种是单个结果对象）。
+    "$NODE" tools/webui-boot-check.mjs || { echo "build: 随包页面启动自检失败" >&2; exit 1; }
 else
     echo "   跳过渲染自检（没有 tests/fixtures/corejson）"
 fi
+# 模块目录必须是 755：管理器若以非 root 进程读 webroot，771 会让页面读不到文件。
+for d in "$MOD" "$MOD"/bin "$MOD"/lib "$MOD"/webroot "$MOD"/zygisk; do
+    chmod 0755 "$d"
+done
 
 echo "== 文档路径自检"
 "$NODE" tools/doc-check.mjs || { echo "build: README/docs 引用了不存在的文件" >&2; exit 1; }

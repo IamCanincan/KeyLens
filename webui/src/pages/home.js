@@ -147,7 +147,7 @@ export async function render(ctx) {
     load('pi'),
   ]);
   if (!st.data) {
-    return card('kl-card-pad', el('p', 'kl-hint', '读不到状态：' + st.error));
+    return card('kl-card-pad', el('p', 'kl-hint', '读不到状态（' + (st.code || 'E_UNKNOWN') + '）：' + st.error));
   }
   const status = st.data;
   const doctor = dr.data;

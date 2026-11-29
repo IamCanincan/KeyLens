@@ -52,6 +52,27 @@ export function inDemo() {
   return demoMode();
 }
 
+/** 不同管理器给的形态不一样：对象 / JSON 字符串 / 三个位置参数 (errno, stdout, stderr)。 */
+function normalize(a, b, c) {
+  if (typeof a === 'number' || (a !== null && a !== undefined && typeof a !== 'object')) {
+    /* KernelSU 的 JS 接口是 exec(cmd, opts, (errno, stdout, stderr) => …)。 */
+    const n = Number(a);
+    return { errno: Number.isFinite(n) ? n : 1, stdout: b == null ? '' : String(b), stderr: c == null ? '' : String(c) };
+  }
+  let res = a;
+  if (typeof res === 'string') {
+    try {
+      res = JSON.parse(res);
+    } catch (e) {
+      return { errno: 0, stdout: res, stderr: '' };
+    }
+  }
+  if (!res || typeof res !== 'object') return { errno: 1, stdout: '', stderr: '' };
+  const pick = (v) => (typeof v === 'string' ? v : v === undefined || v === null ? '' : String(v));
+  const errno = typeof res.errno === 'number' ? res.errno : Number(res.errno) || 0;
+  return { errno, stdout: pick(res.stdout), stderr: pick(res.stderr) };
+}
+
 function rawExec(full, timeout) {
   if (transport) return Promise.resolve(transport(full));
   const ksu = globalThis.ksu;
@@ -65,11 +86,11 @@ function rawExec(full, timeout) {
       done = true;
       reject(Object.assign(new Error('命令超时（' + Math.round(timeout / 1000) + 's）'), { code: 'E_TIMEOUT' }));
     }, timeout);
-    const cb = (res) => {
+    const cb = (a, b, c) => {
       if (done) return;
       done = true;
       clearTimeout(timer);
-      resolve(res || { errno: 1, stdout: '', stderr: '' });
+      resolve(normalize(a, b, c));
     };
     try {
       // 两种 exec 形态都见过：exec(cmd, opts, cb) 与 exec(cmd, cb)
@@ -169,7 +190,13 @@ export async function call(cmd, args = {}, opts = {}) {
   }
   const body = lastJson(res.stdout);
   if (!body) {
-    const msg = (res.stderr || '').trim() || '管理器没有返回 JSON（退出码 ' + res.errno + '）';
+    /* 这句要能直接拿去排查：把退出码与两路输出的头一段全部带上。 */
+    const out = String(res.stdout || '').trim();
+    const err = String(res.stderr || '').trim();
+    const bits = ['errno=' + res.errno];
+    if (out) bits.push('stdout=' + out.slice(0, 100));
+    if (err) bits.push('stderr=' + err.slice(0, 140));
+    const msg = '命令没有回 JSON（' + bits.join(' · ') + '）';
     return { ok: false, code: 'E_BAD_OUTPUT', error: msg, data: null, errno: res.errno };
   }
   const out = body.ok
