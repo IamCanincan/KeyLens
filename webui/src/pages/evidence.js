@@ -177,6 +177,78 @@ function importSheet(ctx) {
   };
 }
 
+/* 按应用绑定 keybox：给检测类应用单独用一份箱子 */
+function bindRow(b, ctx) {
+  const r = el('div', 'kl-kb-row');
+  const left = el('div', 'kl-kb-main');
+  left.appendChild(el('div', 'kl-kb-name', 'uid ' + b.uid));
+  left.appendChild(el('div', 'kl-kb-sub', b.name));
+  r.appendChild(left);
+  r.appendChild(btn('解除', {
+    variant: 'text',
+    onClick: async () => {
+      const res = await write('keybox-bind', { uid: String(b.uid) });
+      if (!res.ok) toast('解除失败：' + res.error, 'bad');
+      else toast('已解除 uid ' + b.uid, 'ok');
+      ctx.refresh();
+    },
+  }));
+  return r;
+}
+
+function bindSheet(ctx, poolNames) {
+  const uidSel = el('select', 'kl-input');
+  const kbSel = el('select', 'kl-input');
+  const status = el('p', 'kl-hint', '载入应用列表…');
+  const content = el('div', null);
+  content.appendChild(el('p', 'kl-hint', '选一个应用和一份 keybox：它在 Keystore 里的新密钥会用这份箱子签名，其他应用不受影响。'));
+  content.appendChild(uidSel);
+  content.appendChild(kbSel);
+  content.appendChild(status);
+  for (const n of poolNames) {
+    const o = el('option', null, n);
+    o.setAttribute('value', n);
+    kbSel.appendChild(o);
+  }
+  load('targets', {}, { noCache: true }).then((r) => {
+    const rows = (r.data && (r.data.rows || r.data.packages)) || [];
+    for (const row of rows) {
+      const pkg = row.pkg || row.name || '';
+      const uid = row.uid || '';
+      if (!pkg || !uid) continue;
+      const o = el('option', null, pkg + ' · uid ' + uid);
+      o.setAttribute('value', String(uid));
+      uidSel.appendChild(o);
+    }
+    status.textContent = rows.length ? '' : '名单是空的，先到「拦截名单」加应用';
+  }).catch(() => {
+    status.textContent = '应用列表读不到';
+  });
+  return {
+    content,
+    actions: [
+      btn('取消', { variant: 'text', onClick: closeDialog }),
+      btn('绑定', {
+        variant: 'filled',
+        onClick: async () => {
+          if (!uidSel.value || !kbSel.value) {
+            toast('先选应用和 keybox', 'bad');
+            return false;
+          }
+          const r = await write('keybox-bind', { uid: uidSel.value, name: kbSel.value });
+          if (!r.ok) {
+            toast('绑定失败：' + r.error, 'bad');
+            return false;
+          }
+          toast('已绑定 uid ' + uidSel.value, 'ok');
+          ctx.refresh();
+          return true;
+        },
+      }),
+    ],
+  };
+}
+
 export async function render(ctx) {
   const [pool, verify, logr, boot] = await Promise.all([
     load('keybox-pool', {}, { noCache: true }),
@@ -215,6 +287,23 @@ export async function render(ctx) {
   for (const e of poolData.entries || []) poolBox.appendChild(keyboxRow(e, ctx));
   if (!(poolData.entries || []).length) poolBox.appendChild(empty('池里还没有 keybox'));
   page.appendChild(section('keybox 池 · ' + (poolData.count || 0) + ' 份', poolBox));
+
+  /* 按应用绑定 */
+  const binds = await load('keybox-bind-list', {}, { noCache: true });
+  const bindBox = card('kl-card-pad kl-kb-list');
+  const names = (poolData.entries || []).map((e) => e.name).filter(Boolean);
+  for (const b of (binds.data && binds.data.binds) || []) bindBox.appendChild(bindRow(b, ctx));
+  if (!((binds.data && binds.data.binds) || []).length) {
+    bindBox.appendChild(empty('没有按应用绑定：所有应用都用当前生效的那份'));
+  }
+  const bindActs = el('div', 'kl-actions');
+  bindActs.appendChild(btn('绑定应用…', {
+    icon: 'key',
+    variant: 'tonal',
+    onClick: () => sheet(Object.assign({ title: '按应用绑定 keybox' }, bindSheet(ctx, names))),
+  }));
+  bindBox.appendChild(bindActs);
+  page.appendChild(section('按应用 keybox', bindBox));
 
   const acts = el('div', 'kl-actions kl-actions-wrap');
   acts.appendChild(btn('保存新 keybox', { icon: 'save', variant: 'filled', onClick: () => sheet(Object.assign({ title: '保存 keybox' }, saveSheet(ctx))) }));
