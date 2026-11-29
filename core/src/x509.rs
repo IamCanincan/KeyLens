@@ -281,6 +281,7 @@ pub struct Chain {
 }
 
 impl Chain {
+    #[allow(dead_code)] // 命令层各自挑字段输出；这个整体序列化留给测试与将来的诊断命令。
     pub fn to_json(&self) -> J {
         let mut j = J::obj();
         j.int("certs", self.certs as i64)

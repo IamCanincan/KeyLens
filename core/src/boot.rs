@@ -261,7 +261,16 @@ fn inject(paths: &Paths) -> Result<String> {
                 continue;
             }
             match inject_fresh(paths, new_pid) {
-                Ok(msg) => return Ok(msg),
+                Ok(msg) => {
+                    // 杀 keystore2 会让所有已连着的应用握着死 binder（Duck Detector 就是这样
+                    // 误报过「Bootloader 危险」），顺手把已知的重度使用者重开一次最省事。
+                    let restarted = crate::identity::restart_consumers();
+                    let _ = log(
+                        paths,
+                        &format!("keystore2 restarted; consumers restarted={}", restarted.len()),
+                    );
+                    return Ok(msg);
+                }
                 Err(e) => last = e,
             }
         }

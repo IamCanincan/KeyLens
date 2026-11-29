@@ -15,12 +15,3 @@ pub fn run(name: &str, _args: &Args, paths: &Paths) -> Result<J> {
         other => unreachable!("props::run {other}"),
     }
 }
-
-/// 给 doctor 用：17 项里有没有不一致的。
-pub fn mismatches(paths: &Paths) -> Vec<String> {
-    props::rows(paths)
-        .into_iter()
-        .filter(|r| r.status() != "ok")
-        .map(|r| format!("{}={}", r.name, r.status()))
-        .collect()
-}

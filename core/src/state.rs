@@ -141,6 +141,7 @@ pub struct Lock {
 }
 
 impl Lock {
+    #[allow(dead_code)] // 测试用无界版本；线上走 acquire_bounded，免得界面被锁拖死。
     pub fn acquire(path: &Path) -> io::Result<Lock> {
         if env::var_os("KL_LOCK_HELD").is_some() {
             return Ok(Lock { _file: None });

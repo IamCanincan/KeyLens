@@ -20,6 +20,7 @@ impl J {
         J { buf: String::from("{"), stack: vec![false], closer: '}' }
     }
 
+    #[allow(dead_code)] // 目前只有测试用它断言空数组；保留对称的构造器。
     pub fn arr() -> J {
         J { buf: String::from("["), stack: vec![false], closer: ']' }
     }
@@ -43,13 +44,6 @@ impl J {
         self.key(k);
         esc_into(&mut self.buf, v);
         self
-    }
-
-    pub fn opt(&mut self, k: &str, v: Option<&str>) -> &mut J {
-        match v {
-            Some(x) => self.str(k, x),
-            None => self.null(k),
-        }
     }
 
     pub fn int(&mut self, k: &str, v: i64) -> &mut J {

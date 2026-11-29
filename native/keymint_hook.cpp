@@ -1,9 +1,12 @@
 // AIBinder_transact hook for keystore2.
 //
-// Only the main executable's GOT is patched (the local device's own calls to the
-// real HAL come from our .so and are deliberately not intercepted).  Every
-// KeyMint transaction is redirected to an in-process local device which decides
-// per request whether to serve the software TA or forward to the real HAL.
+// Every loaded module that imports the binder symbols gets its GOT patched
+// (see HookCallback / dl_iterate_phdr): AIBinder_transact plus the two
+// AServiceManager lookup calls, so both the transact path and the "fetch the
+// HAL once at startup" path land here.  Our own .so does not import them, so
+// its calls to the real HAL are deliberately left alone.  Every KeyMint
+// transaction is redirected to an in-process local device which decides per
+// request whether to serve the software TA or forward to the real HAL.
 
 #include <android/binder_auto_utils.h>
 #include <android/binder_ibinder.h>

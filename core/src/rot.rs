@@ -55,19 +55,6 @@ impl RotValues {
         s.push_str(&format!("written={now_ms}\n"));
         s
     }
-
-    pub fn from_parts(vb_key: &str, vb_hash: &str) -> Option<RotValues> {
-        Some(RotValues {
-            vb_key: vb_key.to_string(),
-            vb_hash: vb_hash.to_string(),
-            device_locked: true,
-            state: 0,
-            os_version: None,
-            os_patch: None,
-            vendor_patch: None,
-            boot_patch: None,
-        })
-    }
 }
 
 fn hex(bytes: &[u8]) -> String {

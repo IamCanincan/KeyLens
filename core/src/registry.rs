@@ -84,6 +84,7 @@ pub fn find(name: &str) -> Option<&'static Cmd> {
 }
 
 /// 写命令集合（供壳与测试快速枚举）。
+#[allow(dead_code)] // 目前只有测试在用；保留它是为了壳/文档将来不必重写一遍筛选。
 pub fn write_commands() -> impl Iterator<Item = &'static Cmd> {
     COMMANDS.iter().filter(|c| !c.writes.is_empty())
 }

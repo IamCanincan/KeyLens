@@ -95,12 +95,6 @@ pub fn fetch(paths: &Paths) -> bool {
     ok
 }
 
-pub struct Report {
-    pub network: &'static str,
-    pub checked: usize,
-    pub revoked: Vec<String>,
-}
-
 /// 开机路径用：只用缓存、不联网。缓存过期就跳过——开机时网络可能还没起来，
 /// curl 挂着只会把 boot late 拖慢；管家（6h）会在有条件时刷新。
 pub fn run_cached(paths: &Paths) -> Result<J> {
