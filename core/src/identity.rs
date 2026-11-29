@@ -51,6 +51,14 @@ pub fn fields(paths: &Paths) -> Vec<(String, String)> {
     out
 }
 
+/// 单个身份字段（空串当没有）。属性伪装要用 MANUFACTURER 跟证词保持一致。
+pub fn get(paths: &Paths, key: &str) -> Option<String> {
+    state::read_kv(&paths.file("identity"))
+        .get(key)
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+}
+
 pub fn run(paths: &Paths) -> Result<J> {
     let pairs = fields(paths);
     let map: std::collections::BTreeMap<&str, &str> =

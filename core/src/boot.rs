@@ -176,6 +176,13 @@ fn lib_hash(paths: &Paths) -> Option<String> {
     Some(crate::sha256::hex(&crate::sha256::sha256(&bytes)))
 }
 
+/// 注入时记下的那份库的 sha256（`lib_loaded` 的第一行，后面三行是 len/mtime/ino）。
+fn lib_recorded_sha(paths: &Paths) -> Option<String> {
+    state::read_text(&paths.file("lib_loaded"))
+        .and_then(|s| s.lines().next().map(|l| l.trim().to_string()))
+        .filter(|s| !s.is_empty())
+}
+
 fn record_loaded(paths: &Paths) {
     if let Some(h) = lib_hash(paths) {
         let (len, mtime, ino) = lib_stat(paths).unwrap_or((0, 0, 0));
@@ -225,9 +232,7 @@ fn inject(paths: &Paths) -> Result<String> {
         // 所以注入时把「装进去的那份」的 sha256 记下来。模块升级（不重启）后这里会不等，
         // 不处理的话 keystore2 会一直跑旧代码、而状态看着一切正常。
         let want = lib_hash(paths);
-        let have = state::read_text(&paths.file("lib_loaded"))
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty());
+        let have = lib_recorded_sha(paths);
         let fresh = match (&want, &have) {
             (Some(w), Some(h)) => w == h,
             _ => true, // 没有记录（老版本注入的）就别折腾，等下次重启
@@ -237,15 +242,24 @@ fn inject(paths: &Paths) -> Result<String> {
         }
         let _ = log(paths, "lib changed while mapped; restarting keystore2");
         let _ = Command::new("kill").arg("-9").arg(pid.to_string()).status();
-        for _ in 0..25 {
+        // keystore2 由 init 拉起，冷启动到能注入大概 1–3s，但刚被我们杀过一次时
+        // init 会退避重试，5s 不够（实测会看到「未在重载后回来」然后靠看门狗再跑一遍）。
+        let mut last = Error::BadState("keystore2 未在重载后回来".into());
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while std::time::Instant::now() < deadline {
             std::thread::sleep(std::time::Duration::from_millis(200));
-            if let Some(new_pid) = sys::find_process("keystore2") {
-                if new_pid != pid {
-                    return inject_fresh(paths, new_pid);
-                }
+            let Some(new_pid) = sys::find_process("keystore2") else {
+                continue;
+            };
+            if new_pid == pid {
+                continue;
+            }
+            match inject_fresh(paths, new_pid) {
+                Ok(msg) => return Ok(msg),
+                Err(e) => last = e,
             }
         }
-        return Err(Error::BadState("keystore2 未在重载后回来".into()));
+        return Err(last);
     }
     inject_fresh(paths, pid)
 }

@@ -62,27 +62,23 @@ if ($Reboot) {
     Wait-ForDevice
     Start-Sleep -Seconds 4
 } else {
-    # Hot path: restart the module's own supervisor (it re-runs boot late and starts
-    # watch + housekeeping), then restart keystore2 so the new .so is the one mapped.
-    adb shell "setsid sh /data/adb/modules/keylens/service.sh >/dev/null 2>&1 < /dev/null &" 2>&1 | Out-Null
-    Start-Sleep -Seconds 3
+    # Hot path: let the core own the restart. It re-syncs the lib, notices the mapped
+    # image is stale, restarts keystore2 and injects. Only then do we restart the module
+    # supervisor, so the freshly pushed watch/housekeeping binaries are the ones running
+    # (killing keystore2 from here as well would race init's restart backoff).
     adb shell "/data/adb/modules/keylens/bin/keylens-core boot late" 2>&1 | Out-Null
-    $old = (adb shell "pidof keystore2" 2>&1 | Out-String).Trim()
-    if ($old -match '^\d+') {
-        adb shell "kill -9 $old" 2>&1 | Out-Null
-        Write-Host "install: hot swap (keystore2 pid was $old, restarting it)"
-    } else {
-        Write-Host "install: hot swap (keystore2 was not running)"
-    }
     $injected = $false
-    for ($i = 0; $i -lt 20; $i++) {
-        Start-Sleep -Seconds 1
+    for ($i = 0; $i -lt 30; $i++) {
         $st = (adb shell "/data/adb/modules/keylens/bin/keylens-core status" 2>&1 | Out-String)
         if ($st -match '"injected":true') { $injected = $true; break }
+        Start-Sleep -Seconds 1
     }
     if (-not $injected) {
-        throw "install: hot swap did not re-inject within 20s; device was not rebooted"
+        throw "install: hot swap did not re-inject within 30s; device was not rebooted"
     }
+    Write-Host "install: hot swap (keystore2 re-injected by the core, supervisor restarting)"
+    adb shell "setsid sh /data/adb/modules/keylens/service.sh >/dev/null 2>&1 < /dev/null &" 2>&1 | Out-Null
+    Start-Sleep -Seconds 2
 }
 
 $st = (adb shell "/data/adb/modules/keylens/bin/keylens-core status" 2>&1 | Out-String)

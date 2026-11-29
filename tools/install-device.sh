@@ -33,22 +33,21 @@ if [ "$reboot_after" = 1 ]; then
     exit 0
 fi
 
-# 热更新：重启模块自己的管家（它会重跑 boot late、拉起 watch 与定时清理）
-# → 再重启 keystore2 让它映射新库 → 等重新注入。
-adb shell 'setsid sh /data/adb/modules/keylens/service.sh >/dev/null 2>&1 < /dev/null &' >/dev/null 2>&1 || true
-sleep 3
+# 热更新：先让核心自己处理重启（重新同步库 → 发现映射的是旧库 → 重启 keystore2 → 注入），
+# 注入成功后再重启模块管家，让新推上去的 watch / housekeeping 生效。
+# 这里不再额外 kill keystore2：会和 init 的退避重拉抢，实测会短暂「没回来」。
 adb shell '/data/adb/modules/keylens/bin/keylens-core boot late' >/dev/null 2>&1 || true
-old=$(adb shell 'pidof keystore2' 2>/dev/null | tr -d '\r\n ')
-[ -n "$old" ] && adb shell "kill -9 $old" >/dev/null 2>&1 || true
-echo "install: hot swap (keystore2 pid was ${old:-none})"
+echo "install: hot swap (core owns the keystore2 restart)"
 i=0
-while [ "$i" -lt 20 ]; do
+while [ "$i" -lt 30 ]; do
     sleep 1
     if adb shell '/data/adb/modules/keylens/bin/keylens-core status' 2>/dev/null | grep -q '"injected":true'; then
         echo "install: injected after hot swap"
+        adb shell 'setsid sh /data/adb/modules/keylens/service.sh >/dev/null 2>&1 < /dev/null &' >/dev/null 2>&1 || true
+        sleep 2
         exit 0
     fi
     i=$((i + 1))
 done
-echo "install: 热更新在 20 秒内未重新注入，设备未重启" >&2
+echo "install: 热更新在 30 秒内未重新注入，设备未重启" >&2
 exit 1

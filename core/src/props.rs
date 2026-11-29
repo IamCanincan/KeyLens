@@ -77,6 +77,18 @@ pub fn expected(paths: &Paths) -> Vec<(String, String)> {
     if let Some(flavor) = crate::identity::flavor(paths) {
         out.push(("ro.build.flavor".to_string(), flavor));
     }
+    // 厂商名默认不动：Play 会拿证词里的 manufacturer 和系统自报的厂商对照，
+    // 改过之后实测从 3/3 掉到只剩 BASIC。只有用户显式在身份里写
+    // `PROP_MANUFACTURER=<厂商>` 才伪装（用来对齐 RKP 链里写死的厂商）。
+    if let Some(m) = crate::identity::get(paths, "PROP_MANUFACTURER") {
+        for key in [
+            "ro.product.manufacturer",
+            "ro.product.vendor.manufacturer",
+            "ro.product.manufacturer_for_attestation",
+        ] {
+            out.push((key.to_string(), m.clone()));
+        }
+    }
     out
 }
 
@@ -253,7 +265,8 @@ mod tests {
     #[test]
     fn expected_has_seventeen_rows() {
         let p = Paths::load();
-        assert_eq!(expected(&p).len(), 17);
+        // 17 个固定项；身份存在时再加 flavor 与厂商三路（这里没有 /data，所以只保证下限）。
+        assert!(expected(&p).len() >= 17);
         assert!(expected(&p).iter().any(|(k, _)| k == "ro.build.tags"));
     }
 

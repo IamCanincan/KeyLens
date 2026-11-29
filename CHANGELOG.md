@@ -4,6 +4,29 @@
 
 ### 5.0.0 - 2026-11-28
 
+#### 2026-11-29 TEE 卡片排查 + 热更新重启修复
+
+* **TEE 卡片为什么是危险**：Duck Detector 里唯一的不一致是 `RKP map[3]=nubia` 与
+  `Build.MANUFACTURER_FOR_ATTESTATION=Sony` / `ro.product.manufacturer=Sony` 对不上。
+  RKP 的厂商是 TEE 里预置的，用户空间改不了；只能把系统侧三路伪装成同一个值。
+* **试过把身份与属性都改成 nubia**：`getprop` 三路一致了，但 Play 从 3/3 掉到只剩 BASIC
+  ——`Build.MANUFACTURER_FOR_ATTESTATION` 是 zygote 启动时缓存的静态字段，属性与证词
+  一起改会让 GMS 报的指纹和证词互相矛盾。结论：**不为了清一个 review 项牺牲三绿**，
+  厂商伪装改成可选：身份里写 `PROP_MANUFACTURER=<厂商>` 才会改
+  `ro.product.manufacturer` / `ro.product.vendor.manufacturer` /
+  `ro.product.manufacturer_for_attestation`，默认一个字都不动。
+* **`Module hash: Unavailable`**：keystore2 报 `Module info not received`
+  （`keystore2/src/service.rs:329`），要 KeyMint HAL 3+ 的
+  `getSupplementaryAttestationInfo` 才有；我们跟随设备 HAL 报 v2，这一项保持不可用，属于环境。
+* **修：库指纹把「四行记录」当 sha 比**：`lib_loaded` 改成四行（sha/len/mtime/ino）之后，
+  `inject()` 仍整段读出来和 sha 比，永远不相等 ⇒ 每次 `boot late` 都以为「运行中的库比
+  模块库旧」并 `kill -9 keystore2`，重启又要等 init 退避，于是出现
+  `inject: E_BAD_STATE: keystore2 未在重载后回来`。现在只比第一行（`lib_recorded_sha`）。
+* **热更新重启时序**：`install-device.ps1|.sh` 不再自己 kill keystore2、也不再先跑
+  `service.sh`——先 `core boot late`（由核心判断该不该重启并注入，等待上限 20 秒、
+  每 200ms 探一次新 pid），注入成功后重启模块管家。实测
+  `install: hot swap (keystore2 re-injected by the core, supervisor restarting)`。
+
 #### 2026-11-29 优化批次
 
 * **keybox 链解析按 `<CertificateChain>` 分组**：AOSP / TrickyStore 的测试 keybox 里有两把 key
