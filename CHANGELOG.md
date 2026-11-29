@@ -4,6 +4,15 @@
 
 ### 5.0.0 - 2026-11-28
 
+#### 2026-11-30 身份层作用域（IDENTITY_SCOPE）
+
+- `identity.prop` 新增 `IDENTITY_SCOPE=play|targets|all`：`play`（默认）只服务 Play 的 DroidGuard 与商店；
+  `targets` 扩到拦截名单（由 Zygisk companion 代读 `targets` 后下发给应用进程）；`all` 扩到所有应用。
+- 作用域非 `play` 时，Build 字段与系统属性对名单内进程一并伪装——之前只有 DroidGuard 能拿到属性。
+- 体检新增「身份层」行：伪装开关开着但 Zygisk 没跑时直接点名，避免「以为开了、其实没生效」。
+- 注意：Zygisk 在进程孵化时 mmap `zygisk/arm64-v8a.so`，换身份层**必须重启**才生效（核心与 `libkeylens.so` 仍可热换）。
+
+
 #### 2026-11-30 旧链重签开工：keystore2 只读检查器
 
 - 新增 `keylens-keys`（`native/keys-tool.cpp`）：走 keystore2 的 AIDL 接口

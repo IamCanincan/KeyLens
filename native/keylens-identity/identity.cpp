@@ -39,6 +39,7 @@
 namespace {
 
 constexpr const char* kConfigPath = "/data/adb/keylens/identity.prop";
+constexpr const char* kTargetsPath = "/data/adb/keylens/targets";
 constexpr uint32_t kLongFlag = 1u << 16;
 
 std::string trim(std::string s) {
@@ -54,6 +55,8 @@ bool ends_with(const std::string& s, const std::string& suffix) {
 
 struct Config {
   std::map<std::string, std::string> values;
+  std::map<std::string, bool> targets;
+  std::string scope = "play";
   bool spoof_build = false;
   bool spoof_props = false;
   bool spoof_vending_build = false;
@@ -75,7 +78,13 @@ struct Config {
       if (!line.empty() && line[0] != '#') {
         size_t eq = line.find('=');
         if (eq != std::string::npos) {
-          values[trim(line.substr(0, eq))] = trim(line.substr(eq + 1));
+          const std::string key = trim(line.substr(0, eq));
+          const std::string val = trim(line.substr(eq + 1));
+          if (key.rfind("target.", 0) == 0) {
+            if (!val.empty()) targets[val] = true;
+          } else {
+            values[key] = val;
+          }
         }
       }
       if (end == std::string::npos) break;
@@ -84,6 +93,8 @@ struct Config {
     spoof_build = get("spoofBuild") == "true";
     spoof_props = get("spoofProps") == "true";
     spoof_vending_build = get("spoofVendingBuild") == "true";
+    scope = get("IDENTITY_SCOPE");
+    if (scope != "all" && scope != "targets") scope = "play";
     derive_from_fingerprint();
   }
 
@@ -142,19 +153,44 @@ bool read_all(int fd, void* data, size_t len) {
   return true;
 }
 
+std::string read_text_file(const char* path, size_t limit) {
+  std::string out;
+  int file = open(path, O_RDONLY | O_CLOEXEC);
+  if (file < 0) return out;
+  char buffer[4096];
+  ssize_t n;
+  while ((n = read(file, buffer, sizeof(buffer))) > 0) {
+    out.append(buffer, static_cast<size_t>(n));
+    if (out.size() >= limit) break;
+  }
+  close(file);
+  return out;
+}
+
 void companion(int fd) {
   char request = 0;
   if (read(fd, &request, 1) != 1) {
     close(fd);
     return;
   }
-  std::string data;
-  int file = open(kConfigPath, O_RDONLY | O_CLOEXEC);
-  if (file >= 0) {
-    char buffer[4096];
-    ssize_t n;
-    while ((n = read(file, buffer, sizeof(buffer))) > 0) data.append(buffer, static_cast<size_t>(n));
-    close(file);
+  std::string data = read_text_file(kConfigPath, 64 * 1024);
+  // 名单模式下把包名一并下发：应用进程读不到 /data/adb，只能靠 companion 代读。
+  if (data.find("IDENTITY_SCOPE=targets") != std::string::npos) {
+    const std::string list = read_text_file(kTargetsPath, 256 * 1024);
+    size_t pos = 0;
+    int count = 0;
+    while (pos < list.size() && count < 500) {
+      size_t end = list.find('\n', pos);
+      std::string pkg = trim(list.substr(pos, end == std::string::npos ? std::string::npos : end - pos));
+      if (!pkg.empty()) {
+        data += "target.";
+        data += pkg;
+        data += "=1\n";
+        count++;
+      }
+      if (end == std::string::npos) break;
+      pos = end + 1;
+    }
   }
   uint32_t length = static_cast<uint32_t>(data.size());
   write_all(fd, &length, sizeof(length));
@@ -646,37 +682,44 @@ class KeyLensIdentity : public zygisk::ModuleBase {
     }
     const std::string dir = jstring_to_string(env_, args->app_data_dir);
     const std::string name = jstring_to_string(env_, args->nice_name);
-    const bool gms = ends_with(dir, "/com.google.android.gms") ||
-                     ends_with(dir, "/com.android.vending");
-    if (!gms) {
+    (void)dir;
+    if (name.empty()) {
       api_->setOption(zygisk::DLCLOSE_MODULE_LIBRARY);
       return;
     }
-    api_->setOption(zygisk::FORCE_DENYLIST_UNMOUNT);
-
     unstable_ = name == "com.google.android.gms.unstable";
     vending_ = name == "com.android.vending";
-    if (!unstable_ && !vending_) {
-      api_->setOption(zygisk::DLCLOSE_MODULE_LIBRARY);
-      return;
-    }
     if (!load_config(api_, &config_)) {
       LOGW("identity config unavailable for %s", name.c_str());
       api_->setOption(zygisk::DLCLOSE_MODULE_LIBRARY);
       return;
     }
+    // 默认只服务 Play DroidGuard 与 Play 商店；IDENTITY_SCOPE=targets 时扩到
+    // 拦截名单里的包，=all 时扩到所有应用（代价是每个进程都要过一次 companion）。
+    const bool broad = config_.scope != "play";
+    const bool in_scope = unstable_ || vending_ || config_.scope == "all" ||
+                          (config_.scope == "targets" && config_.targets.count(name) > 0);
+    if (!in_scope) {
+      api_->setOption(zygisk::DLCLOSE_MODULE_LIBRARY);
+      return;
+    }
+    api_->setOption(zygisk::FORCE_DENYLIST_UNMOUNT);
     loaded_ = true;
-    if (unstable_ && config_.spoof_props) apply_properties(config_);
+    if (config_.spoof_props && (unstable_ || broad)) apply_properties(config_);
   }
 
   void postAppSpecialize(const zygisk::AppSpecializeArgs*) override {
     if (!loaded_) return;
+    const bool broad = config_.scope != "play";
     if (unstable_ && config_.spoof_build) {
       spoof_build(env_, config_);
-      LOGD("Build spoofed for DroidGuard");
+      LOGI("Build spoofed for DroidGuard");
     } else if (vending_ && config_.spoof_vending_build) {
       spoof_build(env_, config_);
-      LOGD("Build spoofed for Play Store");
+      LOGI("Build spoofed for Play Store");
+    } else if (broad && config_.spoof_build) {
+      spoof_build(env_, config_);
+      LOGI("Build spoofed for scoped app");
     }
   }
 

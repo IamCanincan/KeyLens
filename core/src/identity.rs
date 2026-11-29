@@ -23,6 +23,7 @@ pub const ALLOWED: &[&str] = &[
     "spoofBuild",
     "spoofProps",
     "spoofVendingBuild",
+    "IDENTITY_SCOPE",
 ];
 
 /// identity 命令展示的键（与 v4 的 13 个键一致，顺序固定）。
@@ -40,6 +41,7 @@ pub const SHOWN: &[&str] = &[
     "spoofBuild",
     "spoofProps",
     "spoofVendingBuild",
+    "IDENTITY_SCOPE",
 ];
 
 pub fn fields(paths: &Paths) -> Vec<(String, String)> {
@@ -57,6 +59,15 @@ pub fn get(paths: &Paths, key: &str) -> Option<String> {
         .get(key)
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
+}
+
+/// 身份层作用域：play（默认，只服务 Play 的 DroidGuard 与商店）/ targets（拦截名单）/ all。
+pub fn scope(paths: &Paths) -> String {
+    match get(paths, "IDENTITY_SCOPE").as_deref() {
+        Some("all") => "all".into(),
+        Some("targets") => "targets".into(),
+        _ => "play".into(),
+    }
 }
 
 pub fn run(paths: &Paths) -> Result<J> {
@@ -139,6 +150,13 @@ pub fn save(paths: &Paths, raw_b64: &str) -> Result<J> {
     }
     if submitted.is_empty() {
         return Err(Error::Usage("empty payload".into()));
+    }
+    if let Some((_, s)) = submitted.iter().find(|(k, _)| k == "IDENTITY_SCOPE") {
+        if !matches!(s.as_str(), "play" | "targets" | "all") {
+            return Err(Error::Usage(
+                "IDENTITY_SCOPE 只能是 play / targets / all".into(),
+            ));
+        }
     }
     let fp = submitted
         .iter()
