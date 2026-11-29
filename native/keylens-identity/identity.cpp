@@ -258,6 +258,9 @@ void spoof_build(JNIEnv* env, const Config& cfg) {
       {"TYPE", "TYPE"},           {"TAGS", "TAGS"},
   };
   for (const auto& [field, key] : fields) set_string_field(env, build, field, cfg.get(key));
+  // Build.DISPLAY 由 ro.build.display.id 派生，不跟 FINGERPRINT 的 build id 对齐就会被
+  // 一致性检测抓到「ro.build.display.id <> Build.DISPLAY」。
+  set_string_field(env, build, "DISPLAY", cfg.get("ID"));
   env->DeleteLocalRef(build);
 
   jclass version = env->FindClass("android/os/Build$VERSION");

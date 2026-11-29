@@ -14,6 +14,9 @@
 - 修复：`target.<包名>=1` 下发后曾把「值」当包名收进名单（名单只剩一个 `1`，作用域对谁都不命中）；
   同时进程名带 `:子进程` 后缀时按包名前缀匹配。重启后实测 `targets=13`、Duck Detector 命中并拿到
   `Build spoofed for scoped app`，Play 仍 `3/3 [BASIC DEVICE STRONG]`。
+- 取舍（实测）：`targets` 作用域下，检测类应用会同时看到「伪造的属性区」与「真实的 build.prop 文件」，
+  Duck Detector 因此从 4 个危险涨到 7 个（`ro.build.display.id <> Build.DISPLAY` 等）。默认保持 `play`；
+  确实需要给某个应用换身份时再切 `targets`。`Build.DISPLAY` 现在也会跟着身份里的 build id 一起伪装。
 
 
 #### 2026-11-30 旧链重签开工：keystore2 只读检查器
