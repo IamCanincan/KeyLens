@@ -535,7 +535,18 @@ class KlDevice : public BnKeyMintDevice {
     int rc = kl_km_import_key(ta_, ffi.raw.data(), ffi.raw.size(),
                               static_cast<int32_t>(keyFormat), keyData.data(), keyData.size(),
                               OnKeyblob, OnCert, OnParam, &sink);
-    if (rc != 0) return ErrorStatus(rc);
+    if (rc != 0) {
+      // kmr-ta 的 PKCS#8 EC 导入直接拿 privateKey 字段当裸标量（AOSP 现状），标准
+      // PKCS#8（内层 SEC1）会以 BoringSslError 失败。导入的密钥不需要 keybox 证词，
+      // 所以没请求证词时回落到真 TEE：应用能继续导入，真 TEE 的 keyblob 后续按
+      // magic 判定自动走真 HAL。
+      if (!attesting && real_ != nullptr) {
+        LOGW("import: TA failed rc=%d, forwarding to real TEE", rc);
+        ForwardingGuard g;
+        return real_->importKey(keyParams, keyFormat, keyData, attestationKey, out);
+      }
+      return ErrorStatus(rc);
+    }
     sink.Fill(out);
     auto kc = BuildKeyCharacteristics(keyParams, KeyOrigin::IMPORTED);
     out->keyCharacteristics.assign(1, std::move(kc));

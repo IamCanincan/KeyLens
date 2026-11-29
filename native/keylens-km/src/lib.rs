@@ -515,3 +515,119 @@ pub fn selftest_attest_ids(keybox_xml: &str) -> Result<(bool, bool), String> {
         .unwrap_or(false);
     Ok((matched, echoed))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use base64::Engine as _;
+
+    // openssl ecparam -name prime256v1 -genkey | openssl pkcs8 -topk8 -nocrypt -outform DER
+    const PKCS8_EC_B64: &str = "MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgFXNqlvUS2Ivhh5JC322cczw0y07OCUQ0EaZ7xXgW1Z6hRANCAARHjH027XLpcn8Pu5kefKPCzP3eJ1v+ygjH2+ujCLriUyYohxtm8s39pFF4pSm4ogxDchwvRpYqkU3gQLQOYFY/";
+
+    const PKCS8_RSA_B64: &str = "MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQCIm1dnvHaSNVNzpZOqRWGgoKQFTphRKTHv9laqNayNJlBY+kHgqF9/O6s9UDOth4KTO32FN/sfdGBKKcPIp5XAnm4zuFmnVjRUEeyC5/kzXRwf30vi07nYYKfQjEuudatXPDdsDh+nbYKqnEnhsWkZjnO8aPb/Ke2z6xsmIBrn5Y1ZpIxxrPFGHJKui6j0/NDz4xFYBzutwcimvpXqE4a5NZix5KWrHKZao4TEEtiiH4TU1L5ce9U/L4v1mSRO7hLPSB5satx4GE7znAQ4EYXky53qEVDWMub0NmVeH2ZHDprJiGJY2rnsCb810JreQIZR4YtT/AQ0KQrefWSuQfbXAgMBAAECggEAFxiwk/z0zS6P7/8gMsstQPO4F5+cuCgvZcNwDrIpfOnr7sdNKRc+oivr/V9YhW/iX1NRGxuGbWCHQTLDg+L1uk3vEvaJzfWQvmATbWScKReGgEsIMQ8cHl3lMajuyM3jTMoFEtNmfa/RxlfLVAnjW6tOnR3gGO81XdST0APgmLFjT1DV818qQovNjPJyDGLVg07X61GoGMbbld/P60HlTyB5Zp8xFELlDOnrlhMBt25VnVe9EOw+1wAHfk/p3gyCtsk3mX9+q3RmVc1plx0Ci88+jeT3r+SnxtYDf97YsQ4RUmb7tRf47DJRrWhkTWUbx6ZRkcx61bKSCHw6SqVhOQKBgQC+5Hj8oYGpiux5S7NzamtrTDhtW1LpZFLjQc8OUyNPfGUF1uwkC5yPIzR5sxntaQdUpSiNiZmutMzbN+bY9pFFl2+fN8D8Ci0/0mCa/gwwFSQON93xKCMbosOno7TWQCqUfB++EWkF7Q4DiSfCPLYN3ejpBjuoLDLP7VVAvmKGnwKBgQC3MvyEPrektPusvERwNJE82cIzd/XqJhADNzo6gK6oWj4D128I9CoOmnH0TDsmeUlryh+4/jIPXKektSlslKSLQBhkhw+BeXrfZJuvuhIM0cAQ3YrpXo3a+JiuXe+XjKelZRJHGavycPid9Tn9c5znN64SzeITgTBai+kbcwc8yQKBgFzYu5AE7hAMpiAJFetZI444sGlgNd+XEEnAxHjvLwmGM4y3kHunuipUsT1QQ5gZsZsWCbdt6fXzsoAdnIaCxv3WPlBuycrNGF0mch5w2nS4k6Tmv2iAYTMb45YyJc7fvtYh2T6VMUPUnTBTEaeD5/iuqo5Mnc+aT8yaXxDyiPF5AoGAAUQr9KoOUOgjWTVP78qdOmNy8TIiFAVBVRRbpa3gBy/gf9xMWy583+73XK3uNrzd4g3anEe9hteoHP5Xk/WPEZtWz9MTK1zwmXyzisppd4c3oaY2YJiTuHDBdWsWzeBeBEmnj7BAvQNE5KqeRP84lWyQGncr2eCpueZ/rP3ljekCgYEAvn6wLlz7AqGTUYzvU31zMIklVT3Pfx3BfnFHj/e622+Ow4V44jyeFRi2Vauzo38Dg5eFH15GuYFTlFy+Px5uNzwCtVKxQ5YIcZ6TSqn046dyfnur0S7ilEG/t6mnXOaigyzNIjdvpKiv5/fNKu226HkhegsaHPHy0DfyL47J8q0=";
+
+    fn keybox_xml() -> String {
+        let p = std::env::var("KEYLENS_TEST_KEYBOX").unwrap_or_else(|_| {
+            format!(
+                "{}/../../tests/fixtures/keybox-tricky-aosp.xml",
+                env!("CARGO_MANIFEST_DIR")
+            )
+        });
+        fs::read_to_string(&p).unwrap_or_else(|e| panic!("read {p}: {e}"))
+    }
+
+    fn with_cert_window(mut params: Vec<KeyParam>) -> Vec<KeyParam> {
+        let now = now_ms();
+        params.push(KeyParam::CertificateNotBefore(DateTime {
+            ms_since_epoch: now - 86_400_000,
+        }));
+        params.push(KeyParam::CertificateNotAfter(DateTime {
+            ms_since_epoch: now + 86_400_000,
+        }));
+        params
+    }
+
+    fn import_code(
+        ta: &mut KeyMintTa,
+        name: &str,
+        params: Vec<KeyParam>,
+        format: kmr_wire::keymint::KeyFormat,
+        data: Vec<u8>,
+    ) -> i32 {
+        let req = kmr_wire::PerformOpReq::DeviceImportKey(kmr_wire::types::ImportKeyRequest {
+            key_params: params,
+            key_format: format,
+            key_data: data,
+            attestation_key: None,
+        });
+        let rsp = ta.process(&req.into_vec().expect("encode"));
+        let env = kmr_wire::types::PerformOpResponse::from_slice(&rsp).expect("decode");
+        eprintln!("import {name}: error_code={}", env.error_code);
+        env.error_code
+    }
+
+    // kmr-ta 的 PKCS#8 EC 导入把 privateKey 当裸标量（AOSP 现状），标准 PKCS#8 会失败；
+    // hook 侧（native/keymint_local.cpp importKey）在未请求证词时回落到真 TEE，
+    // 所以这里断言「TA 侧确实不支持」，而不是断言成功。
+    #[test]
+    fn pkcs8_ec_import_is_blocked_in_ta() {
+        let (mut ta, ..) = build_ta(&keybox_xml()).expect("ta");
+        let data = base64::engine::general_purpose::STANDARD
+            .decode(PKCS8_EC_B64)
+            .expect("b64");
+        let params = with_cert_window(vec![
+            KeyParam::Algorithm(Algorithm::Ec),
+            KeyParam::EcCurve(EcCurve::P256),
+            KeyParam::KeySize(kmr_wire::KeySizeInBits(256)),
+            KeyParam::Purpose(KeyPurpose::Sign),
+            KeyParam::Digest(Digest::Sha256),
+            KeyParam::NoAuthRequired,
+        ]);
+        let code = import_code(
+            &mut ta,
+            "ec-pkcs8",
+            params,
+            kmr_wire::keymint::KeyFormat::Pkcs8,
+            data.clone(),
+        );
+        assert_eq!(code, -30000, "AOSP TA 的 PKCS#8 EC 导入以 BoringSslError 失败");
+    }
+
+    #[test]
+    fn reports_other_import_formats() {
+        let (mut ta, ..) = build_ta(&keybox_xml()).expect("ta");
+        let rsa = base64::engine::general_purpose::STANDARD
+            .decode(PKCS8_RSA_B64)
+            .expect("b64");
+        let rsa_code = import_code(
+            &mut ta,
+            "rsa-pkcs8",
+            with_cert_window(vec![
+                KeyParam::Algorithm(Algorithm::Rsa),
+                KeyParam::KeySize(kmr_wire::KeySizeInBits(2048)),
+                KeyParam::Purpose(KeyPurpose::Sign),
+                KeyParam::Digest(Digest::Sha256),
+                KeyParam::Padding(kmr_wire::keymint::PaddingMode::RsaPkcs115Sign),
+                KeyParam::NoAuthRequired,
+            ]),
+            kmr_wire::keymint::KeyFormat::Pkcs8,
+            rsa,
+        );
+        let aes_code = import_code(
+            &mut ta,
+            "aes-raw",
+            with_cert_window(vec![
+                KeyParam::Algorithm(Algorithm::Aes),
+                KeyParam::KeySize(kmr_wire::KeySizeInBits(256)),
+                KeyParam::Purpose(KeyPurpose::Encrypt),
+                KeyParam::Purpose(KeyPurpose::Decrypt),
+                KeyParam::BlockMode(kmr_wire::keymint::BlockMode::Gcm),
+                KeyParam::Padding(kmr_wire::keymint::PaddingMode::None),
+                KeyParam::NoAuthRequired,
+            ]),
+            kmr_wire::keymint::KeyFormat::Raw,
+            vec![0x42; 32],
+        );
+        eprintln!("rsa={rsa_code} aes={aes_code}");
+    }
+}
