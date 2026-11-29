@@ -146,13 +146,17 @@ pub fn run(paths: &Paths) -> Result<J> {
     // missing=keystore 侧没有且未注入，absent=模块侧没有。
     let lib_mod = paths.file("lib_keylens");
     let lib_ks = paths.file("keylens_so");
-    let (lib_state, lib_bytes) = match (fs::read(&lib_mod), fs::read(&lib_ks)) {
+    let (mut lib_state, lib_bytes) = match (fs::read(&lib_mod), fs::read(&lib_ks)) {
         (Ok(a), Ok(b)) if !a.is_empty() && a == b => ("synced", a.len()),
         (Ok(a), Ok(_)) => ("stale", a.len()),
         (Ok(a), Err(_)) if injected => ("loaded", a.len()),
         (Ok(a), Err(_)) => ("missing", a.len()),
         _ => ("absent", 0),
     };
+    // 注入后磁盘副本已删，光比文件看不出「升级了但没重启 keystore2」；比注入记录。
+    if lib_state == "loaded" && injected && crate::boot::lib_mapped_stale(paths) {
+        lib_state = "stale";
+    }
     d.str("lib_state", lib_state)
         .uint("lib_bytes", lib_bytes as u64)
         .str("target_file", &paths.file("targets").display().to_string())

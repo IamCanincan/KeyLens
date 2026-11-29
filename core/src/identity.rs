@@ -275,7 +275,14 @@ fn read_bootconfig() -> std::collections::BTreeMap<String, String> {
 }
 
 fn getprop(name: &str) -> Option<String> {
-    let out = Command::new("getprop").arg(name).output().ok()?;
+    // 走进程内那张 getprop 全表：写 hal info 一次要查 4–6 个属性，逐个 fork 太亏。
+    if let Some(t) = crate::sys::props_table() {
+        return t
+            .get(name)
+            .filter(|v| !v.trim().is_empty())
+            .cloned();
+    }
+    let out = std::process::Command::new("getprop").arg(name).output().ok()?;
     let v = String::from_utf8_lossy(&out.stdout).trim().to_string();
     if v.is_empty() {
         None

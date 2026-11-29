@@ -208,7 +208,15 @@ fn doctor(paths: &Paths) -> Result<J> {
             ));
         }
     } else if mapped {
-        rows.push(Row::ok("软件库", "已注入，磁盘副本已删（只留映射）"));
+        if crate::boot::lib_mapped_stale(paths) {
+            rows.push(Row::warn(
+                "软件库",
+                "运行中的库比模块库旧（升级后没重启 keystore2）",
+                "重启 keystore2 或重新安装模块",
+            ));
+        } else {
+            rows.push(Row::ok("软件库", "已注入，磁盘副本已删（只留映射）"));
+        }
     } else {
         rows.push(Row::bad(
             "软件库",
@@ -419,19 +427,24 @@ fn doctor(paths: &Paths) -> Result<J> {
         rows.push(Row::ok("目标名单", format!("{n} 个包")));
     }
     // 15 属性（优先读开机/应用时留下的缓存；缓存过期就现查一次并回写，免得下次又 fork getprop）
+    // 用户主动关了属性伪装时不再比对——期望值还在，但没应用是有意的，报「不符」只会误导。
     const PROPS_CACHE_MAX_AGE_MS: i64 = 15 * 60 * 1000;
-    let stale = match crate::props::cached_mismatch(paths, PROPS_CACHE_MAX_AGE_MS) {
-        Some(n) => n,
-        None => crate::props::refresh_cache(paths),
-    };
-    if stale == 0 {
-        rows.push(Row::ok("属性", format!("{} 项与期望一致", props::expected(paths).len())));
+    if paths.file("props_off").exists() {
+        rows.push(Row::ok("属性", "属性伪装已关闭，不做比对".to_string()));
     } else {
-        rows.push(Row::warn(
-            "属性",
-            format!("{stale} 项与期望不符"),
-            "到属性伪装页立即应用",
-        ));
+        let stale = match crate::props::cached_mismatch(paths, PROPS_CACHE_MAX_AGE_MS) {
+            Some(n) => n,
+            None => crate::props::refresh_cache(paths),
+        };
+        if stale == 0 {
+            rows.push(Row::ok("属性", format!("{} 项与期望一致", props::expected(paths).len())));
+        } else {
+            rows.push(Row::warn(
+                "属性",
+                format!("{stale} 项与期望不符"),
+                "到属性伪装页立即应用",
+            ));
+        }
     }
     // 16 身份一致性
     let id = crate::state::read_kv(&paths.file("identity"));

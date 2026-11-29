@@ -17,6 +17,7 @@
 #define KL_FILE_ENV_CACHE KL_ROOT_HOME "/env.cache"
 #define KL_FILE_SELFTEST_CACHE KL_ROOT_HOME "/selftest.cache"
 #define KL_FILE_PROPS_CACHE KL_ROOT_HOME "/props.cache"
+#define KL_FILE_LIB_LOADED KL_ROOT_HOME "/lib-loaded"
 #define KL_FILE_BOOT_CACHE KL_ROOT_HOME "/boot.cache"
 #define KL_FILE_WATCHDOG_PID KL_ROOT_HOME "/watchdog.pid"
 #define KL_FILE_LOCK KL_ROOT_HOME "/.lock"

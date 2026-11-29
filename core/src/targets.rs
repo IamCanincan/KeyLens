@@ -137,17 +137,28 @@ pub fn seed_list(paths: &Paths) -> Result<bool> {
 
 /// 把包名真源解析成 UID 快照；返回 rewritten/unchanged/no-list/no-pm/no-match。
 pub fn resolve_uids(paths: &Paths) -> Result<&'static str> {
+    let all = installed_index().or_else(|| installed(false));
+    resolve_with(paths, all.as_deref())
+}
+
+/// 已安装包 → uid 的全表。优先 `/data/system/packages.list`（一次读文件，0 fork）；
+/// 读不到才回落 `pm list packages -U`（~75ms/次）。一次刷新里要解析多轮，别重复 fork。
+fn installed_index() -> Option<Vec<(String, i32)>> {
+    crate::sys::packages_index().map(|m| m.iter().map(|(k, v)| (k.clone(), *v)).collect())
+}
+
+fn resolve_with(paths: &Paths, installed: Option<&[(String, i32)]>) -> Result<&'static str> {
     let want = read_list(paths);
     if want.is_empty() {
         return Ok("no-list");
     }
-    let Some(installed) = installed(false) else {
+    let Some(installed) = installed else {
         return Ok("no-pm");
     };
     let mut uids: Vec<i32> = Vec::new();
     let mut seen = BTreeSet::new();
     for pkg in &want {
-        for (p, uid) in &installed {
+        for (p, uid) in installed {
             if p == pkg && seen.insert(*uid) {
                 uids.push(*uid);
             }
@@ -220,7 +231,11 @@ fn read_list_opt(paths: &Paths, id: &str) -> Vec<String> {
 /// 名单刷新的唯一入口（service / watcher / WebUI 都走这里）。
 pub fn refresh(paths: &Paths) -> Result<&'static str> {
     seed_list(paths)?;
-    ensure_fixed(paths)?;
+    // 一次读全表，ensure_fixed / resolve 共用；只有 autosync 需要第三方标记，仍走 pm -3。
+    let all = installed_index().or_else(|| installed(false));
+    if let Some(all) = all.as_deref() {
+        ensure_fixed_with(paths, all)?;
+    }
     if !paths.file("ever").exists() {
         let l = read_list(paths);
         if !l.is_empty() {
@@ -228,18 +243,15 @@ pub fn refresh(paths: &Paths) -> Result<&'static str> {
         }
     }
     autosync(paths)?;
-    resolve_uids(paths)
+    resolve_with(paths, all.as_deref())
 }
 
 /// 固定目标永远在名单里：GMS/Vending/GSF 被用户手滑删掉、或 v4 的 autosync
 /// 把系统应用移出去之后，三绿会直接掉。已装的固定目标每轮都补回来。
-fn ensure_fixed(paths: &Paths) -> Result<()> {
-    let Some(installed) = installed(false) else {
-        return Ok(());
-    };
+fn ensure_fixed_with(paths: &Paths, installed: &[(String, i32)]) -> Result<()> {
     let mut list = read_list(paths);
     let mut changed = false;
-    for (pkg, _) in &installed {
+    for (pkg, _) in installed {
         if FIXED.contains(&pkg.as_str()) && !list.contains(pkg) {
             list.push(pkg.clone());
             changed = true;

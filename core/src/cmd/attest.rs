@@ -104,7 +104,17 @@ fn boot_hash(paths: &Paths) -> Result<J> {
 }
 
 fn getprop(name: &str) -> Option<String> {
+    if let Some(t) = crate::sys::props_table() {
+        return t
+            .get(name)
+            .filter(|v| !v.trim().is_empty())
+            .cloned();
+    }
     let out = std::process::Command::new("getprop").arg(name).output().ok()?;
     let v = String::from_utf8_lossy(&out.stdout).trim().to_string();
-    if v.is_empty() { None } else { Some(v) }
+    if v.is_empty() {
+        None
+    } else {
+        Some(v)
+    }
 }

@@ -3,6 +3,7 @@
 //! 期望表与 TA 写进证词里的 bootkey/boothash 同源（都来自 seed 派生），
 //! 所以属性页看到的和出证用的不会打架。
 
+use std::collections::HashMap;
 use std::process::Command;
 
 use crate::error::{Error, Result};
@@ -79,10 +80,8 @@ pub fn expected(paths: &Paths) -> Vec<(String, String)> {
     out
 }
 
-fn current_props() -> Vec<(String, String)> {
-    crate::sys::props_table()
-        .map(|t| t.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
-        .unwrap_or_default()
+fn current_props() -> HashMap<String, String> {
+    crate::sys::props_table().cloned().unwrap_or_default()
 }
 
 pub fn rows(paths: &Paths) -> Vec<Row> {
@@ -90,11 +89,7 @@ pub fn rows(paths: &Paths) -> Vec<Row> {
     expected(paths)
         .into_iter()
         .map(|(name, want)| {
-            let current = cur
-                .iter()
-                .find(|(k, _)| *k == name)
-                .map(|(_, v)| v.clone())
-                .unwrap_or_default();
+            let current = cur.get(&name).cloned().unwrap_or_default();
             Row { name, current, want }
         })
         .collect()
@@ -132,16 +127,48 @@ pub fn apply(paths: &Paths) -> Result<J> {
         return Err(Error::BadState("seed missing".into()));
     }
     let bin = resetprop_bin();
+    // 先读一次现状，只写「还不一样」的项：开机时全都要写，但从界面点「应用」
+    // 大多已经一致，能省掉十几次 fork。每个 resetprop 进程 50ms 上下。
+    let before = crate::sys::read_props().unwrap_or_default();
+    let pending: Vec<(String, String)> = expected(paths)
+        .into_iter()
+        .filter(|(name, want)| before.get(name).map(|v| v == want).unwrap_or(false) == false)
+        .collect();
+    let skipped = expected(paths).len() - pending.len();
     let mut attempted = 0u32;
-    for (name, want) in expected(paths) {
-        let _ = Command::new(&bin).arg("-n").arg(&name).arg(&want).status();
-        attempted += 1;
+    if !pending.is_empty() {
+        // 一次性成批写：`resetprop -n --file` 处理整张表也只起一个进程（~50ms）。
+        let tmp = paths.home.join(".props.in");
+        let body: String = pending
+            .iter()
+            .map(|(k, v)| format!("{k}={v}\n"))
+            .collect();
+        let batched = std::fs::write(&tmp, body.as_bytes()).is_ok()
+            && Command::new(&bin)
+                .arg("-n")
+                .arg("--file")
+                .arg(&tmp)
+                .status()
+                .map(|s| s.success())
+                .unwrap_or(false);
+        let _ = std::fs::remove_file(&tmp);
+        if batched {
+            attempted = pending.len() as u32;
+        } else {
+            // 老版本 resetprop 不认 --file 时逐项写，保证功能不退化。
+            for (name, want) in &pending {
+                let _ = Command::new(&bin).arg("-n").arg(name).arg(want).status();
+                attempted += 1;
+            }
+        }
     }
-    let rows = rows(paths);
+    let after = crate::sys::read_props().unwrap_or_default();
+    let rows = rows_for(&after, paths);
     let mismatch = rows.iter().filter(|r| r.status() != "ok").count();
     write_cache(paths, mismatch);
     let mut d = J::obj();
     d.uint("applied", attempted as u64)
+        .uint("skipped", skipped as u64)
         .uint("mismatch", mismatch as u64);
     d.arr_str(
         "diff",
@@ -152,6 +179,16 @@ pub fn apply(paths: &Paths) -> Result<J> {
             .collect::<Vec<_>>(),
     );
     Ok(d)
+}
+
+fn rows_for(cur: &HashMap<String, String>, paths: &Paths) -> Vec<Row> {
+    expected(paths)
+        .into_iter()
+        .map(|(name, want)| {
+            let current = cur.get(&name).cloned().unwrap_or_default();
+            Row { name, current, want }
+        })
+        .collect()
 }
 
 /// 缓存最近一次应用后的不符项数：doctor 每次体检都 fork 一次 getprop（50ms 上下），

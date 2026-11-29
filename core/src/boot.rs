@@ -151,14 +151,75 @@ fn sync_lib(paths: &Paths) -> Result<()> {
     Ok(())
 }
 
+fn lib_hash(paths: &Paths) -> Option<String> {
+    let bytes = fs::read(paths.file("lib_keylens")).ok()?;
+    if bytes.is_empty() {
+        return None;
+    }
+    Some(crate::sha256::hex(&crate::sha256::sha256(&bytes)))
+}
+
+fn record_loaded(paths: &Paths) {
+    if let Some(h) = lib_hash(paths) {
+        let _ = state::write_atomic(
+            &paths.file("lib_loaded"),
+            format!("{h}\n").as_bytes(),
+            "root:root",
+            0o600,
+            None,
+        );
+    }
+}
+
+/// 运行中的映射是否已经落后于模块库（升级后没重启 keystore2）。注入后磁盘副本会被删掉，
+/// 光比文件看不出来，所以只认注入时记下的 sha256。
+pub fn lib_mapped_stale(paths: &Paths) -> bool {
+    let Some(want) = lib_hash(paths) else {
+        return false;
+    };
+    let have = state::read_text(&paths.file("lib_loaded"))
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    matches!(have, Some(h) if h != want)
+}
+
 fn inject(paths: &Paths) -> Result<String> {
     let pid = sys::find_process("keystore2").ok_or_else(|| Error::BadState("keystore2 未运行".into()))?;
     let lib = paths.file("keylens_so");
     if sys::process_mapped(pid, ".kl-keylens.so") {
         // 已经映射过：把磁盘上那份删掉（内核仍持有 inode，maps 显示 "(deleted)"）。
         let _ = fs::remove_file(&lib);
-        return Ok(format!("already injected pid={pid}"));
+        // 运行中的镜像是不是当前这份模块库？注入后 unlink 掉磁盘副本，光看文件比不出来，
+        // 所以注入时把「装进去的那份」的 sha256 记下来。模块升级（不重启）后这里会不等，
+        // 不处理的话 keystore2 会一直跑旧代码、而状态看着一切正常。
+        let want = lib_hash(paths);
+        let have = state::read_text(&paths.file("lib_loaded"))
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        let fresh = match (&want, &have) {
+            (Some(w), Some(h)) => w == h,
+            _ => true, // 没有记录（老版本注入的）就别折腾，等下次重启
+        };
+        if fresh {
+            return Ok(format!("already injected pid={pid}"));
+        }
+        let _ = log(paths, "lib changed while mapped; restarting keystore2");
+        let _ = Command::new("kill").arg("-9").arg(pid.to_string()).status();
+        for _ in 0..25 {
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            if let Some(new_pid) = sys::find_process("keystore2") {
+                if new_pid != pid {
+                    return inject_fresh(paths, new_pid);
+                }
+            }
+        }
+        return Err(Error::BadState("keystore2 未在重载后回来".into()));
     }
+    inject_fresh(paths, pid)
+}
+
+fn inject_fresh(paths: &Paths, pid: i32) -> Result<String> {
+    let lib = paths.file("keylens_so");
     let injector = paths.file("bin_inject");
     if !injector.exists() {
         return Err(Error::NotFound(format!("注入器缺失 {}", injector.display())));
@@ -172,6 +233,7 @@ fn inject(paths: &Paths) -> Result<String> {
             .output()
             .map_err(|e| Error::Io(format!("执行注入器: {e}")))?;
         if out.status.success() {
+            record_loaded(paths);
             // 加载成功即删掉落盘副本：keystore2 已按 fd 映射完，目录里不再留可读的 SO。
             // 代价是 keystore2 每次重启都要重新写一次（boot late 会做），换来「磁盘上没有常驻库文件」。
             match fs::remove_file(&lib) {
@@ -202,4 +264,36 @@ pub fn log(paths: &Paths, msg: &str) -> Result<()> {
         .open(&path)
         .and_then(|mut f| f.write_all(line.as_bytes()))
         .map_err(|e| Error::Io(format!("写日志: {e}")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    fn dirs(tag: &str) -> (std::path::PathBuf, Paths) {
+        let root = std::env::temp_dir().join(format!("kl-boot-{tag}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("mod/lib")).unwrap();
+        fs::create_dir_all(root.join("home")).unwrap();
+        fs::create_dir_all(root.join("ks")).unwrap();
+        let paths = Paths {
+            moddir: root.join("mod"),
+            home: root.join("home"),
+            ks: root.join("ks"),
+        };
+        (root, paths)
+    }
+
+    #[test]
+    fn mapped_lib_tracks_injection_hash() {
+        let (root, paths) = dirs("lib");
+        fs::write(paths.file("lib_keylens"), b"one").unwrap();
+        assert!(!lib_mapped_stale(&paths), "没有注入记录时不该报旧");
+        record_loaded(&paths);
+        assert!(!lib_mapped_stale(&paths), "刚记过该等于当前库");
+        fs::write(paths.file("lib_keylens"), b"two").unwrap();
+        assert!(lib_mapped_stale(&paths), "模块库换了就该报旧");
+        let _ = fs::remove_dir_all(root);
+    }
 }

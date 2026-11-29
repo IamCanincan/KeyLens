@@ -84,15 +84,23 @@ pub fn packages_index() -> Option<&'static HashMap<String, i32>> {
 /// 每次 fork 一个 getprop 要 50ms 上下，合并成一次就够。
 pub fn props_table() -> Option<&'static HashMap<String, String>> {
     static TABLE: OnceLock<Option<HashMap<String, String>>> = OnceLock::new();
-    TABLE
-        .get_or_init(|| {
-            let out = std::process::Command::new("getprop").output().ok()?;
-            let text = String::from_utf8_lossy(&out.stdout);
-            let mut map = HashMap::new();
-            collect_props(&text, &mut map);
-            Some(map)
-        })
-        .as_ref()
+    TABLE.get_or_init(read_props).as_ref()
+}
+
+/// 现读一次全表，不缓存。写属性之后要立刻复核结果时用它（缓存表是应用前的快照）。
+pub fn read_props() -> Option<HashMap<String, String>> {
+    let out = std::process::Command::new("getprop").output().ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&out.stdout);
+    let mut map = HashMap::new();
+    collect_props(&text, &mut map);
+    if map.is_empty() {
+        None
+    } else {
+        Some(map)
+    }
 }
 
 fn collect_props(text: &str, out: &mut HashMap<String, String>) {
