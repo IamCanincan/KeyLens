@@ -4,6 +4,28 @@
 
 ### 5.0.0 - 2026-11-28
 
+#### 2026-11-29 优化批次
+
+* **keybox 链解析按 `<CertificateChain>` 分组**：AOSP / TrickyStore 的测试 keybox 里有两把 key
+  （EC 与 RSA 各一条链），以前把四条证书扁平收集成一条，`keybox-verify` 会报「链不连续」、
+  `pi` 会把好箱子误判成不能三绿。现在只看签名用的第一条链；链方向也不再假设（有的 keybox
+  把根写在最前面）：`linked` 两个方向都认，`ordered` 单独报告「是不是叶 → 根」，
+  反序时 `keybox-save` 与 `pi` 都会明确提示（软件 TA 取第一张当叶证书，反序会签出无效链）。
+  根 / 叶改成按方向取端点，`root_cn` 不再可能取到中间 CA。
+* **体检属性缓存过期时现查并回写**：以前 `props.cache` 超过 15 分钟就每次体检都 fork 一次
+  `getprop`，冷启动后 `doctor` 会从 ~55ms 弹回 100–140ms；现在过期就现查一次并回写，
+  后续体检继续走缓存。`audit` 的环境自查也改成复用进程内那张属性表（一次 `getprop` 全量
+  dump），不再自己 fork。
+* **命令延迟（真机 XQ-DQ72 复测）**：`doctor` 50–70ms（冷启一次 ~110ms，等 selftest 缓存重建）、
+  `targets` 19ms、`status` 17–60ms、`audit` 55ms、`pi` 34ms。
+* **文档路径自检**：新增 `tools/doc-check.mjs`，扫 README 与 `docs/v5/{ARCH,HANDOFF,PI-DEBUG,DUCK-COMPARE}.md`
+  反引号里的仓库路径，必须真实存在（历史稿 CHANGELOG / survey / spec 不扫），已接进
+  `tools/build.sh` 与 CI；顺手把 ARCH 的构建 / 测试 / 回滚三节整段改成现状。
+* **CI 补齐构建闸**：`core + 界面 + 契约` job 现在也跑主机二进制、文档路径、吊销名单与
+  健壮性自检；开发分支 `codex/local-unreleased-*` 的 push 也会触发 `v5 checks`
+  （`main` 仍是公开更新链 v3.0.7，两边并行）。
+* **清理**：删掉 `tests/fixtures/backends/*.awk`（v3 时代的 awk 夹具，v5 已不用）。
+
 #### 修复
 
 * **全新安装能直接导 keybox**：以前 hook 在「keystore 目录里还没有 keybox」时会直接放弃装载
