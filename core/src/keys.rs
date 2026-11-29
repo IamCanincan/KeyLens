@@ -50,8 +50,7 @@ fn parse_alias_rows(text: &str) -> Vec<(String, bool)> {
 }
 
 /// Keep a copy of what we are about to overwrite, so `keys ... restore=1` can undo it.
-fn backup_dir(paths: &Paths, uid: i64, alias: &str) -> std::path::PathBuf {
-    paths.home.join("keys-backup").join(uid.to_string()).join(alias)
+fn backup_dir(paths: &Paths, uid: i64, alias: &str) -> std::path::PathBuf {    paths.home.join("keys-backup").join(uid.to_string()).join(alias)
 }
 
 /// Re-attest every key of `uid` (or a single `alias`) with the active keybox.
@@ -112,14 +111,33 @@ fn resign_counts(
     let chain = tmp.join("new.chain");
     let challenge = format!("{:016x}", crate::revoke::now_ms() as u64);
 
+    // 只有「叶子签发者不是当前 keybox 叶子」的密钥才是旧链。算一次就够：
+    // 重签之后 issuer 会变成它，下一轮自然全部跳过。
+    let kb_leaf_subject: Option<Vec<u8>> = std::fs::read(&keybox).ok().and_then(|raw| {
+        let text = String::from_utf8_lossy(&raw).to_string();
+        crate::x509::keybox_chains(&text)
+            .first()
+            .and_then(|c| c.first().cloned())
+            .and_then(|der| crate::x509::parse(&der))
+            .map(|c| c.subject)
+    });
+
     let mut ok = Vec::new();
+    let mut up_to_date = 0usize;
     let mut failed: Vec<String> = Vec::new();
     for name in &aliases {
-        let step = (|| -> Result<(), Error> {
+        let step = (|| -> Result<bool, Error> {
             exec(
                 &keys_bin,
                 &["show", &uid_s, name, &tmp.to_string_lossy(), "--as"],
             )?;
+            if let (Some(want), Ok(cur)) = (&kb_leaf_subject, std::fs::read(&leaf)) {
+                let issuer = crate::x509::parse(&cur).map(|c| c.issuer);
+                if issuer.as_deref() == Some(want.as_slice()) {
+                    up_to_date += 1;
+                    return Ok(false);
+                }
+            }
             exec(
                 &selftest,
                 &[
@@ -137,15 +155,23 @@ fn resign_counts(
                     .map_err(|e| Error::io("backup leaf", e))?;
                 std::fs::copy(&chain, keep.join("chain.der"))
                     .map_err(|e| Error::io("backup chain", e))?;
+                // 备份是公开证书，但目录树的自查要求 owner-only —— 统一 0600。
+                for f in ["leaf.der", "chain.der"] {
+                    let _ = std::fs::set_permissions(
+                        keep.join(f),
+                        std::os::unix::fs::PermissionsExt::from_mode(0o600),
+                    );
+                }
                 exec(
                     &keys_bin,
                     &["set", &uid_s, name, &chain.to_string_lossy(), "--as"],
                 )?;
             }
-            Ok(())
+            Ok(true)
         })();
         match step {
-            Ok(()) => ok.push(name.clone()),
+            Ok(true) => ok.push(name.clone()),
+            Ok(false) => {}
             Err(e) => {
                 let mut j = J::obj();
                 j.str("alias", name).str("error", &e.to_string());
@@ -159,6 +185,7 @@ fn resign_counts(
     out.uint("uid", uid as u64)
         .uint("checked", aliases.len() as u64)
         .uint("skipped_no_cert", skipped as u64)
+        .uint("skipped_up_to_date", up_to_date as u64)
         .str("challenge", &challenge)
         .boolean("dry_run", dry_run)
         .arr_str("resigned", &ok)
@@ -232,12 +259,36 @@ fn restore_chains(paths: &Paths, uid: i64, alias: Option<&str>) -> Result<J, Err
     }
     names.sort();
     let uid_s = uid.to_string();
+    // 写回要降到应用 uid（keystore2 按调用者 uid 判断 key owner），而备份目录是
+    // 0600 root，降权后读不到——所以先把链拷到世界可读的临时目录再 set。
+    let tmp = std::path::PathBuf::from(format!("/data/local/tmp/kl-restore-{uid}"));
+    let _ = std::fs::remove_dir_all(&tmp);
+    std::fs::create_dir_all(&tmp).map_err(|e| Error::io("create restore tmpdir", e))?;
+    std::fs::set_permissions(
+        &tmp,
+        std::os::unix::fs::PermissionsExt::from_mode(0o777),
+    )
+    .map_err(|e| Error::io("chmod restore tmpdir", e))?;
+    let staged = tmp.join("restore.chain");
     let mut ok = Vec::new();
     let mut failed: Vec<String> = Vec::new();
     for name in &names {
         let chain = root.join(name).join("chain.der");
-        match exec(&keys_bin, &["set", &uid_s, name, &chain.to_string_lossy()]) {
-            Ok(_) => ok.push(name.clone()),
+        let attempt = (|| -> Result<(), Error> {
+            std::fs::copy(&chain, &staged).map_err(|e| Error::io("stage chain", e))?;
+            std::fs::set_permissions(
+                &staged,
+                std::os::unix::fs::PermissionsExt::from_mode(0o644),
+            )
+            .map_err(|e| Error::io("chmod staged chain", e))?;
+            exec(
+                &keys_bin,
+                &["set", &uid_s, name, &staged.to_string_lossy(), "--as"],
+            )?;
+            Ok(())
+        })();
+        match attempt {
+            Ok(()) => ok.push(name.clone()),
             Err(e) => {
                 let mut j = J::obj();
                 j.str("alias", name).str("error", &e.to_string());
@@ -245,6 +296,7 @@ fn restore_chains(paths: &Paths, uid: i64, alias: Option<&str>) -> Result<J, Err
             }
         }
     }
+    let _ = std::fs::remove_dir_all(&tmp);
     let mut out = J::obj();
     out.uint("uid", uid as u64)
         .uint("checked", names.len() as u64)
@@ -277,5 +329,22 @@ mod tests {
         assert_eq!(rows.len(), 2);
         assert!(!rows[0].1, "secret key has no chain to re-attest");
         assert!(rows[1].1);
+    }
+    fn leaf_issuer_matches(leaf_der: &[u8], subject_der: &[u8]) -> bool {
+        crate::x509::parse(leaf_der)
+            .map(|c| c.issuer == subject_der)
+            .unwrap_or(false)
+    }
+
+    #[test]
+    fn already_resigned_leaves_are_recognised() {
+        let xml = include_str!("../../tests/fixtures/keybox-tricky-aosp.xml");
+        let chains = crate::x509::keybox_chains(xml);
+        let first = chains.first().expect("a chain");
+        let (leaf, issuer) = (&first[0], &first[1]);
+        let issuer_subject = crate::x509::parse(issuer).expect("issuer").subject;
+        assert!(leaf_issuer_matches(leaf, &issuer_subject));
+        let leaf_subject = crate::x509::parse(leaf).expect("leaf").subject;
+        assert!(!leaf_issuer_matches(leaf, &leaf_subject));
     }
 }
