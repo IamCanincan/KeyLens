@@ -12,8 +12,10 @@
   存进 TA（新增 `kl_km_set_additional_attestation_info` → `PerformOpReq::
   SetAdditionalAttestationInfo`），再转发真设备，真 TEE 不认识 `MODULE_HASH` 也不影响
   我们出链。目前没观察到框架真的下发，记为「已接线、待触发」。
-- 记录待查点：`importKey` 失败会 fail-open 回真 TEE（日志 `import: TA failed rc=3,
-  forwarding to real TEE`），带证词的导入密钥可能因此拿到真机链，下一轮评估收紧。
+- 澄清一个容易误读的日志：`import: TA failed rc=3, forwarding to real TEE` 只发生在
+  **没有请求证词**的导入（`!attesting`）。带证词的导入不会回落到真 TEE，而是直接把 TA 的
+  错误返回，所以不存在「导入路径泄漏真机链」的问题。回落本身是既有的、为了保住应用导入
+  能力的设计（标准 PKCS#8 内层 SEC1 的 EC 密钥会以 BoringSslError 失败）。
 
 #### 2026-11-30 多用户、FBE 密钥与反检测审计
 

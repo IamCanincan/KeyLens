@@ -789,9 +789,11 @@ Unavailable (INFO_NOT_AVAILABLE)」的对策，但本机还没观察到框架真
 KeyLensKeyMint` 里没有 `setAdditionalAttestationInfo: stored`），所以记为「已接线、
 待框架触发」。
 
-顺带发现一个待查点：`logcat` 里有 `import: TA failed rc=3, forwarding to real TEE`
-——`importKey` 失败时会 fail-open 回真 TEE，带证词的导入密钥因此可能拿到真机链。
-这条是既有设计（怕把应用弄坏），下一轮要评估是否只在「没要证词」时才回落。
+顺带澄清一个容易误读的日志：`import: TA failed rc=3, forwarding to real TEE` 只出现在
+**没请求证词**的导入（`if (!attesting && real_ != nullptr)`）。带证词的导入不会回落，而是
+直接把 TA 的错误返回——所以「导入路径泄漏真机链」不成立。回落本身是为了保住应用导入能力
+（标准 PKCS#8 内层 SEC1 的 EC 密钥，kmr-ta 按 AOSP 现状会以 BoringSslError 失败），真正
+的改进方向是把 PKCS#8 解析补上，让这类导入也留在软件 TA。
 
 
 **没有做** Shamiko 级的挂载/命名空间隐藏，理由：本模块不往应用命名空间挂任何东西
