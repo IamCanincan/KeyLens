@@ -44,6 +44,9 @@ fn early(paths: &Paths) -> Result<()> {
         state::ensure_dir_private(&p).map_err(|e| Error::Io(format!("建目录 {id}: {e}")))?;
     }
     ensure_seed(paths)?;
+    // 新的一次开机：清掉上一轮留下的「已离开直启」标记，直启阶段的 EARLY_BOOT_ONLY 密钥
+    // 才能照常建。标记由 boot late 写、注入层读（见 late()）。
+    let _ = fs::remove_file(paths.file("early_boot"));
     if !paths.file("props_off").exists() {
         // 属性在 post-fs-data 里就要就位：晚于 zygote 启动的 resetprop 对已缓存
         // SystemProperties 的进程无效，而三绿看的是这些进程读到的值。
@@ -58,6 +61,18 @@ fn early(paths: &Paths) -> Result<()> {
 
 fn late(paths: &Paths) -> Result<()> {
     log(paths, "boot late start")?;
+    // boot late 已经在 sys.boot_completed 之后，整机已经离开直启阶段：把这个事实落到
+    // keystore 私有目录，注入层（住 keystore2 进程里）重启后据此重放。keystore2 重启不会
+    // 让框架再调一次 earlyBootEnded()，只靠进程内的 bool 会把状态丢掉。
+    if let Err(e) = state::write_atomic(
+        &paths.file("early_boot"),
+        b"ended\n",
+        "keystore:keystore",
+        0o600,
+        Some("keystore_data_file"),
+    ) {
+        log(paths, &format!("early boot marker failed: {e}"))?;
+    }
     // 热更新（不重启）时也走这里，顺手把目录权限收一遍：旧版本留下的 0777 会被 audit 抓到。
     for id in ["pool_dir", "backups_dir", "home"] {
         let p = if id == "home" {

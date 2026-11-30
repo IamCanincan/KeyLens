@@ -41,6 +41,7 @@
 #define KL_FILE_KEYLENS_SO KL_ROOT_KS "/.kl-keylens.so"
 #define KL_FILE_ROT KL_ROOT_KS "/.kl-rot"
 #define KL_FILE_BOOT_SOURCE KL_ROOT_KS "/.kl-boot-source"
+#define KL_FILE_EARLY_BOOT KL_ROOT_KS "/.kl-early-boot"
 #define KL_FILE_BIN_CORE KL_ROOT_MODDIR "/bin/keylens-core"
 #define KL_FILE_BIN_INJECT KL_ROOT_MODDIR "/bin/keylens-inject"
 #define KL_FILE_BIN_WATCH KL_ROOT_MODDIR "/bin/keylens-watch"

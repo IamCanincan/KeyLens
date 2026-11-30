@@ -93,7 +93,7 @@ profile 三条），理由与替代路径见 `docs/v5/HANDOFF.md` §24。
   `backups/`、`autosync_off`、`keylens.log`、`env.cache`、`boot.cache`、`.lock`。
 - `/data/misc/keystore/`（`keystore:keystore 0600`，label `keystore_data_file`）：`.kl-seed`、
   `.kl-keybox.xml`、`.kl-hal-info`、`.kl-attest-ids`、`.kl-target-uids`、`.kl-status`、`.kl-attest.log`、
-  `.kl-keylens.so`。
+  `.kl-early-boot`、`.kl-keylens.so`。
 - 写盘统一走 `write_atomic(path, bytes, owner, mode)`：同目录 tmp → chmod → **chown** → rename →
   fsync(dir)。顺序是踩坑换来的：`chown` 在 `rename` 前，否则 hook 收不到 `IN_MOVED_TO`（见
   v4 的 `common.sh` 2026-11-17（文件已随单树收口删除） 三红事故注释）。
@@ -107,13 +107,19 @@ shell 只保留「时序 + 外部程序」这两件事，业务逻辑全在 core
 | --- | --- | --- |
 | post-fs-data | `module/post-fs-data.sh`（≤15 行） | `keylens-core boot early`：ensure seed、写身份属性（输出 `k=v` 由 shell 逐条 `resetprop`） |
 | late_start | `module/service.sh`（≤50 行） | 等 `sys.boot_completed` → `keylens-core boot late`：HAL/IDS/keybox/名单 → 同步 lib → `keylens-inject`；起 `keylens-watch` 与「六小时一轮的管家」 |
-| 常驻 | `keylens-watch`（C++，保留） | servicemanager 事件 → 重新注入；`packages.list` 变化 → `keylens-core targets refresh` |
+| 常驻 | `keylens-watch`（C++，保留） | servicemanager 事件 → 重新注入；`packages.list` 变化 → `keylens-core targets refresh`；每 5 分钟看一次 `keybox-pool`，生效箱过期且池里有可用备用箱时跑 `boot late` 换箱（30 分钟最多一次） |
 | 管家 | `service.sh` 里的 `while sleep 21600` | `keybox-fetch`（按 `keybox.sources` 拉候选）+ `keybox-revoke-check` + 可选 `identity-refresh` + `boot late`（prune 过期箱、`proactive_rotate` 选箱、必要时重注入）+ `keys all=1` |
 
 `boot late` 内部按依赖排序并各自带超时，任一步失败写 `.kl-status` 的 `stage=` 字段，体检据此点名。
 `.kl-status` 的其余字段由 hook 写：`not_after`（叶证书到期，秒）、`expired`（到期后由
 `WatchExpiry()` 每秒级检查置 1）、`attest_version`、`attest_ids`、`pid`。`expired` 是「这一刻链还能不能用」
-的硬事实，`status` 的 `strong_ready` 与 `doctor` 的 keybox 行都以它为准。
+的硬事实，`status` 的 `strong_ready` 与 `doctor` 的 keybox 行都以它为准。hook 只负责报，不动路由
+（把请求打回真 TEE 会让已建的密钥直接失败，比继续用过期的链更难查）；换箱由 root 侧的
+`keylens-watch` 调 `boot late` 完成。
+
+早启状态是另一条落盘的硬事实：`keystore/.kl-early-boot` 由 `boot early` 删、`boot late` 写，
+`KlDevice` 构造时读它重放「整机已离开直启」，因此 keystore2 重启后 `EARLY_BOOT_ONLY` 的密钥
+仍然报 `EARLY_BOOT_ENDED`（只靠框架那一次 `earlyBootEnded()` 调用会丢）。
 
 **自动维护链**：选箱顺序是「有 Google 根 > 用户选中 > 到期最远」，`keybox-use` / `keybox-next`
 / 管家换箱成功后都会重启 `com.android.vending` 与 `com.google.android.gms.unstable`，让它们丢掉

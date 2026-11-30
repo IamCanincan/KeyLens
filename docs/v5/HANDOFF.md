@@ -1232,3 +1232,79 @@ Compose 应用，用 `MaterialExpressiveTheme`，它的语言是：大圆角卡�
 - 没引 md3e-web 的组件（理由见 25.1）；如果以后 `ui-render` 换成真 DOM（比如 jsdom），
   可以考虑直接上官方组件。
 
+## 26 对着 OhMyKeymint 的代码补两项：PKCS#8 curve 校验、早启状态重放
+
+### 26.1 为什么去读它的源码
+
+前面跟 OMK 的对比只读过 README 和配置，被指出「你甚至都没读它们的代码」之后，
+把 `qwq233/OhMyKeymint` 整仓拉下来读了一遍（取码方式：`codeload.github.com/<owner>/<repo>/tar.gz/refs/heads/<branch>`
+在 Windows 侧 `curl.exe` 能直连，WSL 里对 github 的 TLS 一直是被重置的）。
+读下来确认了两件事：一、它的架构是**替换整个 keystore2**（`src/keymaster/` 下有 db / permission /
+super_key / maintenance / metrics 一整层，5 万行级），不是像我们这样换 HAL 设备；
+二、我们这边确实有两条**具体**的语义缺口，都能在几百行内补齐，于是照它的思路（不抄代码）
+在自己代码里重写。
+
+### 26.2 PKCS#8 EC 导入：curve OID 必须一致
+
+`common/src/crypto/ec.rs` 的 `nist_key_der` 原来只做一件事：内层 SEC1 没写 `parameters` 时补上
+外层 PKCS#8 的 curve OID。问题在于**内层写了的时候不校验**——外层 P-256、内层 P-384 的畸形输入
+会被当作 P-256 密钥收下（密钥其实是 P-384 的标量）。现在：
+
+- `fn nist_key_der(key_info: &pkcs8::PrivateKeyInfo, curve_oid: pkcs8::ObjectIdentifier)`，
+  内层 `parameters` 存在就看它是不是同一个 OID，不是就 `ImportParameterMismatch`
+  （错误信息里带两个 OID）；只有 `None` 才补参数。
+- 真机验证（`bin/keylens-km-selftest import <keybox.xml> <pkcs8.der>`，构造器见
+  `build/pkcs8-patch.mjs`）：内层无参数 → `import=ok`；内层 P-256 一致 → `import=ok`；
+  外层 P-256 + 内层 P-384 → `import=fail error=ta error code -44 (ta: Hal(ImportParameterMismatch,
+  "SEC1 curve OID ObjectIdentifier(1.3.132.0.34) does not match the PKCS#8 curve OID
+  ObjectIdentifier(1.2.840.10045.3.1.7)"))`。
+
+### 26.3 早启状态：keystore2 重启后要能重放
+
+`EARLY_BOOT_ONLY` 的密钥在整机离开直启之后必须报 `EARLY_BOOT_ENDED`。框架只会调一次
+`IKeyMintDevice.earlyBootEnded()`，而 keystore2 可能在这之后重启（我们注入、watchdog 重注入、
+用户清缓存都会），新进程拿不到那次调用 → 原来那个进程内的 `bool` 会重置成 false，
+直启期创建的密钥又能用了。OMK 的做法是把状态落到存储里、在 device 初始化时重放；我们照此：
+
+- 落盘标记 `keystore/.kl-early-boot`（`schema/paths.json` 新增 `early_boot` 条目，
+  `node tools/gen.mjs` 生成到 `core/src/gen/paths.rs` 与 `native/keylens-km/include/keylens_paths.h`）。
+- `core/src/boot.rs`：`early()`（post-fs-data，新一轮开机）删标记；`late()`（`sys.boot_completed`
+  之后）写 `ended` —— 开机流程本身就是「早启已结束」的最好证据。
+- `native/keymint_local.cpp`：`earlyBootEnded()` 先 `MarkEarlyBootEnded()` 再转发；`KlDevice`
+  构造末尾读标记，存在就 `early_boot_ended_ = true` 并记一行
+  `early boot: replayed from marker (keystore2 restarted after early boot ended)`。
+- `KlDevice` 是**首次 KeyMint 事务时惰性创建**的，所以这行日志出现在第一次真实密钥操作，
+  不是注入时（排障时别以为没生效）。
+- 真机：`boot late` 之后标记存在（`-rw------- keystore keystore 6 字节`，内容 `ended`）；
+  `kill keystore2` 等 watchdog 重注入，`keystore_cli_v2 generate --name=kl-earlyboot-test` 成功，
+  同一次操作日志里出现重放行。反例（删标记再重启）复现不出来——watchdog 在 keystore2 重启时
+  会跑 `boot late`，标记又写回去了；这是设计上的安全网，真正的「新一次开机不重放」由
+  `boot early` 删标记保证。
+
+### 26.4 keybox 到期后自动换箱（watchdog 5 分钟一查）
+
+`native/keymint_hook.cpp` 的 `WatchExpiry` 只负责**报**（过期后每 6 小时一条 ERROR，不动路由：
+打回真 TEE 会让已建密钥直接失败，比继续用过期链更难查）。换箱得由 root 侧做，所以：
+
+- `keybox-pool` 增加两个字段：`expired`（生效箱按 `.kl-status` 的 `not_after` 判，过期了没）
+  与 `spare_ready`（池里除生效那条之外，还有没有没过期的）。
+- `native/keylens-watch.cpp` 新增 `WatchKeyboxExpiry()`：每 5 分钟跑一次 `keybox-pool`，
+  `expired=true 且 spare_ready=true` 才跑 `boot late`（prune → apply_selection → 重新注入），
+  30 分钟内最多一次。没有备用箱就什么都不做——那本来也换不了。
+- 真机验证：把 `.kl-status` 的 `not_after` 改成过去、池里放一份不同内容的备用箱
+  （`tests/fixtures/keybox-tricky-aosp.xml`）后，20 秒间隔的临时构建在 35 秒内打出
+  `KeyLensWatch: keybox expired and the pool has a usable spare; rotating` +
+  `keybox rotate boot late exit=0`；随后恢复池、重启 keystore2，`.kl-status` 回到真实
+  `not_after=1796381660577`、`expired=0`。正式构建的间隔是 5 分钟。
+
+### 26.5 没做的
+
+- authToken 没有照 OMK 的「用配置里的 HMAC key 重算 MAC」改：那把 key 在 OMK 里是它自己
+  生成的配置项，而我们 TA 的 `device_hmac` 来自 shared-secret 协商/真 TEE，软件 TA 拿不到；
+  自己用别的 key 重算再让自己验，和现在 relaxed 模式跳过校验等价，没有功能收益。
+- isolated 进程没有改成读 system_server 的 `ProcessRecordProto`：hook 在 keystore 域里，
+  没有权限打开那个 socket；现有 `IsolatedHostUid()` 已经覆盖用户 0 与副用户的
+  `/data/user/<n>/<pkg>`。
+- ML-DSA（OMK 支持 PQC）、每安全级别一份 keybox 也没做——前者没有应用在要求，
+  后者我们只有 TEE 场景。
+

@@ -28,6 +28,7 @@
 #include <unistd.h>
 
 #include <cctype>
+#include <cerrno>
 #include <cstdio>
 #include <cstring>
 #include <cstdio>
@@ -464,6 +465,27 @@ constexpr const char* kKeyboxPool = "/data/misc/keystore";
 // authToken 校验策略（strict / relaxed）。core 的 `auth-token` 命令写这个文件；
 // 这里只在进程启动时读一次，改完要重启 keystore2（或重启手机）才生效。
 constexpr const char* kAuthMode = "/data/misc/keystore/.kl-auth-mode";
+// 「设备已离开直启阶段」的标记。这个状态属于整机（一次开机只有一次），但注入层住在
+// keystore2 进程里：keystore2 一重启，进程内的 bool 就丢了，而框架不会把 earlyBootEnded()
+// 再调一遍。所以状态落到 keystore 私有目录：post-fs-data 清掉，boot late 与本进程的
+// earlyBootEnded() 都写一次，KlDevice 构造时看到就重放。
+constexpr const char* kEarlyBoot = "/data/misc/keystore/.kl-early-boot";
+
+/// 把「已离开直启」落到标记文件。写失败只影响下次重启后的重放，不改当前行为。
+void MarkEarlyBootEnded() {
+  int fd = open(kEarlyBoot, O_WRONLY | O_CREAT | O_CLOEXEC, 0600);
+  if (fd < 0) {
+    LOGW("early boot: cannot write marker (%d)", errno);
+    return;
+  }
+  const char msg[] = "ended\n";
+  const ssize_t n = write(fd, msg, sizeof(msg) - 1);
+  close(fd);
+  if (n != static_cast<ssize_t>(sizeof(msg) - 1)) LOGW("early boot: marker write short (%zd)", n);
+}
+
+/// 标记存在 = 本次开机在更早的时候已经离开过直启阶段（早于这次 keystore2 启动）。
+bool EarlyBootEndedOnDisk() { return access(kEarlyBoot, F_OK) == 0; }
 
 /// 读一次策略文件并缓存：内容以 "relaxed" 开头就是 relaxed，其它一律 strict。
 bool AuthRelaxed() {
@@ -589,6 +611,12 @@ class KlDevice : public BnKeyMintDevice {
         kl_km_set_auth_token_relaxed(1);
         LOGW("authToken policy: relaxed (MAC not verified; the real TEE key is unavailable)");
       });
+    }
+    // keystore2 重启后框架不会再调一次 earlyBootEnded()，标记文件是唯一的重放来源。
+    if (EarlyBootEndedOnDisk()) {
+      std::lock_guard<std::mutex> lk(boot_mu_);
+      early_boot_ended_ = true;
+      LOGI("early boot: replayed from marker (keystore2 restarted after early boot ended)");
     }
   }
 
@@ -900,6 +928,7 @@ class KlDevice : public BnKeyMintDevice {
   }
 
   ndk::ScopedAStatus earlyBootEnded() override {
+    MarkEarlyBootEnded();
     {
       std::lock_guard<std::mutex> lk(boot_mu_);
       early_boot_ended_ = true;
@@ -1039,8 +1068,8 @@ class KlDevice : public BnKeyMintDevice {
   std::mutex ta_mu_;
   std::mutex chars_mu_;
   std::mutex boot_mu_;
-  // earlyBootEnded 之后 EARLY_BOOT_ONLY 的密钥必须一律报 EARLY_BOOT_ENDED；
-  // 状态只在进程内，keystore2 重启会重新收到一次 earlyBootEnded（框架每次都会调）。
+  // earlyBootEnded 之后 EARLY_BOOT_ONLY 的密钥必须一律报 EARLY_BOOT_ENDED；状态以 keystore
+  // 目录下的 `.kl-early-boot` 标记为准（构造时重放），进程内的 bool 只是缓存。
   bool early_boot_ended_ = false;
   std::map<std::string, std::vector<KeyCharacteristics>> chars_;
 };

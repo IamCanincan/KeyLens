@@ -93,9 +93,18 @@ fn now_ms() -> i64 {
 pub fn show(paths: &Paths) -> Result<J> {
     let entries = pool(paths);
     let active = active_not_after(paths);
+    let now = now_ms();
+    // 当前生效那条「这一刻还能不能用」：到期时间已过就是过了。
+    let expired = active.map(|t| t <= now).unwrap_or(false);
+    // 池里除了生效那条，还有没有没过期的——决定到期后能不能自动换箱。
+    let spare_ready = entries
+        .iter()
+        .any(|e| !is_active(paths, &e.name) && e.not_after.map(|t| t > now).unwrap_or(false));
     let mut d = J::obj();
     d.uint("count", entries.len() as u64)
-        .opt_int("active_not_after", active);
+        .opt_int("active_not_after", active)
+        .boolean("expired", expired)
+        .boolean("spare_ready", spare_ready);
     d.arr_with("entries", |arr| {
         for e in &entries {
             let days = e.not_after.map(|t| (t - now_ms()).div_euclid(86_400_000));
@@ -940,6 +949,42 @@ mod tests {
         assert_eq!(list.len(), 1);
         assert!(list[0].selected);
         assert_eq!(list[0].not_after, Some(1_900_000_000_000));
+    }
+
+    #[test]
+    fn show_reports_expiry_and_usable_spare() {
+        // 到期后能不能自动换箱，取决于「生效箱过期」+「池里还有没过期的备用」这两个事实。
+        let p = paths("spare");
+        let d = p.file("pool_dir");
+        fs::create_dir_all(&d).unwrap();
+        fs::write(d.join("a.xml"), b"<Key>A</Key>").unwrap();
+        fs::write(d.join("b.xml"), b"<Key>B</Key>").unwrap();
+        let expired_at = 1_600_000_000_000i64;
+        let live_at = 1_900_000_000_000i64;
+        fs::write(
+            d.join(POOL_MANIFEST),
+            format!("sha-a\t{expired_at}\ta.xml\nsha-b\t{live_at}\tb.xml\n"),
+        )
+        .unwrap();
+        fs::write(d.join(POOL_SELECTED), b"a.xml").unwrap();
+        fs::write(p.file("keybox"), b"<Key>A</Key>").unwrap();
+        fs::write(
+            p.file("status"),
+            format!("not_after={expired_at}\nexpired=1\n"),
+        )
+        .unwrap();
+        let out = show(&p).unwrap().finish();
+        assert!(out.contains("\"expired\":true"), "生效箱应判为已过期：{out}");
+        assert!(out.contains("\"spare_ready\":true"), "池里有未过期备用箱：{out}");
+
+        // 备用箱也过期，就不能再自动换（换了也一样不能用）。
+        fs::write(
+            d.join(POOL_MANIFEST),
+            format!("sha-a\t{expired_at}\ta.xml\nsha-b\t{}\tb.xml\n", expired_at - 1),
+        )
+        .unwrap();
+        let out = show(&p).unwrap().finish();
+        assert!(out.contains("\"spare_ready\":false"), "没有可用备用箱：{out}");
     }
 
     #[test]

@@ -2,6 +2,21 @@
 
 ---
 
+#### 2026-11-30 照 OhMyKeymint 补两项语义：PKCS#8 curve 校验、早启状态重放
+
+读完 OMK 源码后确认我们有两处具体缺口，按它的思路在本仓重写（未抄代码）：
+
+- **PKCS#8 EC 导入校验 curve OID**：内层 SEC1 写了 `parameters`、但与外层 PKCS#8 的 curve
+  不一致时，现在回 `ImportParameterMismatch`，不再把 P-384 的标量当 P-256 收下。
+  真机三条用例（内层无参数 / 一致 / 冲突）见 HANDOFF §26.2。
+- **早启状态落盘重放**：`EARLY_BOOT_ONLY` 的密钥在整机离开直启后必须报 `EARLY_BOOT_ENDED`，
+  而 keystore2 重启会丢掉进程内状态。新增标记 `keystore/.kl-early-boot`（`boot early` 删、
+  `boot late` 写），`KlDevice` 构造时重放，`earlyBootEnded()` 落盘后再转发。
+  真机验证：重启 keystore2 后第一次密钥操作即打重放日志且操作成功（HANDOFF §26.3）。
+- **到期后自动换箱**：`keybox-pool` 增加 `expired` / `spare_ready`，`keylens-watch` 每 5 分钟
+  看一次，生效箱过期且池里有可用备用箱时自动跑 `boot late` 换过去（30 分钟最多一次）。
+  真机用伪造状态 + 备用箱验证过换箱分支（HANDOFF §26.4）。
+
 #### 2026-11-30 界面重做：MD3 Expressive，风格照 Opticon
 
 界面不再只换配色：外壳、组件、页面结构一起重做，参照 `Opticon`（Compose 的

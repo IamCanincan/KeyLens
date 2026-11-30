@@ -58,6 +58,7 @@ pub const FILES: &[FileSpec] = &[
     FileSpec { id: "keylens_so", scope: Scope::Ks, name: ".kl-keylens.so", owner: "keystore:keystore", mode: 0o600, label: Some("keystore_data_file"), dir: false },
     FileSpec { id: "rot", scope: Scope::Ks, name: ".kl-rot", owner: "keystore:keystore", mode: 0o600, label: Some("keystore_data_file"), dir: false },
     FileSpec { id: "boot_source", scope: Scope::Ks, name: ".kl-boot-source", owner: "keystore:keystore", mode: 0o600, label: Some("keystore_data_file"), dir: false },
+    FileSpec { id: "early_boot", scope: Scope::Ks, name: ".kl-early-boot", owner: "keystore:keystore", mode: 0o600, label: Some("keystore_data_file"), dir: false },
     FileSpec { id: "bin_core", scope: Scope::Moddir, name: "bin/keylens-core", owner: "root:root", mode: 0o755, label: None, dir: false },
     FileSpec { id: "bin_inject", scope: Scope::Moddir, name: "bin/keylens-inject", owner: "root:root", mode: 0o755, label: None, dir: false },
     FileSpec { id: "bin_watch", scope: Scope::Moddir, name: "bin/keylens-watch", owner: "root:root", mode: 0o755, label: None, dir: false },

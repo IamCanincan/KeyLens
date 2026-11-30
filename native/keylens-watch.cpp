@@ -89,6 +89,39 @@ static void inject_once() {
   }
 }
 
+// keybox 到期后的自动恢复：hook 侧只记日志、不动路由（见 keymint_hook.cpp 的 WatchExpiry），
+// 换箱得由 core 来做。这里每 5 分钟看一次池状态：生效箱过期、且池里还有没过期的备用箱时，
+// 跑一次 boot late 让 prune/apply_selection 换过去；没有备用箱就什么都不做（换不了）。
+static void WatchKeyboxExpiry() {
+  std::string core = SelfDir() + "/keylens-core";
+  if (access(core.c_str(), X_OK) != 0) {
+    LOGE("keylens-core missing at %s", core.c_str());
+    return;
+  }
+  auto last_try = std::chrono::steady_clock::now() - std::chrono::hours(24);
+  for (;;) {
+    std::this_thread::sleep_for(std::chrono::minutes(5));
+    std::string cmd = "'" + core + "' keybox-pool 2>/dev/null";
+    std::string out = run(cmd.c_str());
+    if (out.find("\"expired\":true") == std::string::npos) continue;
+    if (out.find("\"spare_ready\":true") == std::string::npos) continue;
+    auto now = std::chrono::steady_clock::now();
+    if (now - last_try < std::chrono::minutes(30)) continue;
+    last_try = now;
+    LOGI("keybox expired and the pool has a usable spare; rotating");
+    std::string boot = "'" + core + "' boot late >/dev/null 2>&1";
+    pid_t child = fork();
+    if (child == 0) {
+      execl("/system/bin/sh", "sh", "-c", boot.c_str(), static_cast<char*>(nullptr));
+      _exit(127);
+    }
+    if (child < 0) { LOGE("fork failed"); continue; }
+    int status = 0;
+    waitpid(child, &status, 0);
+    LOGI("keybox rotate boot late exit=%d", WIFEXITED(status) ? WEXITSTATUS(status) : -1);
+  }
+}
+
 static void RefreshTargets() {
   std::string bin = SelfDir();
   std::string base = "/data/adb/modules/keylens";
@@ -155,6 +188,7 @@ static void onRegister(const char* instance, AIBinder* registered, void*) {
 
 int main() {
   std::thread(WatchPackages).detach();
+  std::thread(WatchKeyboxExpiry).detach();
   ABinderProcess_setThreadPoolMaxThreadCount(1);
   ABinderProcess_startThreadPool();
   std::thread worker([] {
