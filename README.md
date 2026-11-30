@@ -42,9 +42,9 @@ tools/build.sh     唯一构建入口（WSL）
 - **目标名单**：第三方/系统应用两档，整份列表可搜；行只认勾选框；新装第三方应用自动纳入，可关。
 - **身份**：Google 机型指纹目录，每日在设备上检查一次，有更新自动套用；同时伪装 `ro.product.*` / `ro.build.*` / vending 字段。
 - **证词保真**：证词记录版本跟随设备声明的 KeyMint HAL 版本；写入 brand/device/product/manufacturer/model 与真机序列号/IMEI；身份保存后即时生效，不用重启。
-- **keybox**：多份池、选中编辑、启停与热换；导入支持直接贴 XML、从设备路径、或给一条 https 链接（模块自己下载后入池，同内容不会重复）。成功启用的选择跨重启保留，过期或文件丢失时自动选池内到期最晚的一份；首页会盯有效期与证书链。
-- **自动维护**：管家每 6 小时清一次过期箱子、按 `keybox.sources`（每行一个链接）拉候选、对照吊销名单、再重新选箱——**拉下来的 keybox 必须先过 X.509 校验**（链连续 + 根是 Google + 叶未过期），不合格直接丢弃、不碰当前生效的那份；换箱后自动重启 GMS/Vending 并重签目标应用的旧链。池里放一份长期有效的 Google 根 keybox，三绿到期会自己接上，不用手动维护。
-- **可观测**：运行日志；首页直接给出三绿徽标；命令行 `doctor`（23 项自检）与 `pi`（三绿前置条件）留给验收与排障。
+- **keybox**：多份池、选中编辑、启停与热换；导入支持直接贴 XML、从设备路径、或给一条 https 链接（模块自己下载后入池，同内容不会重复）。成功启用的选择跨重启保留，过期或文件丢失时自动选池内到期最晚的一份；导入时先过校验，根不是 Google / 链断 / 已过期的箱子只入池、不启用（不会顶掉正在生效的那份）；首页会盯有效期与证书链。
+- **自动维护**：管家每 6 小时清一次过期箱子、按 `keybox.sources`（每行一个链接）拉候选、对照吊销名单、再重新选箱——**拉下来的 keybox 必须先过 X.509 校验**（链连续 + 根是 Google + 叶未过期），不合格直接丢弃、不碰当前生效的那份；换箱后自动重启 GMS/Vending 并重签目标应用的旧链。池里放一份长期有效的 Google 根 keybox，到期会自己接上，不用手动维护。
+- **可观测**：运行日志；首页直接给出 BASIC / DEVICE / STRONG 三项判定；命令行 `doctor`（23 项自检）与 `pi`（判定的前置条件）留给验收与排障。
 - **单入口 WebUI**：所有命令都只在 WebUI 里出现；命令层契约与界面由自检闸门双向核对。
 
 ## 安装
@@ -52,7 +52,7 @@ tools/build.sh     唯一构建入口（WSL）
 1. 在 KernelSU / APatch / Magisk（需要 Zygisk）里刷入模块并重启。
 2. 打开 WebUI，在 **keybox** 页导入一份有效的 Google 根 keybox（模块不附带私钥材料）：贴 XML、填设备路径，或直接给 https 链接。
 3. 在 **应用名单** 里勾选需要软件证明的应用；默认已含 GMS、Play 商店、GSF 等。
-4. 回到 **主页**：三绿徽标全亮即通；想逐项确认就跑 `keylens-core doctor`，期望 `bad=0`，keybox 链 `5 张 · 根=Key Attestation CA1`。
+4. 回到 **主页**：三项判定都亮即通；想逐项确认就跑 `keylens-core doctor`，期望 `bad=0`，keybox 链 `5 张 · 根=Key Attestation CA1`。
 
 要求：Android 12+、arm64。`su` 下运行，模块目录 `/data/adb/modules/keylens`，状态文件在 `/data/misc/keystore/.kl-*`。
 
@@ -88,16 +88,16 @@ sh tools/pull-device-libs.sh
 # 真机：adb root 直装 dist/module。整机重启需显式传 -Reboot。
 powershell -File tools/install-device.ps1
 
-# 装完验收（文件权限 / 契约 / 注入 / 体检 / keybox 链 / 三绿就绪 / HAL 门禁 / 健壮性，共 26 项）
+# 装完验收（文件权限 / 契约 / 注入 / 体检 / keybox 链 / 判定就绪 / HAL 门禁 / 健壮性，共 26 项）
 powershell -File tools/verify-device.ps1
 
-# 不打开 Play，直接问模块「现在能不能出三绿」
+# 不打开 Play，直接问模块「现在能不能过完整性判定」
 adb shell /data/adb/modules/keylens/bin/keylens-core pi
 
 # 换 keybox：从电脑推一份进去并立即生效（不用在界面里贴 base64）
 powershell -File tools/keybox-import.ps1 -File C:\path\keybox.xml
 
-# 三绿验收（推荐，走 Play 商店自带的检查，需要先解锁）
+# 判定验收（推荐，走 Play 商店自带的检查，需要先解锁）
 node tools/pi-play.mjs
 
 # 备选：SPIC 检查器（锁屏也能跑，但侧载包拿不到 appRecognitionVerdict）
@@ -106,7 +106,7 @@ powershell -File tools/three-green.ps1 -NoUnlock -TapRequest
 
 `pi-play.mjs` 自动走 Play 商店的「头像 → 设置 → 常规 → 开发者选项 → 检查完整性」，
 读到 `Labels: [...]` 就打印 `play: 3/3 [BASIC DEVICE STRONG]`，并把界面树与截图存到
-`dist/pi-play.xml` / `dist/pi-play.png`。2026-11-28 真机实测即三绿。
+`dist/pi-play.xml` / `dist/pi-play.png`。2026-11-28 真机实测三项全过。
 
 `three-green.ps1` 会一直等解锁（默认 10 分钟），然后用 `resolve-activity` 找到检查器组件启动，
 轮询 `uiautomator dump` 直到 `MEETS_BASIC/DEVICE/STRONG_INTEGRITY` 三行都出现，
@@ -122,7 +122,7 @@ powershell -File tools/three-green.ps1 -NoUnlock -TapRequest
 - 只有证书生成模式，没有「重签真机硬件证词」的 patch 模式。
 - 单一全局身份；没有按 App 分组的 profile。
 - 换 keybox 后，旧应用已存的证书链不会自动重签；`doctor` 的「旧链」行会点名这类应用，重建其密钥即可。
-- 三绿的持续性取决于 keybox：池里必须有一份长期有效的 Google 根 keybox。只有自制根时会退到
+- 判定的持续性取决于 keybox：池里必须有一份长期有效的 Google 根 keybox。只有自制根时会退到
   BASIC（模块会照常自动选箱、清过期项，但救不回 STRONG）。
 - 证词的 verified boot key/hash 优先取 keybox 叶证书里的 attestation 扩展（签发方当时的真机取值），
   没有该扩展时回落本机种子派生；module hash 仍由种子派生，未从真 TEE 采集。

@@ -1,5 +1,5 @@
 /* 证据：keybox 池、链详情、出证日志、启动度量。
- * 这一页对应三绿的关键证据链——keybox 根是不是 Google、链是否连续、谁在出证。
+ * 这一页对应判定结果的关键证据链——keybox 根是不是 Google、链是否连续、谁在出证。
  */
 
 import { load, write, b64 } from '../api.js';
@@ -133,7 +133,10 @@ function saveSheet(ctx) {
             return;
           }
           closeDialog();
-          toast('已保存 ' + (r.data.file || '') + (r.data.google_root ? '（Google 根）' : '（根不是 Google）'), r.data.google_root ? 'ok' : 'warn');
+          toast(r.data.activated === false
+            ? '已放进池里但没有启用：' + (r.data.warning || '没通过校验')
+            : '已启用 ' + (r.data.file || ''),
+          r.data.activated === false ? 'warn' : 'ok');
           ctx.refresh();
         },
       }),

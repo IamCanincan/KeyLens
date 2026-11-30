@@ -1,4 +1,4 @@
-/* 首页：先给一句话结论（有没有在跑、三绿通没通），再给该做的两三步与数字。 */
+/* 首页：先给一句话结论（有没有在跑、判定过没过），再给该做的两三步与数字。 */
 
 import { load } from '../api.js';
 import { el, card, section, stat, chip, icon, fmtDays, hero } from '../ui.js';
@@ -10,7 +10,7 @@ function stateOf(status) {
   return { tone: 'ok', pill: '运行中', title: '目标应用走软件 TA 出证', detail: 'keystore2 已加载模块库' };
 }
 
-/* 三绿状态：pi 命令给的 labels 是唯一可信来源。 */
+/* 判定结果：pi 命令给的 labels 是唯一可信来源，三项分别对应 BASIC / DEVICE / STRONG。 */
 function piOf(pi) {
   const labels = (pi && pi.labels) || [];
   const has = (k) => labels.some((x) => String(x).toUpperCase().includes(k));
@@ -26,8 +26,8 @@ function topHero(status, pi) {
   const tone = s.tone === 'ok' && (pi ? ready : true) ? 'ok' : 'bad';
   const title = pi
     ? ready
-      ? '三绿已就绪'
-      : '三绿还差 ' + (3 - p.count) + ' 项'
+      ? '完整性判定通过'
+      : '有 ' + (3 - p.count) + ' 项判定未通过'
     : s.title;
   const meta = [];
   meta.push(chip('keystore ' + (ks.pid ? 'pid ' + ks.pid : '未起'), ks.running ? '' : 'bad'));

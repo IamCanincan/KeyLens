@@ -1,4 +1,4 @@
-//! 三绿就绪自检：不打开 Play，也能判断「STRONG 的前置条件」是否齐。
+//! 判定就绪自检：不打开 Play，也能判断「STRONG 的前置条件」是否齐。
 //!
 //! 判的是模块自己能看见的证据：生效 keybox 的链、到期与吊销状态、软件 TA 是否接管、
 //! 目标名单是否包含 GMS/Vending。真正的判定仍然只有 Play 的检查器说了算，这条命令
@@ -132,7 +132,7 @@ pub fn inspect(paths: &Paths) -> Result<Verdict> {
         notes.push("hook 已接管，但证词版本未知".into());
     }
 
-    // 3. 目标名单：三绿看的是 GMS / Vending 的证词，名单里没有它们就轮不到我们出证。
+    // 3. 目标名单：判定看的是 GMS / Vending 的证词，名单里没有它们就轮不到我们出证。
     let uids = state::read_text(&paths.file("target_uids")).unwrap_or_default();
     let mut missing: Vec<&str> = Vec::new();
     for pkg in ["com.google.android.gms", "com.android.vending"] {
@@ -143,7 +143,7 @@ pub fn inspect(paths: &Paths) -> Result<Verdict> {
                     missing.push(pkg);
                 }
             }
-            None => notes.push(format!("{pkg} 未安装，三绿不适用")),
+            None => notes.push(format!("{pkg} 未安装，判定不适用")),
         }
     }
     if !missing.is_empty() {
@@ -172,7 +172,7 @@ pub fn inspect(paths: &Paths) -> Result<Verdict> {
     }
     if google_successors == 0 {
         notes.push("池里没有更晚的 Google 根可以接替，到期当天 STRONG 会掉".into());
-        notes.push("补链：把新 keybox 放到设备上，再跑 keylens-core keybox-import path=<文件>".into());
+        notes.push("补链：把新 keybox 放到设备上，再跑 keylens-core keybox-save path=<文件>".into());
     }
     // 5. 吊销名单的时效：太旧就等于没查（断网设备很常见），只提醒，不当阻塞。
     let cache_ms = fs::metadata(paths.file("revoke_cache"))

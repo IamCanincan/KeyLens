@@ -268,21 +268,32 @@ fn store(paths: &Paths, decoded: Vec<u8>, name_hint: Option<&str>) -> Result<J> 
             name
         }
     };
-    let not_after = activate(paths, &decoded)?;
+    let chain = crate::x509::analyze_xml(&text);
+    // 只有「根是 Google + 链连续 + 叶没过期」的箱子才自动启用。导入一份坏箱子时如果顺手把它
+    // 设成生效箱，用户看到的就是 STRONG 无声消失（而且过期箱会被 hook 补成 now+1h，事后看不出来）。
+    let usable = chain.google_root && chain.linked && chain.certs > 0 && chain.not_after * 1000 > now_ms();
+    let not_after = if usable { activate(paths, &decoded)? } else { chain.not_after * 1000 };
     let mut entries = pool(paths);
     entries.retain(|e| e.name != name && e.sha != sha);
+    if usable {
+        for e in entries.iter_mut() {
+            e.selected = false;
+        }
+    }
     entries.push(PoolEntry {
         name: name.clone(),
         sha,
         not_after: Some(not_after),
-        selected: true,
+        selected: usable,
         size: decoded.len() as u64,
     });
     write_manifest(paths, &entries)?;
-    remember(paths, &name)?;
+    if usable {
+        remember(paths, &name)?;
+    }
     let mut d = J::obj();
-    let chain = crate::x509::analyze_xml(&text);
     d.boolean("saved", true)
+        .boolean("activated", usable)
         .str("file", &name)
         .uint("bytes", decoded.len() as u64)
         .int("not_after", not_after)
@@ -291,16 +302,28 @@ fn store(paths: &Paths, decoded: Vec<u8>, name_hint: Option<&str>) -> Result<J> 
         .boolean("ordered", chain.ordered)
         .boolean("google_root", chain.google_root)
         .str("root_cn", &chain.root_cn);
+    let mut warnings: Vec<String> = Vec::new();
+    if !usable {
+        warnings.push("已放进池里但没有启用：根不是 Google、链不连续或叶证书已过期；修好后再「启用」".into());
+    }
     if !chain.google_root {
-        d.str("warning", "这份 keybox 的根不是 Google Key Attestation CA，STRONG 不会通过");
+        warnings.push("这份 keybox 的根不是 Google Key Attestation CA，STRONG 不会通过".into());
     }
     // TA 里用第一条 <CertificateChain> 的第一张当叶证书，根写在最前面就会签出反序链。
     if chain.certs >= 2 && !chain.ordered {
-        d.str("warning", "证书顺序不是「叶 → 根」，软件 TA 会把第一张当叶证书，请用原始 keybox 重新导出");
+        warnings.push("证书顺序不是「叶 → 根」，软件 TA 会把第一张当叶证书，请用原始 keybox 重新导出".into());
     }
     // 保存时就把过期说清楚：hook 会把 not_after 补成 now+1h，事后看状态看不出问题。
     if chain.not_after * 1000 <= now_ms() {
-        d.str("warning", "这份 keybox 的叶证书已过期，STRONG 不会通过");
+        warnings.push("这份 keybox 的叶证书已过期，STRONG 不会通过".into());
+    }
+    // 以前这里连写四个 "warning" 键，JSON 里出现重复键，解析方只会看到最后一条，
+    // 「没启用」的原因反而被盖掉。现在给数组，同时留一个 warning 字段给老调用方。
+    if let Some(first) = warnings.first() {
+        d.str("warning", first);
+    }
+    if !warnings.is_empty() {
+        d.arr_str("warnings", &warnings);
     }
     Ok(d)
 }
@@ -1007,6 +1030,20 @@ mod tests {
             Err(crate::error::Error::Usage(_)) => {}
             Err(other) => panic!("unexpected error kind: {other}"),
         }
+    }
+
+    #[test]
+    fn unusable_keybox_is_stored_but_not_activated() {
+        // 过期 / 根不是 Google 的箱子只该进池，不该顶掉正在生效的那份。
+        let p = paths("unusable");
+        let f = p.home.join("expired.xml");
+        fs::write(&f, include_str!("../../tests/fixtures/keybox-tricky-aosp.xml")).unwrap();
+        let out = save_file(&p, f.to_str().unwrap(), None);
+        assert!(out.is_ok(), "坏箱子也应该能放进池里");
+        assert!(fs::read(p.file("keybox")).is_err(), "不该写生效文件");
+        let entries = pool(&p);
+        assert_eq!(entries.len(), 1);
+        assert!(!entries[0].selected, "坏箱子不能成为选中的那份");
     }
 
     #[test]

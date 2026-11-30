@@ -36,11 +36,11 @@ $push = AdbText @('push', $item.FullName, $remote)
 Write-Host ("push: " + ($push -split "`n" | Select-Object -Last 1))
 
 $cmd = '/data/adb/modules/keylens/bin/keylens-core'
-$args2 = @('shell', "$cmd keybox-import path=$remote")
-if ($Name) { $args2[1] = "$cmd keybox-import path=$remote name=$Name" }
+$args2 = @('shell', "$cmd keybox-save path=$remote")
+if ($Name) { $args2[1] = "$cmd keybox-save path=$remote name=$Name" }
 $out = AdbText $args2
 Write-Host $out
-if ($out -notmatch '"ok":true') { throw 'keybox-import failed' }
+if ($out -notmatch '"ok":true') { throw 'keybox-save failed' }
 if ($out -notmatch '"google_root":true') {
     Write-Warning 'root is not Google Key Attestation CA: STRONG will not pass with this box'
 }

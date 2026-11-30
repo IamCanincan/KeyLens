@@ -1419,3 +1419,20 @@ super_key / maintenance / metrics 一整层，5 万行级），不是像我们�
 真机侧：`verify-device` 26 项 fail=0 warn=4；能不能真正拦住硬件返回仍取决于管理器的 WebView
 是否在自己 onBackPressed 里先 `canGoBack()`（KernelSU 的 WebView 是标准的，会先 goBack）。
 
+### 27.7 导入 keybox 不再静默顶掉生效箱（2026-12-01）
+
+跑 `tools/keybox-import.ps1` 做一次自检时发现的：那份脚本还在调已经合并掉的 `keybox-import`，
+改成 `keybox-save` 之后顺手跑了一遍真机，结果把池里一份过期、根还是 AOSP 软件根的箱子导进去——
+**它立刻成了生效箱**。再晚一步重启 keystore2，STRONG 就会无声掉掉（过期箱还会被 hook 把
+`not_after` 补成 now+1h，事后从 `.kl-status` 根本看不出来）。
+
+`core/src/keybox.rs` 的 `store()` 原来无条件 `activate()` 并把新条目写成 `selected: true`。
+现在只有**根是 Google + 链连续 + 叶未过期**才启用，否则只写进池、保持原有选中项不变，返回里给
+`activated: false` 与一句人话警告；界面 toast 分成「已启用 X」与「已放进池里但没有启用：<原因>」。
+
+- 测试 `unusable_keybox_is_stored_but_not_activated`（用 `tests/fixtures/keybox-tricky-aosp.xml`
+  这份过期 AOSP 箱，断言不写生效文件、池里条目的 `selected` 为 false），`cargo test` 83 项；
+- 同时修掉 `core/src/pi.rs` 里「补链：跑 keylens-core keybox-import」这句过期提示；
+- 真机验证：`tools/keybox-import.ps1 -File tests/fixtures/keybox-tricky-aosp.xml` 回
+  `{"saved":true,"activated":false,…,"warning":"已放进池里但没有启用：…"}`，`keybox-pool` 里原来的
+  `integritybox.xml` 仍是 selected + active，测试箱用 `keybox-delete` 删掉即可。
