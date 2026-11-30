@@ -175,6 +175,19 @@ node tools/pi-play.mjs --wait 40                                             # �
    `IDENTITY_REFRESH_DAYS` + 管家每 6 小时检查 + WebUI「身份自动更新」卡片，真机跑通
    联网/缓存/过期缓存/校验四条路径（见 §12）。还差的是「清单从哪来」——和 keybox 一样是
    外部资源，模块只负责拉和校验。下一步见 §12.4。
+6. **和主流 PIF / TrickyStore 对齐的剩余差距**（2026-11-30 起逐项做）：
+   - ② 锁屏 / 早启 / 清空密钥语义：**已完成**（见 §15）。`deviceLocked` 经 AIDL 取证是伪缺口
+     （Android 从不调用），真正补的是 `earlyBootEnded` 之后拒 `EARLY_BOOT_ONLY`（-73）。
+   - ① 认证绑定密钥（`USER_SECURE_ID` / `USER_AUTH_TYPE`）：仍整体转发真 TEE
+     （`native/keymint_local.cpp` 的 `generateKey` 注释），银行/密码管理器类应用拿到的是 Sony 真链。
+     要做就得在软件 TA 侧实现超时/每次使用语义 + authToken MAC 校验（MAC 密钥只在真 TEE 里，不容易）。
+   - ③ isolated 进程（uid 90000–99999）与 SDK sandbox / PCC：`IsTarget()` 整段 fail-open，
+     非目标应用的隔离进程也会被接管。要按宿主判定（`ro.system.app_zygote` 不是真进程名、
+     得向上找父包）。
+   - ④ bootkey / boothash / module hash：现在来自安装种子派生，不是真实系统度量（OMK 有 auto/random/显式）。
+   - ⑤ 多用户 / 工作资料：targets 按包名、uid 单用户，没覆盖。
+   - ⑥ 根隐藏 / 反检测：只到 `FORCE_DENYLIST_UNMOUNT`，没有 Shamiko 级的挂载/模块/zygisk 痕迹隐藏。
+   - ⑦ `spoofVendingFinger` / `spoofVendingSdk`：未逐项验证（`docs/OMK-PIF-GAP.md` 仍标 P1）。
 
 `doctor` 的 selftest 成功结果已按开机和输入文件状态缓存。首次体检运行自检。自检程序、keybox 或相关状态变更后重新检查。2026-11-29 在 XQ-DQ72 上用临时 ARM64 二进制和独立 `KEYLENS_HOME` 测了 10 组。整条 `doctor` 命令的中位耗时从冷缓存 142.2 ms 降至热缓存 105.0 ms（约 26%）。每组冷、热输出逐字节一致，热读未重写缓存。临时副本测试已清理，手机在测试前后保持同一开机会话。
 
@@ -551,3 +564,55 @@ curl: (35) TLS connect error: error:00000000:invalid library (0):OPENSSL_interna
 - 多设备 / 多 ROM 真机回归还是要第二台机器：`compat` 只保证「能定位到哪一层不满足」，
   不保证新机器上三绿。
 - `compat` 里的 KeyMint HAL 版本来自 hook 写的状态文件；冷启动第一次 hook 之前跑，只能看到 warn。
+
+## 15. 锁屏 / 早启 / 清空密钥语义（2026-11-30）
+
+这三个接口以前是原样转发真 TEE。查完 AIDL 才看清哪个是真缺口、哪个不是。
+
+### 15.1 AIDL 说了什么
+
+取证文件：`native/third_party/interfaces/security/keymint/aidl/android/hardware/security/keymint/IKeyMintDevice.aidl`
+（配套 `ErrorCode.aidl`、`Tag.aidl`）。
+
+- **`deviceLocked()` 是伪缺口**。AIDL 里明确标了 `@deprecated`，写着「Android 从未调用、也不能开始调用」，
+  理由是设备锁状态是**每个用户各自**的，而且弱解锁（class 1/2 生物识别、trust agent）根本不产生
+  authToken。所以 `UNLOCKED_DEVICE_REQUIRED` 的「锁屏即失效」在真机上从来不会发生——
+  这里不实现门禁才是和真 TEE 一致的行为。
+- **`earlyBootEnded()` 是真缺口**。「设备已离开早启状态」之后，所有带 `Tag::EARLY_BOOT_ONLY`
+  （`BOOL | 305`）的密钥，使用必须失败并返回 `Error::EARLY_BOOT_ENDED`（`-73`）。
+- **`deleteAllKeys()` 只需要清缓存**。AIDL 原文：StrongBox 必须让旧密钥永久不可用；TEE 只要求带
+  `ROLLBACK_RESISTANCE`（`BOOL | 303`）的密钥永久不可用，没有这个标志的「可以也可以不」。
+  我们的 keyblob 都没有 `ROLLBACK_RESISTANCE`，真正的 blob 删除在 keystore2 侧，
+  所以这里清掉进程内的授权缓存就够。
+
+### 15.2 实现（`native/keymint_local.cpp`）
+
+- 文件级帮手：`ParamBool(params, tag)`（先看 `value.getTag()` 再取值，不靠异常）、
+  `AnyLevelEarlyBootOnly(chars)`、`kErrEarlyBootEnded = -73`。
+- `KlDevice` 新增 `std::mutex boot_mu_; bool early_boot_ended_ = false;` 与两个方法：
+  - `EarlyBootEnded()`：读标志。
+  - `EarlyBootOnlyKey(keyBlob)`：先查 `chars_` 缓存，没有就问 TA
+    （`kl_km_get_key_characteristics`）；读不出来就 fail-open 并 `LOGW`——
+    宁可放行让真 TEE 自己拒，也别把直启里的系统应用弄坏。
+- `earlyBootEnded()`：先把标志置位（日志 `early boot ended: EARLY_BOOT_ONLY keys are now rejected`），
+  再转发真设备。
+- `deleteAllKeys()`：先清 `chars_`（日志 `deleteAllKeys: software key cache cleared`），再转发。
+- `deviceLocked()`：只记一次 `deviceLocked: deprecated + never called by Android; …`，照常转发。
+- `begin()`：走软件 TA 的 keyblob 先过 `EarlyBootEnded() && EarlyBootOnlyKey()`，命中返回 `-73`
+  （日志 `reject EARLY_BOOT_ONLY key use after early boot`）。
+- `generateKey()` / `importKey()`：参数里带 `Tag::EARLY_BOOT_ONLY` 且早启已结束，直接返回 `-73`。
+
+### 15.3 真机验证
+
+- 重编 `libkeylens.so`（2409960 字节，sha256 `ee0aa126f237f7321684a7f4b75e6ff8b18b96546485ced215635fb04573b1d2`），
+  push 到 `/data/adb/modules/keylens/lib/libkeylens.so`（root:root 0644），`kill <keystore2 pid>`
+  让 watchdog 重注入：日志 `keymint hook installed in 8 module(s), keybox expires …, attestation v200, ids 7`。
+- 普通密钥不受影响：`keystore_cli_v2 generate/list/delete --name=kl-earlyboot-check` 全部正常。
+- `doctor` 23 项 bad=0 warn=3；`tools/verify-device.ps1` total=32 fail=0 warn=4。
+- **早启拒绝分支在本机没法命中**：`EARLY_BOOT_ONLY` 只有系统在直启阶段才会设，设备早就过了早启。
+  所以这条只证明了「没有回归」，拒绝路径本身没有真机证据。
+
+### 15.4 还差的
+
+- 要给「早启拒绝」补一条真机证据，只能在直启阶段用系统应用抓（或者加一条只读自测命令，本轮没做）。
+- 认证绑定密钥（`USER_SECURE_ID` / `USER_AUTH_TYPE`）仍然整体转发真 TEE，见 §8 的第 6 条。

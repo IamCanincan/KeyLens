@@ -153,7 +153,9 @@ v5 判定顺序（`route.cpp`，纯函数，主机可单测）：
 
 ### 7.2 生命周期与认证（P0）
 
-- `deleteAllKeys`：TA 与真 HAL **都**执行，再回成功；`deviceLocked` / `earlyBootEnded` 同时更新 TA 状态位。
+- `deleteAllKeys`：先清软件侧的授权缓存（`chars_`），再转发真 HAL；`earlyBootEnded` 置
+  `early_boot_ended_` 标志并转发，之后 `EARLY_BOOT_ONLY` 密钥的使用/创建一律回 `-73`；
+  `deviceLocked` 只记一条「deprecated、Android 从不调用」的日志再转发（AIDL 取证见 HANDOFF §15）。
 - `begin` 的 `authToken`/`timeStampToken`/`confirmationToken` **不进入软件 TA**：authToken 的 MAC 用
   TEE 里的共享密钥签（`kmr-ta` 的 `check_auth_token` 只能校验同一个密钥），模块读不到那把密钥，
   所以软件路径根本没有能力做生物识别闸门。**认证绑定密钥（`USER_SECURE_ID`/`USER_AUTH_TYPE`）

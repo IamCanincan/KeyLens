@@ -482,6 +482,27 @@ std::map<int32_t, std::string> KeyboxMap() {
   return g_map;
 }
 
+// Tag::EARLY_BOOT_ONLY 在授权列表里是 bool。AIDL 的 union 取值在 tag 不符时会抛，
+// 所以先看 getTag() 再取，避免为一个「顺手查一下」的检查引入异常路径。
+bool ParamBool(const std::vector<KeyParameter>& params, Tag tag) {
+  for (const auto& p : params) {
+    if (p.tag != tag) continue;
+    if (p.value.getTag() != KeyParameterValue::Tag::boolValue) return false;
+    return p.value.get<KeyParameterValue::Tag::boolValue>();
+  }
+  return false;
+}
+
+bool AnyLevelEarlyBootOnly(const std::vector<KeyCharacteristics>& chars) {
+  for (const auto& kc : chars) {
+    if (ParamBool(kc.authorizations, Tag::EARLY_BOOT_ONLY)) return true;
+  }
+  return false;
+}
+
+// 错误码与 AIDL 的 ErrorCode.aidl 对齐（-73 EARLY_BOOT_ENDED，-26 KEY_USER_NOT_AUTHENTICATED）。
+constexpr int kErrEarlyBootEnded = -73;
+
 class KlDevice : public BnKeyMintDevice {
  public:
   KlDevice(std::shared_ptr<IKeyMintDevice> real, void* ta)
@@ -515,6 +536,35 @@ class KlDevice : public BnKeyMintDevice {
     return ta_;
   }
 
+  bool EarlyBootEnded() {
+    std::lock_guard<std::mutex> lk(boot_mu_);
+    return early_boot_ended_;
+  }
+
+  /// 这个 keyblob 是不是 EARLY_BOOT_ONLY 的：先看进程内缓存，缓存没有就问一次 TA。
+  bool EarlyBootOnlyKey(const std::vector<uint8_t>& keyBlob) {
+    std::vector<KeyCharacteristics> cached;
+    {
+      std::lock_guard<std::mutex> lk(chars_mu_);
+      auto it = chars_.find(KeyblobKey(keyBlob));
+      if (it != chars_.end()) cached = it->second;
+    }
+    if (!cached.empty()) return AnyLevelEarlyBootOnly(cached);
+    CreationSink sink;
+    int rc = kl_km_get_key_characteristics(ta_, keyBlob.data(), keyBlob.size(), nullptr, 0,
+                                           nullptr, 0, OnParam, &sink);
+    if (rc != 0) {
+      // 读不出授权列表就 fail-open：真 TEE 那边自己也会拒，这里多拦反而会把
+      // 直启（direct boot）里的系统应用弄坏。
+      LOGW("early-boot check: cannot read characteristics (%d), allowing", rc);
+      return false;
+    }
+    for (const auto& [level, params] : sink.chars) {
+      if (ParamBool(params, Tag::EARLY_BOOT_ONLY)) return true;
+    }
+    return false;
+  }
+
   ndk::ScopedAStatus getHardwareInfo(KeyMintHardwareInfo* out) override {
     if (!real_) return ErrorStatus(3);
     ForwardingGuard g;
@@ -538,6 +588,10 @@ class KlDevice : public BnKeyMintDevice {
       KeyCreationResult* out) override {
     if (out == nullptr) return ErrorStatus(3);
     ta_ = ta_for_call();
+    if (EarlyBootEnded() && ParamBool(keyParams, Tag::EARLY_BOOT_ONLY)) {
+      LOGW("refuse EARLY_BOOT_ONLY key creation after early boot");
+      return ErrorStatus(kErrEarlyBootEnded);
+    }
     auto has = [&](Tag tag) {
       for (const auto& p : keyParams) {
         if (p.tag == tag) return true;
@@ -579,6 +633,10 @@ class KlDevice : public BnKeyMintDevice {
       KeyCreationResult* out) override {
     ta_ = ta_for_call();
     if (out == nullptr) return ErrorStatus(3);
+    if (EarlyBootEnded() && ParamBool(keyParams, Tag::EARLY_BOOT_ONLY)) {
+      LOGW("refuse EARLY_BOOT_ONLY key import after early boot");
+      return ErrorStatus(kErrEarlyBootEnded);
+    }
     // 认证绑定密钥同理：软件路径没有 authToken 校验能力，一律交给真 TEE。
     bool user_auth = false;
     for (const auto& p : keyParams) {
@@ -670,6 +728,13 @@ class KlDevice : public BnKeyMintDevice {
   }
 
   ndk::ScopedAStatus deleteAllKeys() override {
+    {
+      std::lock_guard<std::mutex> lk(chars_mu_);
+      chars_.clear();
+    }
+    // AIDL：没有 ROLLBACK_RESISTANCE 的密钥「可以用也可以用不了」，我们的 keyblob 都
+    // 没有这个标志，所以只要清掉进程内缓存；真正的擦除在 keystore2 那边（blob 全删）。
+    LOGI("deleteAllKeys: software key cache cleared");
     if (!real_) return ErrorStatus(3);
     ForwardingGuard g;
     return real_->deleteAllKeys();
@@ -688,6 +753,10 @@ class KlDevice : public BnKeyMintDevice {
     ta_ = ta_for_call();
     if (out == nullptr) return ErrorStatus(3);
     if (kl_km_is_ours(keyBlob.data(), keyBlob.size())) {
+      if (EarlyBootEnded() && EarlyBootOnlyKey(keyBlob)) {
+        LOGW("reject EARLY_BOOT_ONLY key use after early boot");
+        return ErrorStatus(kErrEarlyBootEnded);
+      }
       FfiParams ffi;
       ToFfi(params, &ffi);
       BeginSink sink;
@@ -711,12 +780,26 @@ class KlDevice : public BnKeyMintDevice {
       bool passwordOnly,
       const std::optional<::aidl::android::hardware::security::secureclock::TimeStampToken>&
           timestampToken) override {
+    // Android 从不会调用这个方法：AIDL 里标了 @deprecated，理由是「设备锁状态是每个用户
+    // 各自的」且弱解锁（class 1/2 生物识别、trust agent）不产生 authToken。
+    // 也就是说 UNLOCKED_DEVICE_REQUIRED 的「锁屏即失效」在真机上从来不会发生——
+    // 我们跟着真 TEE 的行为走（不实现门禁），实现反而与真机不一致。
+    static bool logged = false;
+    if (!logged) {
+      logged = true;
+      LOGI("deviceLocked: deprecated + never called by Android; UNLOCKED_DEVICE_REQUIRED is not gated");
+    }
     if (!real_) return ErrorStatus(3);
     ForwardingGuard g;
     return real_->deviceLocked(passwordOnly, timestampToken);
   }
 
   ndk::ScopedAStatus earlyBootEnded() override {
+    {
+      std::lock_guard<std::mutex> lk(boot_mu_);
+      early_boot_ended_ = true;
+    }
+    LOGI("early boot ended: EARLY_BOOT_ONLY keys are now rejected");
     if (!real_) return ErrorStatus(3);
     ForwardingGuard g;
     return real_->earlyBootEnded();
@@ -816,6 +899,10 @@ class KlDevice : public BnKeyMintDevice {
   std::string bound_;
   std::mutex ta_mu_;
   std::mutex chars_mu_;
+  std::mutex boot_mu_;
+  // earlyBootEnded 之后 EARLY_BOOT_ONLY 的密钥必须一律报 EARLY_BOOT_ENDED；
+  // 状态只在进程内，keystore2 重启会重新收到一次 earlyBootEnded（框架每次都会调）。
+  bool early_boot_ended_ = false;
   std::map<std::string, std::vector<KeyCharacteristics>> chars_;
 };
 

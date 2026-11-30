@@ -4,6 +4,16 @@
 
 ### 5.0.0 - 2026-11-28
 
+#### 2026-11-30 早启 / 清空密钥语义（KeyMint 生命周期）
+
+- `earlyBootEnded()` 之后，`EARLY_BOOT_ONLY` 的密钥一律拒绝：`begin()` 用 `-73`
+  （`EARLY_BOOT_ENDED`），`generateKey()` / `importKey()` 的参数里带这个 tag 也直接拒；
+  判定先查进程内授权缓存，缓存没有就问一次 TA，读不出来就 fail-open（真 TEE 自己也会拒）。
+- `deleteAllKeys()` 先清软件侧的授权缓存再转发真 HAL（我们的 keyblob 没有
+  `ROLLBACK_RESISTANCE`，AIDL 只要求「可以也可以不」永久不可用）。
+- `deviceLocked()` 经 AIDL 取证确认是 **deprecated 且 Android 从不调用**（锁状态每用户各自、
+  弱解锁不产生 authToken），所以 `UNLOCKED_DEVICE_REQUIRED` 不做门禁，只记一次说明日志。
+
 #### 2026-11-30 兼容自检（compat）与「吊销就换箱」
 
 - 新命令 `compat`：换设备 / 换 ROM 前先跑，8 项逐条给结论——架构（必须含 arm64-v8a）、
