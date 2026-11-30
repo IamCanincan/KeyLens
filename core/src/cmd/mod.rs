@@ -134,7 +134,7 @@ pub fn dispatch(name: &str, mut args: Args, paths: &Paths) -> Result<J> {
         n if n.starts_with("profile-") => profile::run(name, args, paths),
         "props" | "props-apply" | "props-on" | "props-off" => props::run(name, args, paths),
         n if n.starts_with("keybox-") => keybox::run(name, args, paths),
-        "log" | "clear-log" | "doctor" | "compat" | "auth-token" => diag::run(name, args, paths),
+        "log" | "clear-log" | "doctor" | "compat" | "auth-token" | "boot-source" => diag::run(name, args, paths),
         "store-check" => crate::cmd::store::run(paths),
         "pi" => crate::pi::run(paths),
         "keys" => {

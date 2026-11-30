@@ -40,6 +40,7 @@
     { "id": "attest_log",     "scope": "ks",   "name": ".kl-attest.log",     "owner": "keystore:keystore", "mode": "0600", "label": "keystore_data_file" },
     { "id": "keylens_so",     "scope": "ks",   "name": ".kl-keylens.so",     "owner": "keystore:keystore", "mode": "0600", "label": "keystore_data_file" },
     { "id": "rot",            "scope": "ks",   "name": ".kl-rot",          "owner": "keystore:keystore", "mode": "0600", "label": "keystore_data_file" },
+    { "id": "boot_source",    "scope": "ks",   "name": ".kl-boot-source",  "owner": "keystore:keystore", "mode": "0600", "label": "keystore_data_file" },
 
     { "id": "bin_core",       "scope": "moddir", "name": "bin/keylens-core",          "owner": "root:root", "mode": "0755" },
     { "id": "bin_inject",     "scope": "moddir", "name": "bin/keylens-inject",        "owner": "root:root", "mode": "0755" },

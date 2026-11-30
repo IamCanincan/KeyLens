@@ -13,6 +13,17 @@ fn common_name(cert: &X509) -> String {
         .unwrap_or_default()
 }
 
+/// 64 位 hex → 32 字节；长度或字符不对就 None。
+fn hex32(text: &str) -> Option<Vec<u8>> {
+    let text = text.trim();
+    if text.len() != 64 {
+        return None;
+    }
+    (0..32)
+        .map(|i| u8::from_str_radix(text.get(i * 2..i * 2 + 2)?, 16).ok())
+        .collect()
+}
+
 /// EC public key OID `1.2.840.10045.2.1` in DER content bytes.
 fn is_ec_spki(spki: &[u8]) -> bool {
     spki.windows(7).any(|w| w == [0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01])
@@ -167,6 +178,26 @@ fn main() {
             }
             for (i, cert) in certs.iter().enumerate() {
                 println!("cert{i}_cn={}", common_name(cert));
+            }
+            // 证词里的 RootOfTrust 是否真的用了 `.kl-rot` 的 vb_hash/vb_key：
+            // 在证书 DER 里找那 32 字节。设置 KL_SELFTEST_ROT 指向 `.kl-rot` 才做这项。
+            if let Ok(rot_path) = std::env::var("KL_SELFTEST_ROT") {
+                let rot = fs::read_to_string(&rot_path).unwrap_or_default();
+                let get = |key: &str| -> Vec<u8> {
+                    rot.lines()
+                        .find_map(|l| l.strip_prefix(&format!("{key}=")))
+                        .and_then(hex32)
+                        .unwrap_or_default()
+                };
+                let (hash, vbkey) = (get("vb_hash"), get("vb_key"));
+                let der = &certs[0].to_der().unwrap_or_default();
+                let has = |needle: &[u8]| !needle.is_empty() && der.windows(needle.len()).any(|w| w == needle);
+                println!("rot_source={}", rot.lines().next().unwrap_or("?"));
+                println!("rot_hash_in_cert={}", if has(&hash) { "yes" } else { "no" });
+                println!("rot_key_in_cert={}", if has(&vbkey) { "yes" } else { "no" });
+                if !has(&hash) || !has(&vbkey) {
+                    std::process::exit(1);
+                }
             }
             let ok = linked && google_root;
             println!("selftest={}", if ok { "ok" } else { "fail" });

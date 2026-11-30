@@ -59,7 +59,7 @@ docs/v5/     ARCH.md（决策与现状）、PI-DEBUG.md（三绿根因）、DUCK
 - **命令契约**：`keylens-core <命令> k=v …`，输出单个 JSON：
   成功 `{"ok":true,"api":5,"version":"5.0.0","data":{…}}`；
   失败 `{"ok":false,…,"error":{"code":"E_…","message":"…"}}`。
-  退出码 0 成功 / 1 运行时 / 2 参数 / 3 未知或未实现。共 **56 条命令**，注册表在
+  退出码 0 成功 / 1 运行时 / 2 参数 / 3 未知或未实现。共 **57 条命令**，注册表在
   `core/src/registry.rs`（`contract` 命令输出全表，界面按它做契约对拍）。
 - **开机**：`post-fs-data.sh` → `core boot early`（种子、属性）；`service.sh` 等
   `sys.boot_completed` → `core boot late`（HAL/IDENT/选箱/名单/同步库/注入），再起
@@ -681,3 +681,56 @@ keylens-core auth-token mode=strict
 - relaxed 模式下「每个用户/超时/每次使用」的语义靠 TA 现有实现，没有单独测过。
 - 默认值要不要改成 relaxed 属于产品决策：改成 relaxed 才能让银行类应用也拿到软件链，
   代价是丢掉「没有生物识别就用不了」的保证。
+
+## 17. 沙箱进程归类与证词 ROT 来源（2026-11-30）
+
+### 17.1 isolated 进程按宿主判定（`IsTarget`）
+
+以前 `native/keymint_local.cpp` 的 `IsTarget()` 对 appId 90000–99999（isolated 进程）
+是 **fail-open**：一律当成目标应用。真机上这类 uid 是 WebView 的
+`com.google.android.webview:sandboxed_process0:…`（`ps` 里能看到 99001/99002/99006），
+它们不碰 keystore，但等于「任何 isolated 进程都被接管」。
+
+现在改成先反查宿主：
+
+1. `ProcName(pid)` 读 `/proc/<pid>/cmdline` 第一个字符串；
+2. 取 `:` 前那段当包名（isolated 进程名形如 `包名:组件:实例`），并做字符白名单校验；
+3. `stat("/data/data/<包名>")` 的属主就是 app uid（`/data/data` 指向 `/data/user/0`），
+   再套 `keylens_is_target(host_uid)`。
+
+解析失败仍 fail-open（日志里不静默），因为 DroidGuard 之类的调用方一旦被打回真 TEE，
+现有 BASIC 通路就没了——这条安全网是刻意保留的。SDK sandbox（appId 20000–29999）与
+PCC（30000–39999）仍走原来的算术逆映射，没有改。
+
+真机证据：本机只有 3 个 isolated 进程且都不调 keystore，所以「解析成功 → 非目标 → 转真 TEE」
+这条分支**没有真机命中过**；已确认的是没有回归（`keystore_cli_v2 generate/list/delete` 正常、
+`doctor` 23 项 bad=0 warn=3、`verify-device.ps1` total=32 fail=0 warn=4）。
+
+### 17.2 证词 RootOfTrust 的来源（`boot-source`）
+
+以前证词里的 `verifiedBootKey` / `verifiedBootHash` 只有两种来源：生效 keybox 叶证书的
+attestation 扩展（本机箱子没有），否则 `sha256(seed||label)` —— 两边都不是真机取值。
+
+新命令 `boot-source` 三档：
+
+| mode | 取值 | 说明 |
+| --- | --- | --- |
+| `keybox`（默认） | 叶证书的 attestation 扩展 | 没有扩展时回落 seed，行为与旧版一致 |
+| `system` | 本机真实 vbmeta | `ro.boot.vbmeta.digest` → vb_hash，`ro.boot.vbmeta.public_key_digest` → vb_key，`ro.boot.verifiedbootstate` → state，`ro.boot.vbmeta.device_state` → locked |
+| `seed` | `sha256(seed||label)` | 强制回落种子派生 |
+
+- 落盘：`/data/misc/keystore/.kl-boot-source`（`keystore:keystore` 0600）+
+  `/data/misc/keystore/.kl-rot`（内容首行 `source=keybox|system`）。
+- 命令写完立刻刷新 `.kl-rot`，TA 在进程初始化时读一次（`native/keylens-km/src/lib.rs`
+  的 `load_rot()` / `set_boot_info`），所以**重启 keystore2 或手机**才生效。
+- 真机验证（system 档）：`.kl-rot` 里 `vb_hash=654166ac…0b5f`、`vb_key=bca93bea…7f6b`
+  与本机 `getprop` 完全一致；`keylens-km-selftest` 加 `KL_SELFTEST_ROT=<rot 文件>` 后
+  逐字节在证词叶证书 DER 里找这两个 32 字节摘要，输出
+  `rot_source=source=system` / `rot_hash_in_cert=yes` / `rot_key_in_cert=yes`。
+  改回 `keybox` 后 `.kl-rot` 被删、回到 seed，自检仍 `selftest=ok`。
+- 注意：`system` 档会把「本机真实 vbmeta」写进证词，于是证词里的 boot 取值与伪装机型
+  （Pixel 10 指纹）不再自洽；要不要长期开着由使用场景决定（默认仍是 `keybox` → 实际回落 seed）。
+
+### 17.3 命令数
+
+`boot-source` 是第 **57** 条命令（`HANDOFF` §4 / `README.md` 已同步）。

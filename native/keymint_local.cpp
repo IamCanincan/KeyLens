@@ -24,8 +24,10 @@
 
 #include <fcntl.h>
 #include <sys/stat.h>
+#include <sys/types.h>
 #include <unistd.h>
 
+#include <cctype>
 #include <cstdio>
 #include <cstring>
 #include <cstdio>
@@ -520,6 +522,42 @@ bool AnyLevelEarlyBootOnly(const std::vector<KeyCharacteristics>& chars) {
 // 错误码与 AIDL 的 ErrorCode.aidl 对齐（-73 EARLY_BOOT_ENDED，-26 KEY_USER_NOT_AUTHENTICATED）。
 constexpr int kErrEarlyBootEnded = -73;
 
+// 读 /proc/<pid>/cmdline 的第一个字符串（进程名）。isolated 进程的宿主 uid 没有算术
+// 逆映射，只能从进程名反查；失败就返回 false，交给调用方决定放行还是拒绝。
+bool ProcName(pid_t pid, std::string* out) {
+  char path[64];
+  snprintf(path, sizeof(path), "/proc/%d/cmdline", static_cast<int>(pid));
+  int fd = open(path, O_RDONLY | O_CLOEXEC);
+  if (fd < 0) return false;
+  char buf[256];
+  ssize_t n = read(fd, buf, sizeof(buf));
+  close(fd);
+  if (n <= 0) return false;
+  const size_t len = strnlen(buf, static_cast<size_t>(n));
+  if (len == 0) return false;
+  out->assign(buf, len);
+  return true;
+}
+
+// isolated 进程（appId 90000–99999，例如 WebView 的 sandboxed_process0）的名字形如
+// "com.example.pkg:sandboxed_process0:…"；取 ':' 前那段当包名，用 /data/data 的属主
+// 反查宿主 uid（/data/data 是指向 /data/user/0 的符号链接，属主就是 app uid）。
+bool IsolatedHostUid(pid_t pid, uid_t* host) {
+  std::string name;
+  if (!ProcName(pid, &name)) return false;
+  const size_t colon = name.find(':');
+  if (colon != std::string::npos) name.resize(colon);
+  if (name.empty() || name.size() > 128 || name[0] == '.') return false;
+  for (char c : name) {
+    if (!(std::isalnum(static_cast<unsigned char>(c)) || c == '.' || c == '_')) return false;
+  }
+  struct stat st {};
+  const std::string dir = "/data/data/" + name;
+  if (stat(dir.c_str(), &st) != 0) return false;
+  *host = st.st_uid;
+  return true;
+}
+
 class KlDevice : public BnKeyMintDevice {
  public:
   KlDevice(std::shared_ptr<IKeyMintDevice> real, void* ta)
@@ -913,11 +951,26 @@ class KlDevice : public BnKeyMintDevice {
     const uid_t app = uid % 100000;
     if (app >= 20000 && app <= 29999) return keylens_is_target(uid - 10000);
     if (app >= 30000 && app <= 39999) return keylens_is_target(uid - 20000);
-    // isolated 进程（DroidGuard 等）：app-zygote 90000-98999 + 普通 99000-99999。
-    // 宿主 uid 没有算术逆映射（AMS 动态分配），需 dumpsys/proc 解析；这里保留
-    // fail-open 安全网，确保 DroidGuard 稳定拿到软件链——严格 default-deny 会在
-    // 解析失败时把它打回真实 TEE(-10021)，弄坏现在能用的 BASIC 通路。
-    return app >= 90000 && app <= 99999;
+    // isolated 进程（app-zygote 90000-98999 + 普通 99000-99999）：宿主 uid 没有算术
+    // 逆映射（AMS 动态分配），用进程名里的包名前缀反查 /data/data 的属主。
+    if (app >= 90000 && app <= 99999) {
+      uid_t host = 0;
+      if (IsolatedHostUid(AIBinder_getCallingPid(), &host)) {
+        if (keylens_is_target(host)) return true;
+        static std::once_flag once;
+        std::call_once(once, [host] {
+          __android_log_print(ANDROID_LOG_INFO, "KeyLensKeyMint",
+                              "isolated caller resolved to host uid %u (not a target): "
+                              "served by the real TEE",
+                              static_cast<unsigned>(host));
+        });
+        return false;
+      }
+      // 解析失败仍 fail-open：DroidGuard 等跑在 isolated uid 的调用方一旦被打回真 TEE，
+      // 现有的 BASIC 通路就没了；宁可多接管一些，也要保住已知能用的路径。
+      return true;
+    }
+    return false;
   }
 
   std::shared_ptr<IKeyMintDevice> real_;

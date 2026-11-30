@@ -44,6 +44,7 @@ pub fn run(name: &str, args: &Args, paths: &Paths) -> Result<J> {
         "doctor" => doctor(paths),
         "compat" => compat(paths),
         "auth-token" => auth_token(paths, args),
+        "boot-source" => boot_source_cmd(paths, args),
         other => unreachable!("diag::run {other}"),
     }
 }
@@ -91,6 +92,40 @@ fn auth_token(paths: &Paths, args: &Args) -> Result<J> {
         .str("effect", takers)
         .str("file", &file.to_string_lossy())
         .str("takes_effect", "改完要重启 keystore2 或重启手机");
+    Ok(d)
+}
+
+/// 读/写证词里 RootOfTrust 的来源。`keybox`（默认）= 用生效 keybox 叶证书的
+/// attestation 扩展，没有就回落 seed；`system` = 用本机真实的 `ro.boot.vbmeta.*`；
+/// `seed` = 强制 sha256(seed||label)。写完立刻刷新 `.kl-rot`，重启 keystore2 生效。
+fn boot_source_cmd(paths: &Paths, args: &Args) -> Result<J> {
+    let current = crate::rot::mode(paths);
+    let file = paths.file("boot_source");
+    if let Some(want) = args.get("mode") {
+        crate::rot::set_mode(paths, want)?;
+        let synced = crate::rot::sync(paths, now_ms())?;
+        let mut d = J::obj();
+        d.str("mode", crate::rot::mode(paths))
+            .str("previous", current)
+            .str("rot", synced.unwrap_or("seed"))
+            .str("file", &file.to_string_lossy())
+            .str("takes_effect", "重启 keystore2 或重启手机后生效")
+            .str(
+                "note",
+                "system 用本机真实 vbmeta 摘要；keybox 用生效箱子里的 attestation 扩展；\
+                 seed 用安装种子派生",
+            );
+        return Ok(d);
+    }
+    let rot = crate::rot::load(paths);
+    let mut d = J::obj();
+    d.str("mode", current)
+        .str("file", &file.to_string_lossy())
+        .str("takes_effect", "改完要重启 keystore2 或重启手机");
+    match rot {
+        Some(v) => d.str("vb_hash", &v.vb_hash).str("vb_key", &v.vb_key).uint("state", v.state as u64),
+        None => d.str("rot", "seed"),
+    };
     Ok(d)
 }
 
@@ -853,7 +888,8 @@ pub fn boot_values(paths: &Paths) -> (String, String) {
     (key, hash)
 }
 
-/// 当前 ROT 的来源：`cache`（boot.cache 显式配置）/ `keybox` / `seed`。
+/// 当前 ROT 的来源：`cache`（boot.cache 显式配置）/ `system`（本机真实 vbmeta）/
+/// `keybox`（生效箱子的 attestation 扩展）/ `seed`（安装种子派生）。
 pub fn boot_source(paths: &Paths) -> &'static str {
     let cache = crate::state::read_kv(&paths.file("boot_cache"));
     let has_cache = ["bootkey", "boothash"]
@@ -863,7 +899,7 @@ pub fn boot_source(paths: &Paths) -> &'static str {
         return "cache";
     }
     if crate::rot::load(paths).is_some() {
-        return "keybox";
+        return if crate::rot::mode(paths) == crate::rot::MODE_SYSTEM { "system" } else { "keybox" };
     }
     "seed"
 }

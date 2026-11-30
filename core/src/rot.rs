@@ -33,9 +33,9 @@ pub struct RotValues {
 }
 
 impl RotValues {
-    pub fn to_text(&self, now_ms: i64) -> String {
+    pub fn to_text(&self, source: &str, now_ms: i64) -> String {
         let mut s = String::new();
-        s.push_str("source=keybox\n");
+        s.push_str(&format!("source={source}\n"));
         s.push_str(&format!("vb_key={}\n", self.vb_key));
         s.push_str(&format!("vb_hash={}\n", self.vb_hash));
         s.push_str(&format!("device_locked={}\n", if self.device_locked { 1 } else { 0 }));
@@ -97,29 +97,98 @@ pub fn from_keybox_xml(xml: &str) -> Option<RotValues> {
     })
 }
 
-/// 按当前生效的 keybox 刷新 `.kl-rot`。返回 `Some("keybox")` 表示落到了扩展值，
-/// `None` 表示没有扩展（此时文件被删除，调用方回落到 seed 派生）。
-pub fn sync(paths: &Paths, now_ms: i64) -> Result<Option<&'static str>> {
-    let active = paths.file("keybox");
-    let xml = fs::read_to_string(&active).unwrap_or_default();
-    let want = from_keybox_xml(&xml);
-    let target = paths.file("rot");
-    match want {
-        Some(values) => {
-            let text = values.to_text(now_ms);
-            if fs::read_to_string(&target).map(|old| old == text).unwrap_or(false) {
-                return Ok(Some("keybox"));
-            }
-            let spec = crate::paths::spec("rot").ok_or_else(|| Error::NotFound("schema 缺 rot".into()))?;
-            state::write_atomic(&target, text.as_bytes(), spec.owner, spec.mode, spec.label)
-                .map_err(|e| Error::Io(format!("写 rot: {e}")))?;
-            Ok(Some("keybox"))
-        }
-        None => {
-            let _ = fs::remove_file(&target);
-            Ok(None)
-        }
+/// `.kl-rot` 的三种来源。默认 `keybox`：有 attestation 扩展就用扩展，没有才回落 seed；
+/// `system` 用本机真实的 `ro.boot.vbmeta.*`；`seed` 强制回落 sha256(seed||label)。
+pub const MODE_KEYBOX: &str = "keybox";
+pub const MODE_SYSTEM: &str = "system";
+pub const MODE_SEED: &str = "seed";
+
+/// 读 `.kl-boot-source`；缺失/非法都当默认的 keybox。
+pub fn mode(paths: &Paths) -> &'static str {
+    match fs::read_to_string(paths.file("boot_source")) {
+        Ok(text) => match text.trim() {
+            MODE_SYSTEM => MODE_SYSTEM,
+            MODE_SEED => MODE_SEED,
+            _ => MODE_KEYBOX,
+        },
+        Err(_) => MODE_KEYBOX,
     }
+}
+
+/// 写 `.kl-boot-source`；只接受三种模式，其它值报 E_PARAM。
+pub fn set_mode(paths: &Paths, want: &str) -> Result<()> {
+    let want = want.trim();
+    if ![MODE_KEYBOX, MODE_SYSTEM, MODE_SEED].contains(&want) {
+        return Err(Error::Usage("boot-source 的 mode 只能是 keybox / system / seed".into()));
+    }
+    let spec = crate::paths::spec("boot_source")
+        .ok_or_else(|| Error::NotFound("schema 缺 boot_source".into()))?;
+    state::write_atomic(&paths.file("boot_source"), format!("{want}\n").as_bytes(), spec.owner, spec.mode, spec.label)
+        .map_err(|e| Error::Io(format!("写 boot_source: {e}")))?;
+    Ok(())
+}
+
+/// 用本机真实的 verified boot 取值构造 ROT。`ro.boot.vbmeta.digest` 是 AVB 的 vbmeta
+/// 摘要（32 字节 hex），`ro.boot.vbmeta.public_key_digest` 是签名公钥摘要。
+/// 两个摘要都拿不到就返回 None（调用方回落到 seed）。
+pub fn system_values() -> Option<RotValues> {
+    let hash = crate::sys::getprop("ro.boot.vbmeta.digest")?;
+    let key = crate::sys::getprop("ro.boot.vbmeta.public_key_digest")
+        .or_else(|| crate::sys::getprop("ro.boot.vbmeta.public_key"))
+        .unwrap_or_else(|| hash.clone());
+    system_values_from(&key, &hash, &crate::sys::getprop("ro.boot.verifiedbootstate").unwrap_or_default(), &crate::sys::getprop("ro.boot.vbmeta.device_state").unwrap_or_default())
+}
+
+/// 纯函数版本，方便单测：摘要必须是 64 位 hex，state 按 Android 的
+/// green/yellow/orange/red 映射到 KeyMint 的 VerifiedBootState。
+pub fn system_values_from(key: &str, hash: &str, state: &str, device_state: &str) -> Option<RotValues> {
+    if unhex(key)?.len() != 32 || unhex(hash)?.len() != 32 {
+        return None;
+    }
+    let state = match state.trim() {
+        "yellow" => 1,
+        "orange" => 2,
+        "red" => 3,
+        _ => 0,
+    };
+    Some(RotValues {
+        vb_key: key.trim().to_ascii_lowercase(),
+        vb_hash: hash.trim().to_ascii_lowercase(),
+        device_locked: device_state.trim() != "unlocked",
+        state,
+        os_version: None,
+        os_patch: None,
+        vendor_patch: None,
+        boot_patch: None,
+    })
+}
+
+/// 按当前生效的 keybox 刷新 `.kl-rot`。`Some(mode)` 表示落到了该来源的取值，
+/// `None` 表示没有可用取值（此时文件被删除，调用方回落到 seed 派生）。
+pub fn sync(paths: &Paths, now_ms: i64) -> Result<Option<&'static str>> {
+    let target = paths.file("rot");
+    let selected = mode(paths);
+    let values = match selected {
+        MODE_SEED => None,
+        MODE_SYSTEM => system_values(),
+        _ => {
+            let xml = fs::read_to_string(paths.file("keybox")).unwrap_or_default();
+            from_keybox_xml(&xml)
+        }
+    };
+    let Some(values) = values else {
+        let _ = fs::remove_file(&target);
+        return Ok(None);
+    };
+    let source = if selected == MODE_SYSTEM { MODE_SYSTEM } else { MODE_KEYBOX };
+    let text = values.to_text(source, now_ms);
+    if fs::read_to_string(&target).map(|old| old == text).unwrap_or(false) {
+        return Ok(Some(source));
+    }
+    let spec = crate::paths::spec("rot").ok_or_else(|| Error::NotFound("schema 缺 rot".into()))?;
+    state::write_atomic(&target, text.as_bytes(), spec.owner, spec.mode, spec.label)
+        .map_err(|e| Error::Io(format!("写 rot: {e}")))?;
+    Ok(Some(source))
 }
 
 /// 读 `.kl-rot`；不存在或字段不全就返回 None。
@@ -158,6 +227,32 @@ mod tests {
     }
 
     #[test]
+    fn system_values_need_32_byte_digests() {
+        let key = "aa".repeat(32);
+        let hash = "BB".repeat(32);
+        let v = system_values_from(&key, &hash, "green", "locked").unwrap();
+        assert_eq!(v.vb_hash, "bb".repeat(32));
+        assert_eq!(v.vb_key, key);
+        assert!(v.device_locked);
+        assert_eq!(v.state, 0);
+        assert!(system_values_from("aa", &hash, "green", "locked").is_none());
+        assert!(system_values_from(&key, "zz", "green", "locked").is_none());
+    }
+
+    #[test]
+    fn system_values_map_boot_states() {
+        let key = "aa".repeat(32);
+        let hash = "bb".repeat(32);
+        for (name, want) in [("green", 0u8), ("yellow", 1), ("orange", 2), ("red", 3)] {
+            let v = system_values_from(&key, &hash, name, "unlocked").unwrap();
+            assert_eq!(v.state, want, "{name}");
+            assert!(!v.device_locked, "{name}");
+        }
+        // 未知状态按 Verified 处理，不能因为 oem 私有值就报错。
+        assert_eq!(system_values_from(&key, &hash, "weird", "locked").unwrap().state, 0);
+    }
+
+    #[test]
     fn text_roundtrip_fields() {
         let values = RotValues {
             vb_key: "aa".repeat(32),
@@ -169,7 +264,7 @@ mod tests {
             vendor_patch: None,
             boot_patch: None,
         };
-        let text = values.to_text(1234);
+        let text = values.to_text(MODE_KEYBOX, 1234);
         assert!(text.contains("source=keybox"));
         assert!(text.contains("device_locked=1"));
         assert!(text.contains("os_patch=202611"));

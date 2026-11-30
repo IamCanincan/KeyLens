@@ -4,6 +4,18 @@
 
 ### 5.0.0 - 2026-11-28
 
+#### 2026-11-30 沙箱进程归类与证词 ROT 来源
+
+- `IsTarget()` 不再把 isolated 进程（appId 90000–99999）一律当目标：先读
+  `/proc/<pid>/cmdline` 取包名前缀，再 `stat("/data/data/<包名>")` 反查宿主 uid 判定；
+  解析失败仍 fail-open（DroidGuard 安全网）。SDK sandbox / PCC 的算术映射不变。
+- 新命令 `boot-source`：证词 RootOfTrust 的来源三选一 —— `keybox`（默认，用生效箱子的
+  attestation 扩展，没有就回落 seed）、`system`（本机真实 `ro.boot.vbmeta.*`）、
+  `seed`（强制种子派生）。写 `/data/misc/keystore/.kl-boot-source` 并立即刷新 `.kl-rot`，
+  重启 keystore2 生效。真机已验证：system 档的 vbmeta 摘要逐字节出现在证词叶证书 DER 里
+  （`keylens-km-selftest` 加 `KL_SELFTEST_ROT` 交叉核对，输出 `rot_hash_in_cert=yes`）。
+- 命令数 56 → 57。
+
 #### 2026-11-30 认证绑定密钥的 authToken 策略（strict / relaxed）
 
 - 新命令 `auth-token`：读/写 `/data/misc/keystore/.kl-auth-mode`（`keystore:keystore` 0600）。
