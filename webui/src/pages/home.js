@@ -58,18 +58,17 @@ function onboarding(status, doctor, ctx) {
       tab: 'targets',
       label: '去选',
     },
-    {
-      title: '跑一次体检',
-      done: !!doctor && doctor.bad === 0,
-      desc: !doctor
-        ? '还没跑过，看看有没有异常'
-        : doctor.bad
-          ? doctor.bad + ' 项异常需要处理'
-          : '没有异常' + (doctor.warn ? '，' + doctor.warn + ' 项留意' : ''),
-      tab: 'more/doctor',
-      label: '去体检',
-    },
   ];
+  // 体检不占步骤：平时由首页自动查，只有真出问题时才冒一行出来。
+  if (doctor && doctor.bad > 0) {
+    steps.push({
+      title: '体检发现 ' + doctor.bad + ' 项异常',
+      done: false,
+      desc: '点开看是哪一项，按提示处理',
+      tab: 'more/doctor',
+      label: '去看看',
+    });
+  }
   const left = steps.filter((s2) => !s2.done).length;
   if (!simple() && !left) return null;
 
@@ -85,7 +84,7 @@ function onboarding(status, doctor, ctx) {
     line.appendChild(btn(s2.label, { variant: s2.done ? 'text' : 'tonal', onClick: () => ctx.go(s2.tab) }));
     box.appendChild(line);
   }
-  return section(simple() ? '三步上手' + (left ? '（还剩 ' + left + ' 步）' : '') : '还没做完的', box);
+  return section(simple() ? (left ? '开始用（还剩 ' + left + ' 步）' : '都设置好了') : '还没做完的', box);
 }
 
 function metrics(status, doctor) {

@@ -6,13 +6,13 @@ import { load, write } from '../api.js';
 import * as theme from '../theme.js';
 import { simple, setSimple } from '../mode.js';
 import {
-  el, card, section, row, badge, btn, icon, iconBtn, toast, field, switchRow,
+  el, card, section, row, badge, btn, icon, iconBtn, toast, field, switchRow, disclosure,
   fmtBytes, fmtTime, empty, pageHead, spinner, confirmDialog,
 } from '../ui.js';
 
 /* simple: false 的入口只在完整模式出现（备份、设置这种一年动一次的）。 */
 const ENTRIES = [
-  { sub: 'doctor', label: '体检', desc: '23 项自检，看异常与建议', icon: 'check', simple: true },
+  { sub: 'doctor', label: '体检', desc: '出问题时再看；平时首页会自动查', icon: 'check', simple: false },
   { sub: 'logs', label: '日志', desc: '模块运行日志', icon: 'logs', simple: true },
   { sub: 'update', label: '更新', desc: '检查渠道与安装新版本', icon: 'update', simple: true },
   { sub: 'about', label: '关于', desc: '版本、路径、契约', icon: 'info', simple: true },
@@ -45,7 +45,7 @@ async function doctorPage(ctx) {
   page.appendChild(sum);
 
   const box = card('kl-card-pad kl-check-list');
-  for (const r of dr.data.rows || []) {
+  const lineOf = (r) => {
     const line = el('div', 'kl-check kl-check-' + r.status);
     line.appendChild(badge(r.status));
     const t = el('div', 'kl-check-text');
@@ -53,9 +53,29 @@ async function doctorPage(ctx) {
     t.appendChild(el('span', 'kl-check-detail', r.detail));
     if (r.hint && r.status !== 'ok') t.appendChild(el('span', 'kl-check-hint', r.hint));
     line.appendChild(t);
-    box.appendChild(line);
+    return line;
+  };
+  // 默认只列要处理的：平时这一页应该是空的或只有一两条留意项。
+  const rows = dr.data.rows || [];
+  const bad = rows.filter((r) => r.status === 'bad');
+  const warn = rows.filter((r) => r.status === 'warn');
+  if (bad.length) {
+    for (const r of bad) box.appendChild(lineOf(r));
+    page.appendChild(section('需要处理 · ' + bad.length, box));
   }
-  page.appendChild(section('逐项', box));
+  if (warn.length) {
+    const wbox = card('kl-card-pad kl-check-list');
+    for (const r of warn) wbox.appendChild(lineOf(r));
+    page.appendChild(section('可以留意 · ' + warn.length, wbox));
+  }
+  if (!bad.length && !warn.length) {
+    page.appendChild(section('没有需要处理的项', card('kl-card-pad', el('p', 'kl-hint', rows.length + ' 项都正常。真出问题时再回来这里看。'))));
+  }
+  if (rows.length) {
+    const all = card('kl-card-pad kl-check-list');
+    for (const r of rows) all.appendChild(lineOf(r));
+    page.appendChild(disclosure('全部 ' + rows.length + ' 项明细', () => all, { hint: '排障或报问题时看' }));
+  }
 
   if (au.data) {
     const a = card('kl-card-pad');

@@ -982,10 +982,12 @@ page.appendChild(disclosure('高级：作用域、签名范围、自动更新', 
 一屏排开，第一次打开的人不知道先点哪里。这一节改的不是功能，是**默认可见面**：
 
 - 新用户默认进「简单模式」：底栏只有 `首页 / 名单 / 证据 / 更多` 四页，
-  首页顶部是一张「三步上手」（放 keybox → 选应用 → 跑体检），每步带完成标记。
-- 「更多」页顶部有「完整模式」开关；打开后身份页回到底栏，备份与设置也重新出现。
+  首页顶部是一张「开始用」清单（放 keybox → 选应用），每步带完成标记；
+  体检不是一步——首页本来就在自动查，只有真出异常时才多冒一行「体检发现 N 项异常」。
+- 「更多」页顶部有「完整模式」开关；打开后身份页回到底栏，体检、备份与设置也重新出现。
 - 页面内部再按模式收一层：简单模式下「证据」页隐藏按应用 keybox、启动度量、
   出证记录，只留当前链状态、keybox 池与三个主按钮；首页隐藏启动度量卡片。
+- 体检页默认只列「需要处理」「可以留意」两类；全部明细折进一个折叠，平时那一页是空的。
 
 什么也没删：`identity`、`backups`、`settings` 这些命令和页面都还在，只是默认不露。
 被藏起来的页仍然可以路由（首页的「去导入」「去选」按钮就能跳进去），只是底栏不显示。
@@ -998,7 +1000,8 @@ page.appendChild(disclosure('高级：作用域、签名范围、自动更新', 
 | `webui/src/app.js` | `TABS` 每项加 `simple` 标记；`navTabs()` 过滤；`buildShell()` 只按 `navTabs()` 建底栏；新增 `rebuild()`；`boot()` 监听 `kl-mode` 事件 |
 | `webui/src/pages/more.js` | 顶部「显示 → 完整模式」开关（`switchRow`）；`ENTRIES` 里备份/设置标 `simple: false`，简单模式跳过 |
 | `webui/src/pages/evidence.js` | 按应用 keybox / 启动度量 / 出证记录三段包在 `if (!simple())` 里 |
-| `webui/src/pages/home.js` | `nextSteps()` 换成 `onboarding()`：固定三步、带 `✓` 完成态与跳转；简单模式常驻，完整模式只在没做完时出现；启动度量卡片也只在完整模式显示 |
+| `webui/src/pages/home.js` | `nextSteps()` 换成 `onboarding()`：两步（放 keybox、选应用）带 `✓` 完成态与跳转；`doctor.bad > 0` 时才多一行「体检发现 N 项异常」；简单模式常驻，完整模式只在没做完时出现；启动度量卡片也只在完整模式显示 |
+| `webui/src/pages/more.js` | 体检页只列 `bad` / `warn` 两类，全部明细放进 `disclosure()`；体检入口标 `simple: false`，简单模式不出现（排障时从首页那行或完整模式进） |
 | `webui/src/style.css` | `.kl-step` / `.kl-step-no` / `.kl-step-done` |
 
 `mode.js` 用 `globalThis` 取 `localStorage` 与事件目标，`ui-render.mjs` 在没有存储的
@@ -1006,7 +1009,9 @@ page.appendChild(disclosure('高级：作用域、签名范围、自动更新', 
 
 ### 21.3 验证
 
-- `node tools/ui-render.mjs` → 35 项通过（含 `demo · 首页渲染`、`page more/settings`）；
+- `node tools/ui-render.mjs` → 41 项通过（新增 7 项：简单模式底栏 4 项、首页有上手清单、
+  更多不含备份/体检入口、完整模式底栏 5 项、备份入口回来、切回简单模式、体检明细折叠可展开）；
+  `app.js` 为此导出 `refreshShell()`，给没有 window 事件的环境直接调；
 - `node tools/webui-build.mjs` → `module/webroot/index.html` 116132 字节；
 - `node tools/doc-check.mjs` → 146 处引用通过；
 - `cargo test --offline`（core）→ 94 passed；
@@ -1015,6 +1020,18 @@ page.appendChild(disclosure('高级：作用域、签名范围、自动更新', 
 
 ### 21.4 没做的
 
-- 没有做「首次启动引导页」（现在靠首页那张三步卡，点到哪步算哪步）；
+- 没有做「首次启动引导页」（现在靠首页那张两步卡，点到哪步算哪步）；
 - 简单模式下仍然保留「证据」页的 keybox 池列表——它是换箱的唯一入口，收起来反而不好找；
 - 语言/字号这类可访问性设置没跟着模式走（设置页在完整模式里）。
+
+### 21.5 体检为什么还留着
+
+用户问过「体检这种真的有必要做吗」——按功能定位它**不是功能**，是排障工具，
+所以处理方式是「降低存在感」而不是加码：
+
+- 它不要求用户做：首页每次加载都会自动跑一遍，只把 `bad` 的结论转成一行提示；
+- 界面默认只列要处理的：`bad` / `warn` 各一段，23 项全表折进「全部 N 项明细」；
+- 简单模式的「更多」里不放它：只有真出问题时，首页那行或完整模式才通向这一页；
+- 核心里的 `doctor` 命令保留：`tools/verify-device.ps1`、`boot late` 的日志和真机排障都靠它，
+  删掉是把支援能力也一起删了。
+

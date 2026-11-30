@@ -120,8 +120,8 @@ const CASES = [
   ['targets', ['第三方', '自动同步', '个包']],
   ['identity', ['指纹', '指纹伪装', '属性伪装']],
   ['evidence', ['keybox', '启用', '保存新 keybox']],
-  ['more', ['体检', '日志', '更新', '关于']],
-  ['more/doctor', ['keystore2', 'keybox链']],
+  ['more', ['日志', '更新', '关于']],
+  ['more/doctor', ['需要处理', '可以留意']],
   ['more/backups', ['备份']],
   ['more/logs', ['boot late']],
   ['more/settings', ['主题', '属性伪装']],
@@ -189,10 +189,11 @@ const entryLabels = () => globalThis.document.querySelectorAll('.kl-entry-label'
   await app.show('home');
   await tick(20);
   check('简单模式 · 底栏 4 项', navItems().length === 4, navItems().length + ' 项');
-  check('简单模式 · 首页有三步上手', viewText().includes('三步上手'), viewText().slice(0, 30));
+  check('简单模式 · 首页有上手清单', viewText().includes('开始用'), viewText().slice(0, 30));
   await app.show('more');
   await tick(20);
   check('简单模式 · 更多不含备份入口', !entryLabels().includes('备份'), entryLabels().join('/'));
+  check('简单模式 · 更多不含体检入口', !entryLabels().includes('体检'), entryLabels().join('/'));
 
   mode.setSimple(false);
   app.refreshShell();
@@ -208,6 +209,19 @@ const entryLabels = () => globalThis.document.querySelectorAll('.kl-entry-label'
   check('切回简单模式 · 底栏 4 项', navItems().length === 4, navItems().length + ' 项');
 }
 
+/* 体检明细默认折叠：点开后才逐项列出 */
+await app.show('more/doctor');
+await tick(20);
+{
+  const head = globalThis.document.querySelectorAll('.kl-fold-head')[0];
+  check('体检 · 有明细折叠', !!head);
+  if (head) {
+    head.click();
+    const ok = await until(() => viewText().includes('keystore2'), 2000);
+    check('体检 · 折叠里逐项', ok, viewText().slice(0, 30));
+  }
+}
+
 /* 演示模式：摘掉 transport，页面应仍能渲染（离线截图用） */
 api.setTransport(null);
 api.invalidate();
@@ -216,7 +230,7 @@ await tick(20);
 check('demo · 首页渲染', viewText().includes('运行中'), viewText().length + ' 字');
 await app.show('more/doctor');
 await tick(20);
-check('demo · 体检渲染', viewText().includes('定时管家'));
+check('demo · 体检渲染', viewText().includes('没有需要处理的项') || viewText().includes('可以留意'));
 
 /* ---------- 汇总 ---------- */
 
