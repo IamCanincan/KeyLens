@@ -108,6 +108,8 @@ PY
 
 echo "== 界面自检"
 "$NODE" tools/webui-build.mjs --check || { echo "build: WebUI 产物不是最新（跑 node tools/webui-build.mjs）" >&2; exit 1; }
+# 类名覆盖：JS 里用到的 kl-* 都得在 style.css 里有规则（重写样式的护栏，纯静态检查）。
+"$NODE" tools/ui-style-check.mjs || { echo "build: 界面上有类名没有对应样式" >&2; exit 1; }
 if [ -d tests/fixtures/corejson ]; then
     "$NODE" tools/ui-render.mjs || { echo "build: 界面渲染自检失败" >&2; exit 1; }
     # 用随包的那份单文件页面跑一遍：既验「脚本能启动」，也验两种管理器通道形态

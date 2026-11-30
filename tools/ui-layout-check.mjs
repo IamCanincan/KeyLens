@@ -1,0 +1,317 @@
+/* 布局体检：用无头浏览器把打包后的页面真的排版一遍，量出几何与对比度。
+ *
+ * 起因：重做界面时只能靠肉眼，而 UI 渲染自检（tools/ui-render.mjs）跑在假 DOM 上，
+ * 量不到「有没有横向滚动」「导航有没有挡住内容」「字是不是太小」。
+ *
+ * 做法：Brave/Chrome 以 --headless=new + --remote-debugging-port 起一个临时实例，
+ * 用 CDP（Chrome DevTools Protocol，走 WebSocket，Node 22+ 自带客户端）逐页量：
+ *   · 横向溢出     documentElement.scrollWidth > innerWidth + 1
+ *   · 导航可见     药丸导航矩形在视口内、且不压住页面最后一行
+ *   · 点击目标     .kl-nav-item / .kl-icon-btn / .kl-btn 的高度 >= 40
+ *   · 字号         正文最小 11px（11 岁以下在手机上几乎读不清）
+ *   · 对比度       .kl-row-label / .kl-page-sub / .kl-hero-title 对背景 >= 4.5
+ * 顺便输出每页截图到 build/shots/（给用户看，模型自己看不了图）。
+ *
+ * 用法：node tools/ui-layout-check.mjs [--browser <exe>] [--shot]
+ * 退出码：0 通过；1 有不达标项（打印明细）。
+ */
+
+import { spawn } from 'node:child_process';
+import { existsSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { join, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { tmpdir } from 'node:os';
+
+const root = join(dirname(fileURLToPath(import.meta.url)), '..');
+const page = 'file:///' + join(root, 'module', 'webroot', 'index.html').replace(/\\/g, '/');
+
+const argv = process.argv.slice(2);
+const flag = (name) => argv.includes('--' + name);
+const opt = (name, fallback) => {
+  const i = argv.indexOf('--' + name);
+  return i >= 0 && argv[i + 1] ? argv[i + 1] : fallback;
+};
+
+const CANDIDATES = [
+  opt('browser', ''),
+  'C:/Program Files/BraveSoftware/Brave-Browser/Application/brave.exe',
+  'C:/Program Files/Google/Chrome/Application/chrome.exe',
+  'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
+  '/usr/bin/chromium',
+  '/usr/bin/google-chrome',
+].filter(Boolean);
+
+const browser = CANDIDATES.find((p) => existsSync(p));
+if (!browser) {
+  console.error('ui-layout-check: 找不到浏览器（用 --browser 指定 Brave/Chrome/Edge 的路径）');
+  process.exit(2);
+}
+
+const ROUTES = ['home', 'targets', 'identity', 'evidence', 'more', 'more/doctor'];
+const WIDTH = Number(opt('width', '412'));
+const HEIGHT = Number(opt('height', '915'));
+const DARK = flag('dark');
+const PORT = 9300 + Math.floor(Math.random() * 400);
+const profile = join(tmpdir(), 'kl-layout-' + process.pid);
+
+const child = spawn(browser, [
+  '--headless=new',
+  '--disable-gpu',
+  '--hide-scrollbars',
+  '--no-first-run',
+  '--no-default-browser-check',
+  '--disable-extensions',
+  '--force-device-scale-factor=2',
+  '--window-size=412,915',
+  '--user-data-dir=' + profile,
+  '--remote-debugging-port=' + PORT,
+  'about:blank',
+], { stdio: 'ignore' });
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+async function targets() {
+  for (let i = 0; i < 80; i += 1) {
+    try {
+      const r = await fetch(`http://127.0.0.1:${PORT}/json/list`);
+      const list = await r.json();
+      const t = list.find((x) => x.type === 'page' && x.webSocketDebuggerUrl);
+      if (t) return t;
+    } catch {
+      /* 还没起好 */
+    }
+    await sleep(100);
+  }
+  throw new Error('浏览器 8 秒内没有进入可调试状态');
+}
+
+/* 极简 CDP 客户端：发 id/收 id，事件丢掉。 */
+function cdp(ws) {
+  let seq = 0;
+  const pending = new Map();
+  ws.addEventListener('message', (ev) => {
+    let msg;
+    try {
+      msg = JSON.parse(typeof ev.data === 'string' ? ev.data : '');
+    } catch {
+      return;
+    }
+    if (msg.id && pending.has(msg.id)) {
+      const { resolve, reject } = pending.get(msg.id);
+      pending.delete(msg.id);
+      if (msg.error) reject(new Error(msg.error.message));
+      else resolve(msg.result);
+    }
+  });
+  return (method, params = {}) =>
+    new Promise((resolve, reject) => {
+      const id = ++seq;
+      pending.set(id, { resolve, reject });
+      ws.send(JSON.stringify({ id, method, params }));
+      setTimeout(() => {
+        if (pending.has(id)) {
+          pending.delete(id);
+          reject(new Error(method + ' 超时'));
+        }
+      }, 15000);
+    });
+}
+
+/* 在页面里量一遍：返回所有不达标项和原始数字。 */
+const MEASURE = `(() => {
+  const out = { bad: [], info: {} };
+  const vw = window.innerWidth;
+  const vh = window.innerHeight;
+  out.info.viewport = [vw, vh];
+  out.info.scrollWidth = document.documentElement.scrollWidth;
+  out.info.bg = getComputedStyle(document.body).backgroundColor;
+  out.info.dark = window.matchMedia('(prefers-color-scheme: dark)').matches;
+  out.info.themeAttr = document.documentElement.getAttribute('data-theme') || '(none)';
+
+  // 横向溢出：只允许 1px 的取整误差
+  if (document.documentElement.scrollWidth > vw + 1) {
+    const wide = [...document.querySelectorAll('body *')]
+      .filter((n) => n.getBoundingClientRect().right > vw + 1)
+      .slice(0, 3)
+      .map((n) => n.className || n.tagName);
+    out.bad.push('横向溢出 scrollWidth=' + document.documentElement.scrollWidth + ' > ' + vw + '（' + wide.join(' / ') + '）');
+  }
+
+  // 导航：必须在视口里，且底部不越过视口
+  const nav = document.querySelector('.kl-nav');
+  if (!nav) out.bad.push('找不到 .kl-nav');
+  else {
+    const r = nav.getBoundingClientRect();
+    out.info.nav = [Math.round(r.top), Math.round(r.bottom)];
+    if (r.left < -1 || r.right > vw + 1) out.bad.push('导航超出左右边界');
+    if (r.bottom > vh + 1) out.bad.push('导航被挤出视口底部');
+    if (r.width < 200) out.bad.push('导航宽度异常 ' + Math.round(r.width));
+  }
+
+  const tooSmall = [];
+  const minTap = 40;
+  /* 紧凑按钮（.kl-btn-compact）按 MD3 的 32dp 小按钮算，其余按 40dp 起。 */
+  const targets = [
+    ['.kl-nav-item', 44],
+    ['.kl-icon-btn', 40],
+    ['.kl-btn', 40],
+    ['.kl-btn-compact', 32],
+  ];
+  for (const [sel, min] of targets) {
+    for (const n of document.querySelectorAll(sel)) {
+      if (sel === '.kl-btn' && n.classList.contains('kl-btn-compact')) continue;
+      const r = n.getBoundingClientRect();
+      if (!r.height) continue; // 隐藏的
+      if (r.height < min - 0.5) tooSmall.push(sel + ' ' + Math.round(r.height) + 'px');
+    }
+  }
+  if (tooSmall.length) out.bad.push('点击目标偏小：' + tooSmall.slice(0, 4).join(', '));
+
+  // 字号：所有可见文字里最小的
+  let minFont = 99;
+  let minFontText = '';
+  for (const n of document.querySelectorAll('body *')) {
+    if (!n.childNodes.length) continue;
+    const hasText = [...n.childNodes].some((c) => c.nodeType === 3 && c.textContent.trim().length > 1);
+    if (!hasText) continue;
+    const r = n.getBoundingClientRect();
+    if (!r.height) continue;
+    const fs = parseFloat(getComputedStyle(n).fontSize);
+    if (fs < minFont) {
+      minFont = fs;
+      minFontText = n.textContent.trim().slice(0, 16);
+    }
+  }
+  out.info.minFont = minFont;
+  if (minFont < 11) out.bad.push('字号 ' + minFont + 'px 过小（' + minFontText + '）');
+
+  // 对比度：取样几个典型文字，和它自己的背景算 WCAG 对比
+  const parse = (c) => {
+    const m = c.match(/rgba?\\(([^)]+)\\)/);
+    if (!m) return null;
+    const p = m[1].split(',').map((x) => parseFloat(x.trim()));
+    return { r: p[0], g: p[1], b: p[2], a: p.length > 3 ? p[3] : 1 };
+  };
+  const lum = (c) => {
+    const f = (v) => {
+      const x = v / 255;
+      return x <= 0.03928 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4);
+    };
+    return 0.2126 * f(c.r) + 0.7152 * f(c.g) + 0.0722 * f(c.b);
+  };
+  const bgOf = (n) => {
+    let cur = n;
+    while (cur) {
+      const c = parse(getComputedStyle(cur).backgroundColor);
+      if (c && c.a > 0.5) return c;
+      cur = cur.parentElement;
+    }
+    return { r: 255, g: 255, b: 255, a: 1 };
+  };
+  const contrast = (fg, bg) => {
+    const a = lum(fg) + 0.05;
+    const b = lum(bg) + 0.05;
+    return a > b ? a / b : b / a;
+  };
+  const samples = ['.kl-row-label', '.kl-page-sub', '.kl-hero-title', '.kl-section-title', '.kl-entry-desc'];
+  const low = [];
+  const ratios = {};
+  for (const sel of samples) {
+    const n = document.querySelector(sel);
+    if (!n) continue;
+    const r = n.getBoundingClientRect();
+    if (!r.height) continue;
+    const fg = parse(getComputedStyle(n).color);
+    if (!fg) continue;
+    const ratio = contrast(fg, bgOf(n));
+    ratios[sel] = Math.round(ratio * 100) / 100;
+    if (ratio < 4.5) low.push(sel + ' ' + ratios[sel]);
+  }
+  out.info.contrast = ratios;
+  if (low.length) out.bad.push('对比度不足 4.5：' + low.join(', '));
+
+  // 导航有没有压住内容：页面最后一行（.kl-foot 或最后一个卡片）不应被导航盖住
+  const last = document.querySelector('.kl-page > *:last-child');
+  if (last && nav) {
+    const lr = last.getBoundingClientRect();
+    const nr = nav.getBoundingClientRect();
+    if (lr.bottom > nr.top && lr.top < nr.bottom) {
+      // 只有「滚到底仍然重叠」才算问题：可用可滚动余量判断
+      const room = document.documentElement.scrollHeight - (window.scrollY + window.innerHeight);
+      if (room < 4) out.bad.push('滚到底后最后一行仍被导航遮挡');
+    }
+  }
+  return JSON.stringify(out);
+})()`;
+
+function shoot(name, result) {
+  const dir = join(root, 'build', 'shots');
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, name + '.png'), Buffer.from(result.data, 'base64'));
+}
+
+try {
+  const t = await targets();
+  const ws = new WebSocket(t.webSocketDebuggerUrl);
+  await new Promise((resolve, reject) => {
+    ws.addEventListener('open', resolve);
+    ws.addEventListener('error', () => reject(new Error('连不上调试端口')));
+  });
+  const send = cdp(ws);
+  await send('Page.enable');
+  await send('Runtime.enable');
+  await send('Emulation.setDeviceMetricsOverride', {
+    width: WIDTH, height: HEIGHT, deviceScaleFactor: 2, mobile: true,
+  });
+  await send('Emulation.setEmulatedMedia', {
+    features: [{ name: 'prefers-color-scheme', value: DARK ? 'dark' : 'light' }],
+  });
+  await send('Page.navigate', { url: page });
+  await sleep(600);
+
+  let failures = 0;
+  let checked = 0;
+  for (const route of ROUTES) {
+    await send('Runtime.evaluate', {
+      expression: `location.hash = '#/${route}';`,
+    });
+    await sleep(900);
+    const res = await send('Runtime.evaluate', { expression: MEASURE, returnByValue: true });
+    const data = JSON.parse(res.result.value);
+    checked += 1;
+    const tag = route.padEnd(12);
+    if (data.bad.length) {
+      failures += data.bad.length;
+      console.log(`FAIL ${tag} ${data.bad.join('；')}`);
+    } else {
+      console.log(`ok   ${tag} 宽 ${data.info.scrollWidth} · 背景 ${data.info.bg} · 深色 ${data.info.dark}/${data.info.themeAttr} · 导航 ${data.info.nav.join('-')} · 最小字 ${data.info.minFont}px · 对比 ${JSON.stringify(data.info.contrast)}`);
+    }
+    if (flag('shot')) {
+      const shot = await send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false });
+      shoot(route.replace('/', '-') + (DARK ? '-dark' : '') + (WIDTH === 412 ? '' : '-' + WIDTH), shot);
+    }
+  }
+
+  ws.close();
+  if (failures) {
+    console.error(`\n布局体检：${checked} 页里有 ${failures} 项不达标`);
+    process.exitCode = 1;
+  } else {
+    console.log(`\n布局体检通过（${checked} 页）`);
+  }
+} catch (e) {
+  console.error('ui-layout-check: ' + (e && e.message ? e.message : e));
+  process.exitCode = 1;
+} finally {
+  try {
+    child.kill('SIGKILL');
+  } catch {
+    /* ignore */
+  }
+  await sleep(150);
+  try {
+    rmSync(profile, { recursive: true, force: true });
+  } catch {
+    /* 浏览器可能还占着目录，交给系统清理 */
+  }
+}

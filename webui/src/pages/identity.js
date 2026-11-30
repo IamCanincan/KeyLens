@@ -125,7 +125,7 @@ export async function render(ctx) {
   if (!draft.loaded) seedDraft(id.data);
 
   const page = el('div', 'kl-page');
-  page.appendChild(pageHead('身份伪装', '出证时写进证词的设备信息', [
+  page.appendChild(pageHead('', '出证时写进证词的设备信息', [
     iconBtn('back', { label: '返回', onClick: () => ctx.go('more') }),
     iconBtn('refresh', { label: '重读', onClick: ctx.refresh }),
   ]));

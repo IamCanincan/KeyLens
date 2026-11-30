@@ -2,6 +2,24 @@
 
 ---
 
+#### 2026-11-30 界面重做：MD3 Expressive，风格照 Opticon
+
+界面不再只换配色：外壳、组件、页面结构一起重做，参照 `Opticon`（Compose 的
+`MaterialExpressiveTheme`）的设计语言——樱粉 + 墨色板、28dp 圆角卡片配 1dp `outlineVariant`
+描边、悬浮药丸导航（向下滚整颗收起）、粘性大标题（滚动后压缩并补分隔线）、分组行
+（首行上圆角 / 末行下圆角）、按钮四态、反色 toast。
+
+- **壳**：`app.js` 的顶栏显示当前页名（子页显示「体检/日志/设置/关于」），滚动状态由
+  `attachScroll()` 驱动；底栏改成悬浮药丸，active 用 `primary-container` 光圈，按下缩放 0.96。
+- **组件**：`ui.js` 新增 `hero()` / `tile()` / `menuRow()` / `groupRows()`；`pageHead()` 的标题
+  可留空（页名交给顶栏），避免大标题重复。首页改成「结论 hero（三绿结论 + 状态 chips）→
+  上手两步 → 关键指标 → 三绿就绪 → 快捷操作 → 需要留意 → 入口」。
+- **新护栏**：`tools/ui-style-check.mjs`（JS 里每个 `kl-*` 类在 `style.css` 里都要有规则，
+  已挂进 `tools/build.sh`）；`tools/ui-layout-check.mjs`（无头浏览器 + CDP 真排版：横向溢出、
+  导航位置、点击目标 40/44px、最小字号 11px、WCAG 对比度 ≥4.5，`--shot/--dark/--width`）。
+- 验证：`ui-render` 40 项、`webui-boot-check` 3 种通道形态、`ui-style-check` 166 类全覆盖、
+  `ui-layout-check` 412/360/320 三档浅深各 6 页全部通过。
+
 #### 2026-11-30 命令面第二轮收口 47 → 31：按参照方案删掉诊断与便利功能
 
 对齐 [AlwaysStrong](https://gitlab.com/Evokerr/AlwaysStrong)（一个 Action 按钮 + 一页 Advanced）

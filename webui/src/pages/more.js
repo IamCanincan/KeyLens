@@ -6,7 +6,7 @@ import { load, write } from '../api.js';
 import * as theme from '../theme.js';
 import {
   el, card, section, row, badge, btn, icon, iconBtn, toast, field, disclosure,
-  empty, pageHead, spinner, confirmDialog,
+  empty, pageHead, spinner, confirmDialog, menuRow, groupRows,
 } from '../ui.js';
 
 /* 入口按「多久动一次」排：身份与日志是常看的，备份/设置一年动一次放后面。
@@ -213,22 +213,13 @@ export async function render(ctx) {
     }
   }
   const page = el('div', 'kl-page');
-  page.appendChild(pageHead('更多', '身份、体检与运行设置'));
-  const list = card('kl-card-pad kl-entries');
-  for (const e of ENTRIES) {
-    const item = el('button', 'kl-entry');
-    item.type = 'button';
-    const ic = el('span', 'kl-entry-icon');
-    ic.appendChild(icon(e.icon));
-    item.appendChild(ic);
-    const t = el('div', 'kl-entry-text');
-    t.appendChild(el('span', 'kl-entry-label', e.label));
-    t.appendChild(el('span', 'kl-entry-desc', e.desc));
-    item.appendChild(t);
-    item.appendChild(icon('chevron'));
-    item.addEventListener('click', () => ctx.go(e.go || 'more/' + e.sub));
-    list.appendChild(item);
-  }
-  page.appendChild(list);
+  page.appendChild(pageHead('', '身份、体检与运行设置'));
+  const rows = ENTRIES.map((e) => menuRow({
+    icon: e.icon,
+    label: e.label,
+    desc: e.desc,
+    onClick: () => ctx.go(e.go || 'more/' + e.sub),
+  }));
+  page.appendChild(groupRows(rows));
   return page;
 }

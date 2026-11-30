@@ -27,7 +27,7 @@ module/            运行时（唯一一棵树，就是刷进去的东西）
   lib/ zygisk/ webroot/
 core/              Rust 核心源码（零依赖、musl 静态）
 native/            注入器、参考 KeyMint TA（keylens-km）、身份模块
-webui/             界面源码（原生 JS + MD3，esbuild 打成单文件 webroot/index.html）
+webui/             界面源码（原生 JS + MD3 Expressive，esbuild 打成单文件 webroot/index.html）
 schema/paths.json  所有路径与状态键的唯一源（生成 Rust 常量与 C 头）
 tools/build.sh     唯一构建入口（WSL）
 ```
@@ -112,7 +112,7 @@ powershell -File tools/three-green.ps1 -NoUnlock -TapRequest
 轮询 `uiautomator dump` 直到 `MEETS_BASIC/DEVICE/STRONG_INTEGRITY` 三行都出现，
 把 UI 树存到 `dist/three-green.xml` 作为证据。设备没有解锁时它只会失败退出，不会瞎点。
 
-产物在 `dist/`：`module/`（解包后的树）、`KeyLens-vX.Y.Z.zip`、`sha256sum.txt`、`update.candidate.json`。构建末尾会跑结构校验、AArch64 ELF 断言、`webui-build --check`、`ui-render`（40 项页面渲染）、`check-revoke.sh`（吊销隔离）、`check-robust.sh`（坏输入下不许 panic）、`check-km-tests.sh`（TA 单测交叉编译）。core 自己的单测里还包含界面契约对拍：界面 `load()`/`write()` 用的每个命令都必须在注册表里，`api.js` 的 `API_EXPECTED` 必须等于 `contract.api`。
+产物在 `dist/`：`module/`（解包后的树）、`KeyLens-vX.Y.Z.zip`、`sha256sum.txt`、`update.candidate.json`。构建末尾会跑结构校验、AArch64 ELF 断言、`webui-build --check`、`ui-style-check`（JS 用到的类名都有样式）、`ui-render`（40 项页面渲染）、`check-revoke.sh`（吊销隔离）、`check-robust.sh`（坏输入下不许 panic）、`check-km-tests.sh`（TA 单测交叉编译）。本机若装了 Chrome 系浏览器，可以再跑 `node tools/ui-layout-check.mjs --shot --dark` 用无头浏览器真排版一遍（横向溢出、导航位置、点击目标、最小字号、对比度），截图落在 `build/shots/`。
 
 原生层只有两处无法在纯 CI 里复现：`keylens-watch` 需要真机的 `libbinder_ndk.so`（NDK 的 stub 不导出 `AServiceManager_registerForServiceNotifications`），`keylens-km-selftest` 需要 aarch64 的 `libcrypto.so`。跑一次 `sh tools/pull-device-libs.sh` 把它们放进 `native/out/device-libs/` 后，`tools/build-native.sh` 会自动使用，缺任一份就明确跳过对应产物。
 

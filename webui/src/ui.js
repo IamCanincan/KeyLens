@@ -75,7 +75,7 @@ export function icon(name, opts = {}) {
 export function pageHead(title, subtitle, actions) {
   const head = el('header', 'kl-page-head');
   const l = el('div', 'kl-page-head-text');
-  l.appendChild(el('h1', 'kl-page-title', title));
+  if (title) l.appendChild(el('h1', 'kl-page-title', title));
   if (subtitle) l.appendChild(el('p', 'kl-page-sub', subtitle));
   head.appendChild(l);
   if (actions && actions.length) {
@@ -89,6 +89,60 @@ export function pageHead(title, subtitle, actions) {
 export function section(title, ...kids) {
   const box = el('section', 'kl-section');
   if (title) box.appendChild(el('h2', 'kl-section-title', title));
+  for (const k of kids.flat(3)) if (k) box.appendChild(k);
+  return box;
+}
+
+/** 图标砖：40px 容器色圆角方块，放一枚图标（Opticon 的 IconTile）。 */
+export function tile(name, opts = {}) {
+  const t = el('span', 'kl-entry-icon' + (opts.cls ? ' ' + opts.cls : ''));
+  t.appendChild(icon(name));
+  return t;
+}
+
+/**
+ * Hero 卡：首屏最重要的一张「状态块」。
+ * opts: { pill, icon, title, meta: [节点], version, tone: 'ok'|'bad'|'info' }
+ */
+export function hero(opts = {}) {
+  const box = el('div', 'kl-hero' + (opts.tone && opts.tone !== 'info' ? ' kl-hero-' + opts.tone : ''));
+  const top = el('div', 'kl-hero-top');
+  if (opts.pill) {
+    const pill = el('span', 'kl-hero-pill');
+    pill.appendChild(icon(opts.icon || (opts.tone === 'ok' ? 'check' : opts.tone === 'bad' ? 'bad' : 'info')));
+    pill.appendChild(el('span', null, opts.pill));
+    top.appendChild(pill);
+  }
+  if (opts.version) top.appendChild(el('span', 'kl-hero-version', opts.version));
+  box.appendChild(top);
+  if (opts.title) box.appendChild(el('h2', 'kl-hero-title', opts.title));
+  const meta = (opts.meta || []).filter(Boolean);
+  if (meta.length) {
+    const m = el('div', 'kl-inline');
+    meta.forEach((n) => m.appendChild(n));
+    box.appendChild(m);
+  }
+  return box;
+}
+
+/** 菜单行：图标砖 + 标题/说明 + 右侧箭头（Opticon 的 MenuRow）。 */
+export function menuRow(opts = {}) {
+  const item = el('button', 'kl-entry');
+  item.type = 'button';
+  if (opts.icon) item.appendChild(tile(opts.icon));
+  const t = el('div', 'kl-entry-text');
+  t.appendChild(el('span', 'kl-entry-label', opts.label));
+  if (opts.desc) t.appendChild(el('span', 'kl-entry-desc', opts.desc));
+  item.appendChild(t);
+  if (opts.trailing) item.appendChild(opts.trailing);
+  else item.appendChild(icon('chevron'));
+  if (opts.onClick) item.addEventListener('click', opts.onClick);
+  return item;
+}
+
+/** 分组行容器：首行上圆角、末行下圆角由 CSS 按 :first/:last 处理。 */
+export function groupRows(...kids) {
+  const box = el('div', 'kl-entries');
   for (const k of kids.flat(3)) if (k) box.appendChild(k);
   return box;
 }

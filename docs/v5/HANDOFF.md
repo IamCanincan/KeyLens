@@ -128,7 +128,9 @@ node tools/pi-play.mjs --wait 40                                             # �
 | `tools/host-tests.sh` | KeyMint 侧 host 单测，离线可跑（自动补 `hex` 替身，56 项） |
 | `tools/play-cert.py` | 从原版 base.apk 的签名块生成 `native/keylens-identity/play_cert.h` |
 | `tools/webui-build.mjs` | 界面打包成单文件，`--check` 供 CI 断言不过期 |
-| `tools/ui-render.mjs` | 35 项界面渲染自检（影子 DOM，无浏览器） |
+| `tools/ui-render.mjs` | 40 项界面渲染自检（假 DOM，无浏览器） |
+| `tools/ui-style-check.mjs` | JS 里出现的每个 `kl-*` 类都必须在 `style.css` 里有规则（挂在构建里） |
+| `tools/ui-layout-check.mjs` | 无头浏览器 + CDP 真排版：溢出/导航/点击目标/字号/对比度，`--shot --dark --width` |
 | `tools/gen.mjs` | schema → Rust / C 头生成，`--check` 校验 |
 
 ## 7. 踩过的坑（会浪费你半天的那种）
@@ -1169,4 +1171,64 @@ boot-source）、`keys`（换箱后重签旧链，换箱必需）。
 验证：`cargo test` 81 项（注册表断言 47 → 31）、`ui-render` 40 项、
 `webui-boot-check` 3 种通道形态、`doc-check` 通过、真机 `contract` 回 31 条、
 `verify-device.ps1` 26 项 fail=0。
+
+## 25. 界面重做：MD3 Expressive，风格照 Opticon（2026-11-30）
+
+上一版的界面是「MD3 基础色 + 青绿主色 + 顶部标题栏 + 等宽底栏」，能用但平；用户要求
+「完全重构 md3e 界面，风格参考 `D:\Github Repositories\Opticon`」。Opticon 是一个
+Compose 应用，用 `MaterialExpressiveTheme`，它的语言是：大圆角卡片（28dp）+ 1dp
+`outlineVariant` 描边、悬浮药丸导航（52dp 行高、6dp 内边距、滚动时收起）、分组行
+（首行上圆角/末行下圆角、组内 2dp 缝）、组标题用 primary 色、强调用色块而不是彩色描边。
+
+### 25.1 实现方式：手写 DOM，不用 md3e-web 自定义元素
+
+`tools/md3e-build/` 里确实装好了 `@materialwebunofficial/md3e-web`，但 `tools/ui-render.mjs`
+跑在 `tools/ui-dom.mjs` 这个**假 DOM** 上，注释里写明「没有 shadow DOM / 自定义元素依赖」：
+自定义元素在假 DOM 里不会 upgrade，shadow root 里的文字也读不到，40 项断言会集体失效。
+所以这一版是**照 Opticon 的令牌与形态手写 DOM 组件**（`webui/src/ui.js` 增加 `hero()`、
+`tile()`、`menuRow()`、`groupRows()`），样式仍是一份 `webui/src/style.css`，打包进单文件页面。
+
+### 25.2 令牌与组件
+
+- 色板：品牌换成 Opticon 的樱粉 + 墨（浅色 `primary #a23a60`、`surface #fff8f8`、
+  容器 `#fff1f3 → #f0e0e4`；深色 `primary #ffb1cb`、`surface #1a1114`、容器
+  `#221a1d → #3c3336`），另有 `success` / `warning` 两组容器色专给状态用。
+- 形状：`8 / 12 / 16 / 20 / 28` 五档，卡片默认 28；导航药丸 32。
+- 卡片：`surfaceContainerHigh` + `1px rgba(outlineVariant, .38)`，**不用阴影分层**；
+  深色下靠描边分辨边界。
+- 外壳：顶栏是粘性大标题（滚动 18px 后压扁成 17px 并补一条分隔线），底栏是悬浮药丸
+  （`64px` 高、`max 440px` 宽、`:active` 缩放 0.96、向下滚 72px 后整颗位移+缩放到 0.94 收起，
+  回到顶部再放出）。
+- 组件：`kl-card` / `kl-hero`（色块 + CSS 光晕，替代 Opticon 的大图标水印）/
+  `kl-entries` 分组行 / `kl-fold` 折叠 / `kl-stat` / `kl-step` / `kl-chip` / `kl-badge` /
+  按钮四态（filled/tonal/text/outline + compact 32px）/ `kl-switch` / `kl-sheet` /
+  `kl-toast`（反色页底提示，浮在导航之上）。
+- 页面：首页 = 结论 hero（运行状态 + 三绿 chips）→ 上手两步 → 关键指标 → 三绿就绪 →
+  快捷操作 → 需要留意 → 入口；其余四页沿用原有结构，只是换成新原语（`pageHead('', 副标题)`
+  交给顶栏显示页名，列表容器改用 `kl-entries` / `kl-kb-list`，不再「卡片套卡片」）。
+
+### 25.3 新增两道界面护栏
+
+- `tools/ui-style-check.mjs`：扫 `webui/src` 里出现的 `kl-*` 类，逐个对 `style.css` 的选择器，
+  JS 用了而 CSS 没有就**构建失败**（重写 700 行样式时最容易漏的就是这一类）。已挂进
+  `tools/build.sh` 的「界面自检」段。
+- `tools/ui-layout-check.mjs`：用无头 Brave（`--headless=new` + `--remote-debugging-port`）
+  真排版一遍，走 CDP 逐页量 —— 横向溢出、药丸导航是否在视口内/是否压住最后一行、
+  点击目标（导航 44 / 图标按钮 40 / 紧凑按钮 32）、最小字号 ≥11px、五个取样选择器的
+  WCAG 对比度 ≥4.5；`--shot` 会把每页截图写到 `build/shots/`，`--dark` 与 `--width` 可切
+  深色与窄屏。模型看不了图，所以图给用户看，达标与否靠这些数字。
+
+### 25.4 验证
+
+- `ui-render` 40 项通过（断言「身份页 · 从更多可进」从找标题改成找副标题，因为页名已交给顶栏）；
+  `webui-boot-check` 3 种通道形态通过；`ui-style-check` 166 个 JS 类全部有样式。
+- `ui-layout-check`：412×915、360×915、320×915 三档，浅色与深色各 6 页 —— 全部通过，
+  最窄 320px 无横向溢出，导航 827–891 落在视口内，最小字号 11px，取样对比度 6.05–13.85。
+
+### 25.5 没做的
+
+- 没在真机上用眼睛看过渲染结果（只有布局数字 + 截图）；深色/浅色都按系统走，没有做
+  「跟随壁纸取色」（WebUI 拿不到 Android 的动态色）。
+- 没引 md3e-web 的组件（理由见 25.1）；如果以后 `ui-render` 换成真 DOM（比如 jsdom），
+  可以考虑直接上官方组件。
 

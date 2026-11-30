@@ -75,7 +75,7 @@ function chainSheet(data) {
 
   const chain = (data.chain || []).slice().reverse();
   if (chain.length) {
-    const box = card('kl-card-pad kl-chain');
+    const box = el('div', 'kl-chain');
     chain.forEach((c, i) => {
       const item = el('div', 'kl-chain-item');
       item.appendChild(el('span', 'kl-chain-dot' + (i === 0 ? ' root' : '')));
@@ -292,7 +292,7 @@ export async function render(ctx) {
   ]);
   if (!pool.data) return card('kl-card-pad', el('p', 'kl-hint', '读不到 keybox 池：' + pool.error));
   const page = el('div', 'kl-page');
-  page.appendChild(pageHead('三绿证据', 'keybox 链与按应用绑定'));
+  page.appendChild(pageHead('', 'keybox 链与按应用绑定'));
 
   /* 当前链状态 */
   const st = verify.data;
@@ -317,14 +317,14 @@ export async function render(ctx) {
 
   /* 池 */
   const poolData = pool.data;
-  const poolBox = card('kl-card-pad kl-kb-list');
+  const poolBox = el('div', 'kl-kb-list');
   for (const e of poolData.entries || []) poolBox.appendChild(keyboxRow(e, ctx));
   if (!(poolData.entries || []).length) poolBox.appendChild(empty('池里还没有 keybox'));
   page.appendChild(section('keybox 池 · ' + (poolData.count || 0) + ' 份', poolBox));
 
   /* 按应用绑定 */
   const binds = await load('keybox-bind-list', {}, { noCache: true });
-  const bindBox = card('kl-card-pad kl-kb-list');
+  const bindBox = el('div', 'kl-kb-list');
   const names = (poolData.entries || []).map((e) => e.name).filter(Boolean);
   for (const b of (binds.data && binds.data.binds) || []) bindBox.appendChild(bindRow(b, ctx));
   if (!((binds.data && binds.data.binds) || []).length) {

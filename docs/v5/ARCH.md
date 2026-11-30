@@ -264,11 +264,20 @@ v5 判定顺序（`route.cpp`，纯函数，主机可单测）：
   CORS，收益不抵风险；真正的问题是**命令层把渲染形状写进了输出**，v5 用 JSON + contract 解决。
 - 结构：`webui/src/{app,api,ui,theme,demo,style.css}` + `webui/src/pages/{home,targets,identity,evidence,more}.js`；
   渲染只读 `data` 字段，MD3 设计令牌集中在 `style.css`（`--md-sys-color-*` / shape / elevation / typescale）。
+- 外观：MD3 Expressive 风格（参考 `D:\Github Repositories\Opticon`）——樱粉 + 墨色板、28dp 圆角卡片
+  配 1dp `outlineVariant` 描边、悬浮药丸导航（滚动收起）、粘性大标题（滚动压缩）、分组行
+  （`kl-entries`，首行上圆角 / 末行下圆角）。组件全部是**手写 DOM**（`ui.js` 的
+  `hero/tile/menuRow/groupRows` 等），不引自定义元素：`ui-render` 跑在假 DOM 上，自定义元素
+  不会 upgrade、shadow root 里的文字读不到，断言会集体失效（见 HANDOFF §25.1）。
 - 契约：`api.js` 启动时 `contract` → 校验 `api==5` → 页面按命令表渲染；写命令统一二次确认 + 刷新。
 - 构建：`node tools/webui-build.mjs`（esbuild iife + CSS/图标内联）→ `module/webroot/index.html` 与
   `build/webroot/index.html`；`--check` 供 CI 与 `tools/build.sh` 断言产物不过期。
 - 闸门：`cargo test` 的 `ui_calls_are_declared` / `ui_expects_current_api` 核对「界面 `load()`/`write()`
-  用到的命令都在注册表、`API_EXPECTED == API`」；`node tools/ui-render.mjs` 在影子 DOM 里渲染 40 项断言。
+  用到的命令都在注册表、`API_EXPECTED == API`」；`node tools/ui-render.mjs` 在假 DOM 里渲染 40 项断言；
+  `node tools/ui-style-check.mjs` 断言 JS 里出现的每个 `kl-*` 类在 `style.css` 里都有规则（挂在
+  `tools/build.sh` 上）；`node tools/ui-layout-check.mjs` 用无头浏览器 + CDP 真排版一遍，量横向溢出、
+  导航位置、点击目标尺寸、最小字号与对比度，`--shot/--dark/--width` 可出截图与深色/窄屏（不进构建，
+  因为要本机有 Chrome 系浏览器）。
 
 ## 10. 构建与发布
 

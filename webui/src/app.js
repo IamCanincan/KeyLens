@@ -3,7 +3,7 @@
  */
 
 import { checkContract, state, hasBridge } from './api.js';
-import { el, icon, btn, spinner, errorBox, toast } from './ui.js';
+import { el, icon, btn, iconBtn, spinner, errorBox, toast } from './ui.js';
 import * as theme from './theme.js';
 
 import * as home from './pages/home.js';
@@ -113,7 +113,7 @@ function buildShell() {
   mark.appendChild(icon('key'));
   lead.appendChild(mark);
   const titles = el('div', 'kl-topbar-titles');
-  const t = el('span', 'kl-topbar-title', 'KeyLens');
+  const t = el('span', 'kl-topbar-title', '首页');
   const s = el('span', 'kl-topbar-sub', '密钥认证后端');
   titles.appendChild(t);
   titles.appendChild(s);
@@ -121,7 +121,7 @@ function buildShell() {
   bar.appendChild(lead);
 
   const tools = el('div', 'kl-topbar-tools');
-  tools.appendChild(btn('刷新', { icon: 'refresh', variant: 'text', onClick: () => route(true) }));
+  tools.appendChild(iconBtn('refresh', { label: '刷新', onClick: () => route(true) }));
   bar.appendChild(tools);
   root.appendChild(bar);
 
@@ -159,6 +159,30 @@ function buildShell() {
   shell.nav = nav;
   shell.banner = banner;
   shell.navButtons = buttons;
+  attachScroll();
+}
+
+/* 往下滚时把大标题压扁、把药丸导航收起来；回到顶部再放出来。
+ * 用 6px 的容差，避免手指轻抖让导航反复跳。 */
+let lastScroll = 0;
+function attachScroll() {
+  if (attachScroll.done) return;
+  attachScroll.done = true;
+  const apply = () => {
+    const y = Math.max(0, window.scrollY || document.documentElement.scrollTop || 0);
+    shell.bar && shell.bar.classList.toggle('compact', y > 18);
+    if (!shell.nav) return;
+    if (y < 72) {
+      shell.nav.classList.remove('hidden');
+    } else if (y > lastScroll + 6) {
+      shell.nav.classList.add('hidden');
+    } else if (y < lastScroll - 6) {
+      shell.nav.classList.remove('hidden');
+    }
+    lastScroll = y;
+  };
+  window.addEventListener('scroll', apply, { passive: true });
+  apply();
 }
 
 function setActiveTab(tab) {
@@ -184,6 +208,8 @@ function setBanner(text, tone) {
   b.appendChild(el('span', null, text));
 }
 
+const SUB_TITLE = { doctor: '体检', logs: '日志', settings: '设置', about: '关于' };
+
 /* ---------- 渲染 ---------- */
 
 async function apply(next, force) {
@@ -192,8 +218,8 @@ async function apply(next, force) {
   const tab = TAB_BY_ID[next.tab];
   setActiveTab(next.tab);
 
-  const title = tab.label;
-  if (shell.barTitle) shell.barTitle.textContent = 'KeyLens · ' + title;
+  const title = next.sub ? SUB_TITLE[next.sub] || tab.label : tab.label;
+  if (shell.barTitle) shell.barTitle.textContent = title;
 
   if (same && !force) return;
 
