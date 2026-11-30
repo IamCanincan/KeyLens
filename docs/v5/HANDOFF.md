@@ -1380,3 +1380,32 @@ super_key / maintenance / metrics 一整层，5 万行级），不是像我们�
 - 没有做底栏图标之外的过渡动画；
 - 「日志」页保留「清空日志」按钮：它是排障动作，留在页内比收进设置更顺手；
 - 首页仍然展示体检的 bad/warn 行（只读），因为那是「现在好不好」的结论，不是入口。
+
+### 27.6 返回键：只有主页按返回才回管理器（2026-12-01）
+
+问题：`pushHash()` 原来只用 `history.replaceState()`，地址变了但不压历史，所以 WebView
+的 `canGoBack()` 永远是 false —— 在任何二级页按硬件/手势返回，都会把整个 WebUI 关掉
+回到管理器；页面里的「返回」按钮也只是原地替换，退不回上一页。
+
+改法（`webui/src/app.js`）：
+
+- `pushHash(h, replace)` 分 `history.pushState` / `replaceState` 两种，都不允许时回落到
+  `location.hash`（file:// 下改地址会被拒）；
+- `go()` 的正常导航走 pushState，于是每进一页压一格历史；
+- `boot()` 里加 `popstate → route()`：硬件/手势返回就是退一格、重渲染上一页；
+- `seedHistory()` 在首次渲染后把当前地址替换成 `#/home`，深链接到二级页时再压一格，
+  保证「第一次按返回」也是回主页而不是退出；
+- `back()`（页内「返回」按钮）优先 `history.back()`，到栈底才 `go("features", true)`；
+  已经在主页时直接 return，把退出交给管理器 —— 「只有主页能退出」因此由历史栈本身保证；
+- 名单 / keybox 与出证 / 身份三页的返回按钮从 `ctx.go("features")` 改成 `ctx.back()`，
+  避免「返回」再压一格历史形成环。
+
+自检：`tools/ui-dom.mjs` 的假 DOM 补了最小 `history`（pushState / replaceState / back /
+length）与真正的 `addEventListener` 记录，`history.back()` 会派发 `popstate`；
+`tools/ui-render.mjs` 新增 5 项断言（底栏进功能压历史 1 → 2、二级页退回功能页、
+功能页退回主页、主页按返回不动），合计 47 项通过。
+
+真机侧的限制：能不能真正拦住硬件返回，取决于管理器的 WebView 是否在自己 onBackPressed
+里先 canGoBack()。KernelSU 的 WebUI 是 MainActivity 里的 WebView，标准实现会先 goBack()；
+若某个管理器直接 finish()，我们只能保证「栈里有上一页」，拦不住它关闭整个界面 —— 这种
+情况下界面内的「返回」按钮仍按新语义工作。

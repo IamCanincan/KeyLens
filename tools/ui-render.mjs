@@ -223,6 +223,34 @@ await tick(20);
   }
 }
 
+/* 返回键：二级页退到上一页，主页按返回不动（把退出交给管理器） */
+{
+  await app.show('home');
+  await tick(20);
+  const before = globalThis.history.length;
+  navItems()[1].click(); /* 功能 */
+  await until(() => viewText().includes('keybox 与出证'), 2000);
+  check('返回 · 底栏进功能会压历史', globalThis.history.length > before, before + ' → ' + globalThis.history.length);
+
+  const row = globalThis.document.querySelectorAll('.kl-entry').find((n) => (n.textContent || '').includes('目标名单'));
+  check('返回 · 功能页有目标名单入口', !!row);
+  if (row) {
+    row.click();
+    await until(() => viewText().includes('自动同步'), 2000);
+    app.back();
+    const back1 = await until(() => viewText().includes('keybox 与出证') && viewText().includes('体检'), 2000);
+    check('返回 · 二级页退回功能页（不是退出）', back1, viewText().slice(0, 24));
+
+    app.back();
+    const back2 = await until(() => viewText().includes('运行中'), 2000);
+    check('返回 · 功能页退回主页', back2, viewText().slice(0, 24));
+
+    app.back();
+    await tick(30);
+    check('返回 · 主页按返回不动（交给管理器退出）', viewText().includes('运行中'), viewText().slice(0, 24));
+  }
+}
+
 /* 演示模式：摘掉 transport，页面应仍能渲染（离线截图用） */
 api.setTransport(null);
 api.invalidate();

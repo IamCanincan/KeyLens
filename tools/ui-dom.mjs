@@ -289,6 +289,51 @@ function install(globals) {
     navigator: { userAgent: 'keylens-render-test' },
   };
 
+  // 真浏览器里 pushState/popstate 是路由的基础，这里给一份最小实现，
+  // 好让「返回键回到上一页」这类逻辑能在自检里被测到。
+  const listeners = new Map();
+  const entries = [{ url: '' }];
+  const syncHash = (url) => {
+    const s = String(url || '');
+    const i = s.indexOf('#');
+    win.location.hash = i >= 0 ? s.slice(i) : '';
+  };
+  win.addEventListener = (type, fn) => {
+    const list = listeners.get(type) || [];
+    list.push(fn);
+    listeners.set(type, list);
+  };
+  win.removeEventListener = (type, fn) => {
+    const list = listeners.get(type) || [];
+    listeners.set(type, list.filter((f) => f !== fn));
+  };
+  win.dispatchEvent = (ev) => {
+    const list = listeners.get(ev && ev.type) || [];
+    for (const fn of list) fn(ev);
+    return true;
+  };
+  const history = {
+    get length() { return entries.length; },
+    get state() { return null; },
+    pushState(_state, _title, url) {
+      entries.push({ url: String(url || '') });
+      syncHash(url);
+      return true;
+    },
+    replaceState(_state, _title, url) {
+      entries[entries.length - 1] = { url: String(url || '') };
+      syncHash(url);
+      return true;
+    },
+    back() {
+      if (entries.length <= 1) return false;
+      entries.pop();
+      syncHash(entries[entries.length - 1].url);
+      win.dispatchEvent({ type: 'popstate' });
+      return true;
+    },
+  };
+
   const wanted = {
     document,
     window: win,
@@ -304,6 +349,7 @@ function install(globals) {
     getComputedStyle: win.getComputedStyle,
     navigator: win.navigator,
     location: win.location,
+    history,
   };
   // Node 24 把 navigator 之类做成了只读 getter，只能 defineProperty
   for (const [k, v] of Object.entries(wanted)) {

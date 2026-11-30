@@ -66,34 +66,62 @@ function hashFor(path) {
   return '#/' + String(path || 'home').replace(/^\/+/, '');
 }
 
-function pushHash(h) {
-  try {
-    if (typeof history !== 'undefined' && history && history.replaceState) {
-      history.replaceState(null, '', h);
+function pushHash(h, replace) {
+  const hist = typeof history !== 'undefined' && history && history.pushState ? history : null;
+  if (hist) {
+    try {
+      if (replace) hist.replaceState(null, '', h);
+      else hist.pushState(null, '', h);
       return;
-    }
-  } catch (e) { /* 落到 location.hash */ }
+    } catch (e) { /* file:// 之类不许改地址，落到 location.hash */ }
+  }
   try {
-    if (globalThis.location) globalThis.location.hash = h;
+    if (!globalThis.location) return;
+    if (replace && globalThis.location.replace) globalThis.location.replace(h);
+    else globalThis.location.hash = h;
   } catch (e) { /* 影子 DOM 里就是没有地址栏 */ }
+}
+
+/** 栈里还有上一页就退一格，否则原地替换（不制造新的历史记录）。 */
+function canStepBack() {
+  return !!(
+    typeof history !== 'undefined'
+    && history
+    && history.back
+    && typeof history.length === 'number'
+    && history.length > 1
+  );
 }
 
 export function go(path, replace) {
   const h = hashFor(path);
   if (replace) {
-    pushHash(h);
+    pushHash(h, true);
     apply(splitPath(path), true);
   } else if (current && pathOf(current) === String(path).replace(/^\/+/, '')) {
     apply(splitPath(path), true);
   } else {
-    pushHash(h);
+    pushHash(h, false);
     apply(splitPath(path), true);
   }
 }
 
+/**
+ * 页内返回：优先退浏览器历史的上一格（硬件/手势返回走的是同一条路），
+ * 到栈底就回上一级页面。已经在主页时什么都不做——让管理器自己退出 WebUI，
+ * 这样「只有主页按返回才回到管理器」这条规则由历史栈本身保证。
+ */
 export function back() {
   const { tab, sub } = current;
-  go(sub ? tab : 'home');
+  // 已经在主页：什么也不做，把返回交给管理器（退到管理器首页）。
+  if (!sub && tab === 'home') return;
+  if (canStepBack()) {
+    try {
+      history.back();
+      return;
+    } catch (e) { /* 落到下方 */ }
+  }
+  go(sub ? tab : 'features', true);
 }
 
 /* ---------- 主题（实现见 theme.js） ---------- */
@@ -255,6 +283,19 @@ async function apply(next, force) {
   }
 }
 
+/**
+ * 深链接进来时在底下补一格主页：这样任何二级页按返回都先回主页（或上一页），
+ * 而不是第一次按返回就直接退出 WebUI。
+ */
+function seedHistory() {
+  if (!(typeof history !== 'undefined' && history && history.pushState)) return;
+  const here = pathOf(current);
+  try {
+    history.replaceState(null, '', hashFor('home'));
+    if (here !== 'home') history.pushState(null, '', hashFor(here));
+  } catch (e) { /* 不允许改地址就保持原样 */ }
+}
+
 function route(force) {
   return apply(parseHash(), force);
 }
@@ -282,7 +323,10 @@ export async function boot() {
     if (shell.barSub) shell.barSub.textContent = 'v' + (contract.version || '5') + ' · ' + n + ' 条命令';
   }
   window.addEventListener('hashchange', () => route());
+  // 硬件/手势返回：退一格回上一页，退到栈底（主页）再按才会交给管理器退出。
+  window.addEventListener('popstate', () => route());
   await route();
+  seedHistory();
 }
 
 if (!globalThis.__KL_NO_AUTOBOOT__) {
