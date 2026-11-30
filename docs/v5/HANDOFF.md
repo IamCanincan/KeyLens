@@ -1308,3 +1308,17 @@ super_key / maintenance / metrics 一整层，5 万行级），不是像我们�
 - ML-DSA（OMK 支持 PQC）、每安全级别一份 keybox 也没做——前者没有应用在要求，
   后者我们只有 TEE 场景。
 
+### 26.6 验证汇总（2026-11-30 23:05，commit 152e2da）
+
+| 项 | 结果 |
+| --- | --- |
+| `cargo test`（core） | 82 passed（新增 `show_reports_expiry_and_usable_spare`） |
+| `doc-check` | 180 处引用通过 |
+| 全量构建 | zip 3206039 字节 sha256 `30a1cebfff2cb41008e0dcc734395e9d8488d64571ec400dae7952e0d5ac2ce2` |
+| `install-device.ps1` | 热更成功（keystore2 重注入，库从映射卸载后 unlink） |
+| `verify-device.ps1` | total=26 fail=0 warn=4 |
+| `doctor` | 23 项 bad=0 warn=3 |
+| `keybox-pool` | `expired=false`、`spare_ready=false`（池里只有 1 份，到期也换不了） |
+| `node tools/pi-play.mjs --wait 45` | **play: 3/3 [BASIC DEVICE STRONG]** |
+| `.kl-early-boot` | `-rw------- keystore keystore`，内容 `ended`；watchdog 在跑 |
+
