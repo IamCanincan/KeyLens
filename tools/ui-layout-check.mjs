@@ -47,7 +47,7 @@ if (!browser) {
   process.exit(2);
 }
 
-const ROUTES = ['home', 'features', 'logs', 'settings', 'targets', 'identity', 'evidence', 'doctor'];
+const ROUTES = ['home', 'features', 'logs', 'settings', 'targets', 'identity', 'evidence'];
 const WIDTH = Number(opt('width', '412'));
 const HEIGHT = Number(opt('height', '915'));
 const DARK = flag('dark');

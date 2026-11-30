@@ -13,10 +13,9 @@ import * as settings from './pages/settings.js';
 import * as targets from './pages/targets.js';
 import * as identity from './pages/identity.js';
 import * as evidence from './pages/evidence.js';
-import * as doctor from './pages/doctor.js';
 
 /* 底栏四项：主页 / 功能 / 日志 / 设置。
- * 名单、keybox、身份、体检是「功能」下的二级页，仍然可路由（nav: false），只是不占底栏格子。 */
+ * 名单、keybox、身份是「功能」下的二级页，仍然可路由（nav: false），只是不占底栏格子。 */
 const TABS = [
   { id: 'home', label: '主页', icon: 'home', page: home, nav: true },
   { id: 'features', label: '功能', icon: 'apps', page: features, nav: true },
@@ -25,7 +24,6 @@ const TABS = [
   { id: 'targets', label: '名单', icon: 'list', page: targets, nav: false },
   { id: 'identity', label: '身份', icon: 'identity', page: identity, nav: false },
   { id: 'evidence', label: '证据', icon: 'shield', page: evidence, nav: false },
-  { id: 'doctor', label: '体检', icon: 'check', page: doctor, nav: false },
 ];
 
 const TAB_BY_ID = Object.fromEntries(TABS.map((t) => [t.id, t]));
@@ -381,7 +379,7 @@ function route(force) {
   return apply(parseHash(), force);
 }
 
-/** 供自检/预览直接渲染某一页（'home' / 'doctor'）。 */
+/** 供自检/预览直接渲染某一页（'home' / 'features'）。 */
 export async function show(path) {
   if (!loaded) await boot();
   await apply(splitPath(path), true);

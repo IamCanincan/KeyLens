@@ -23,7 +23,7 @@ export const API_EXPECTED = 5;
 const WRITE_TIMEOUT = 60000;
 const SLOW_WRITE = { 'keybox-save': 90000, 'keybox-use': 90000, 'identity-refresh': 90000 };
 
-const SLOW_READ = { doctor: 30000, 'keybox-verify': 30000, 'keybox-revoke-check': 60000 };
+const SLOW_READ = { 'keybox-verify': 30000, 'keybox-revoke-check': 60000 };
 
 /* ---------- 传输 ---------- */
 

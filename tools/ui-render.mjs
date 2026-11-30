@@ -116,14 +116,13 @@ await app.boot();
 await tick(10);
 
 const CASES = [
-  ['home', ['运行中', '目标名单', '体检']],
+  ['home', ['运行中', '目标名单', '证词版本']],
   ['targets', ['第三方', '自动同步', '个包']],
   ['identity', ['指纹', '指纹伪装', '属性伪装']],
   ['evidence', ['keybox', '启用', '保存新 keybox']],
-  ['features', ['目标名单', 'keybox 与出证', '身份伪装', '体检']],
+  ['features', ['目标名单', 'keybox 与出证', '身份伪装']],
   ['logs', ['boot late']],
   ['settings', ['主题', '属性伪装', '关于', '命令']],
-  ['doctor', ['需要处理', '可以留意']],
 ];
 
 for (const [route, needles] of CASES) {
@@ -179,7 +178,7 @@ await tick(20);
   }
 }
 
-/* 底栏：主页 / 功能 / 日志 / 设置；名单、keybox、身份、体检都在「功能」下。 */
+/* 底栏：主页 / 功能 / 日志 / 设置；名单、keybox、身份都在「功能」下。 */
 const navItems = () => globalThis.document.querySelectorAll('.kl-nav-item');
 const navLabels = () => navItems().map((n) => (n.textContent || '').trim());
 const entryLabels = () => globalThis.document.querySelectorAll('.kl-entry-label').map((n) => n.textContent || '');
@@ -195,7 +194,8 @@ const entryLabels = () => globalThis.document.querySelectorAll('.kl-entry-label'
   await app.show('features');
   await tick(20);
   const entries = entryLabels();
-  check('功能 · 四个入口', ['目标名单', 'keybox 与出证', '身份伪装', '体检'].every((x) => entries.includes(x)), entries.join('/'));
+  check('功能 · 三个入口', ['目标名单', 'keybox 与出证', '身份伪装'].every((x) => entries.includes(x)), entries.join('/'));
+  check('功能 · 没有体检入口', !entries.includes('体检'), entries.join('/'));
 
   await app.show('identity');
   await tick(20);
@@ -208,19 +208,6 @@ const entryLabels = () => globalThis.document.querySelectorAll('.kl-entry-label'
   await app.show('settings');
   await tick(20);
   check('设置 · 含关于与环境', viewText().includes('关于') && viewText().includes('主题'), viewText().slice(0, 20));
-}
-
-/* 体检明细默认折叠：点开后才逐项列出 */
-await app.show('doctor');
-await tick(20);
-{
-  const head = globalThis.document.querySelectorAll('.kl-fold-head')[0];
-  check('体检 · 有明细折叠', !!head);
-  if (head) {
-    head.click();
-    const ok = await until(() => viewText().includes('keystore2'), 2000);
-    check('体检 · 折叠里逐项', ok, viewText().slice(0, 30));
-  }
 }
 
 /* 返回键：二级页退到「功能」，底栏三页退到主页，主页按返回不动（交给管理器退出） */
@@ -238,7 +225,7 @@ await tick(20);
     row.click();
     await until(() => viewText().includes('自动同步'), 2000);
     app.back();
-    const back1 = await until(() => viewText().includes('keybox 与出证') && viewText().includes('体检'), 2000);
+    const back1 = await until(() => viewText().includes('keybox 与出证') && viewText().includes('身份伪装'), 2000);
     check('返回 · 二级页退回功能页（不是退出）', back1, viewText().slice(0, 24));
 
     app.back();
@@ -274,10 +261,10 @@ await tick(20);
 
   navItems()[1].click(); /* 功能 */
   await until(() => viewText().includes('keybox 与出证'), 2000);
-  const deep = globalThis.document.querySelectorAll('.kl-entry').find((n) => (n.textContent || '').includes('体检'));
+  const deep = globalThis.document.querySelectorAll('.kl-entry').find((n) => (n.textContent || '').includes('身份伪装'));
   if (deep) {
     deep.click();
-    await until(() => viewText().includes('需要处理') || viewText().includes('没有需要处理的项'), 2000);
+    await until(() => viewText().includes('出证时写进证词的设备信息'), 2000);
     check('返回 · 二级页时历史三格', globalThis.history.length === 3, 'len=' + globalThis.history.length);
     app.back();
     const up1 = await until(() => viewText().includes('keybox 与出证'), 2000);
@@ -295,9 +282,9 @@ api.invalidate();
 await app.show('home');
 await tick(20);
 check('demo · 首页渲染', viewText().includes('运行中'), viewText().length + ' 字');
-await app.show('doctor');
+await app.show('features');
 await tick(20);
-check('demo · 体检渲染', viewText().includes('没有需要处理的项') || viewText().includes('可以留意'));
+check('demo · 功能页渲染', viewText().includes('目标名单'), viewText().slice(0, 24));
 
 /* ---------- 汇总 ---------- */
 

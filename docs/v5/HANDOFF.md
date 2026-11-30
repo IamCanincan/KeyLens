@@ -1023,7 +1023,7 @@ page.appendChild(disclosure('高级：作用域、签名范围、自动更新', 
 - `node tools/ui-render.mjs` → 见 §27.4（底栏与入口的断言已随四项底栏重写）；
 - `node tools/webui-build.mjs` → `module/webroot/index.html` 113797 字节；
 - `cargo test --offline`（core）→ 本轮未改 core；
-- 真机：装机后底栏 4 项，名单/证据/身份/体检都从「功能」进，返回键回「功能」。
+- 真机：装机后底栏 4 项，名单/证据/身份都从「功能」进，返回键回「功能」。
 
 ### 21.4 没做的
 
@@ -1031,16 +1031,20 @@ page.appendChild(disclosure('高级：作用域、签名范围、自动更新', 
 - 「证据」页仍然保留 keybox 池列表——它是换箱的唯一入口，收起来反而不好找；
 - 语言/字号这类可访问性设置仍在设置页，没有提到首屏。
 
-### 21.5 体检为什么还留着
+### 21.5 体检：界面已删，命令保留（2026-12-01）
 
-用户问过「体检这种真的有必要做吗」——按功能定位它**不是功能**，是排障工具，
-所以处理方式是「降低存在感」而不是加码：
+用户先问「体检这种真的有必要做吗」，随后直接要求「自检和体检能不能删了，感觉一点用都没有」。
+处理结果：
 
-- 它不要求用户做：首页每次加载都会自动跑一遍，只把 `bad` 的结论转成一行提示；
-- 界面默认只列要处理的：`bad` / `warn` 各一段，23 项全表折进「全部 N 项明细」；
-- 「功能」页里它是第四个入口，不是首屏焦点：只有真出问题时，首页那行或它自己才被点开；
-- 核心里的 `doctor` 命令保留：`tools/verify-device.ps1`、`boot late` 的日志和真机排障都靠它，
-  删掉是把支援能力也一起删了。
+- **界面全删**：原 doctor 页（webui/src/pages/doctor.js）整个删掉，「功能」页从四个入口减到三个
+  （目标名单 / keybox 与出证 / 身份伪装）；首页不再拉 `doctor`，也不再放「重新自检」按钮和
+  「三绿就绪」卡片——三绿状态改由首页顶部 `hero` 的 BASIC/DEVICE/STRONG 徽标回答，数据仍来自
+  自动加载的 `pi`，零点击。
+- **命令保留**：`doctor` 与 `pi` 都还在 `core`。`tools/verify-device.ps1` 的 26 项里有体检相关
+  断言、`boot late` 的失败日志也靠它点名，删命令等于把真机验收和排障能力一起删掉；命令行里
+  `keylens-core doctor` 随时可跑。
+- 判断依据：一个「点了也不知道该做什么」的页面比没有更糟；但「机器自己体检」这件事本身有价值，
+  只是应该由工具链在验收时做，而不是让用户点。
 
 ## 22 keybox 到期：别等它过期了才发现
 
@@ -1325,14 +1329,14 @@ super_key / maintenance / metrics 一整层，5 万行级），不是像我们�
 ### 27.1 为什么改
 
 上一版底栏是「首页 / 名单 / 证据 / 更多」——三个格子给的都是具体管理面，第四个「更多」里
-又塞了身份、体检、日志、设置、关于五个入口。用户的要求是「改为主页 功能 日志 设置 四个」：
+又塞了身份、日志、设置、关于四个入口。用户的要求是「改为主页 功能 日志 设置 四个」：
 把「管理面」和「系统面」分开，底栏只保留四类动作，具体管理面收进「功能」。
 
 ### 27.2 布局
 
 - 底栏（nav: true）：home 主页、features 功能、logs 日志、settings 设置；
-- 二级页（nav: false，仍可路由）：targets 名单、identity 身份、evidence keybox 与出证、
-  doctor 体检；全部从「功能」进，页头左侧返回键回「功能」；
+- 二级页（nav: false，仍可路由）：targets 名单、identity 身份、evidence keybox 与出证；全部从
+  「功能」进，页头左侧返回键回「功能」（doctor 体检页已于 §21.5 删除）；
 - 「关于」不再是独立页，并进「设置」的最后一段（少一次跳转）；
 - 「更多」这个概念整个删掉，原来的 more.js 也随之删除。
 
@@ -1340,21 +1344,21 @@ super_key / maintenance / metrics 一整层，5 万行级），不是像我们�
 
 用户的下一句要求是「每个功能都应只有一个入口」，所以主页改成只做状态展示、不做跳转：
 
-- 删掉主页的「快捷操作」（重新体检、复检 keybox）——体检与 keybox 复检分别只属于
-  「功能 → 体检」「功能 → keybox 与出证」；
+- 删掉主页的「快捷操作」（重新体检、复检 keybox）——这两件事分别只属于「功能 → 体检」
+  （该页后来整个删掉，见 §21.5）与「功能 → keybox 与出证」；
 - 删掉主页底部的「入口」清单（身份伪装 / keybox / 目标名单），它和「功能」页重复；
 - 首页原来的「上手两步」改成只报进度的只读行（kl-step-static，无手型光标、不可点），
   文案写明「在『功能 → …』里做」，不再作为第二个入口；
-- 主页保留「重新自检」：它调的 pi 只出现在主页，其它页没有对应动作。
+- 主页曾保留「重新自检」；2026-12-01 连同体检页一起删除，三绿改为 hero 上的只读徽标（§21.5）。
 
 ### 27.3 文件
 
 | 文件 | 改动 |
 | --- | --- |
-| webui/src/pages/features.js | 新增：四个入口（目标名单 / keybox 与出证 / 身份伪装 / 体检） |
+| webui/src/pages/features.js | 新增：三个入口（目标名单 / keybox 与出证 / 身份伪装） |
 | webui/src/pages/logs.js | 新增：从原来的「更多 → 日志」搬出来，作为一级页，无返回键 |
 | webui/src/pages/settings.js | 新增：外观 + 启动属性伪装 + 关于（原「更多 → 设置 / 关于」合并） |
-| webui/src/pages/doctor.js | 新增：从原来的「更多 → 体检」搬出来，返回键回「功能」 |
+| 原 doctor 页（webui/src/pages/doctor.js） | 曾从「更多 → 体检」搬出来，2026-12-01 整个删除（§21.5） |
 | 原 webui/src/pages/more.js | 删除（入口列表与二级页分发都不再需要） |
 | webui/src/pages/home.js | 删 quickActions 与 shortcuts；onboarding 变成只读的 setupStatus |
 | webui/src/app.js | TABS 改成四项 nav: true + 四项 nav: false；删掉 SUB_TITLE |
@@ -1362,13 +1366,13 @@ super_key / maintenance / metrics 一整层，5 万行级），不是像我们�
 | webui/src/style.css | 新增 .kl-step-static（只读步骤行不要手型光标） |
 | webui/src/pages/targets.js、evidence.js | 页头加返回键（回「功能」），标题改成「目标名单」/「keybox 与出证」 |
 | webui/src/pages/identity.js | 返回键目标 more → features |
-| tools/ui-render.mjs | 用例改成 features / logs / settings / doctor；底栏断言四项；新增「首页不再给功能入口」两条 |
-| tools/ui-layout-check.mjs | ROUTES 换成八个新路由 |
+| tools/ui-render.mjs | 用例改成 features / logs / settings；底栏断言四项；新增「首页不再给功能入口」两条 |
+| tools/ui-layout-check.mjs | ROUTES 换成新路由（体检页删除后是七个） |
 
 ### 27.4 验证
 
-- node tools/ui-render.mjs → 42 项通过（底栏四项文案、功能页四入口、首页无入口、身份/证据/设置可达、
-  体检折叠仍可展开、名单页写命令往返）；
+- node tools/ui-render.mjs → 51 项通过（底栏四项文案、功能页三入口且无体检、首页无入口、
+  身份/证据/设置可达、名单页写命令往返、返回键 13 项）；
 - node tools/ui-style-check.mjs → js 166 类全覆盖（css 189 类，24 个是伪状态/Badge 变体，正常）；
 - node tools/ui-layout-check.mjs → 8 页 × 412/360/320 × 浅深全部通过；
 - node tools/webui-build.mjs → module/webroot/index.html 112461 字节；
@@ -1379,7 +1383,7 @@ super_key / maintenance / metrics 一整层，5 万行级），不是像我们�
 - 没有给「功能」页加分组标题（四个入口一屏放得下，加分组反而多一层视觉噪音）；
 - 没有做底栏图标之外的过渡动画；
 - 「日志」页保留「清空日志」按钮：它是排障动作，留在页内比收进设置更顺手；
-- 首页仍然展示体检的 bad/warn 行（只读），因为那是「现在好不好」的结论，不是入口。
+- 首页只读展示状态：三绿徽标来自 `pi`、运行态来自 `status`，不再有任何「去体检看看」的入口。
 
 ### 27.6 返回键：历史栈必须和层级一一对应（2026-12-01）
 
@@ -1393,7 +1397,7 @@ super_key / maintenance / metrics 一整层，5 万行级），不是像我们�
 
 ```
 主页 (0)
-├── 功能 (1) ── 名单 / keybox 与出证 / 身份 / 体检 (2)
+├── 功能 (1) ── 名单 / keybox 与出证 / 身份 (2)
 ├── 日志 (1)
 └── 设置 (1)
 ```

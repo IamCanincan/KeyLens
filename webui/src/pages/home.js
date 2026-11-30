@@ -1,7 +1,7 @@
 /* 首页：先给一句话结论（有没有在跑、三绿通没通），再给该做的两三步与数字。 */
 
 import { load } from '../api.js';
-import { el, card, section, row, stat, chip, btn, icon, toast, fmtDays, hero } from '../ui.js';
+import { el, card, section, stat, chip, icon, fmtDays, hero } from '../ui.js';
 
 function stateOf(status) {
   const ks = (status && status.keystore) || {};
@@ -40,7 +40,7 @@ function topHero(status, pi) {
 
 /* 上手进度：只报「还差什么」，不做跳转——每个功能只有「功能」页那一个入口，
  * 这里再放按钮就变成第二个入口了。 */
-function setupStatus(status, doctor) {
+function setupStatus(status) {
   const kb = (status && status.keybox) || {};
   const tg = (status && status.targets) || {};
   const steps = [
@@ -59,14 +59,6 @@ function setupStatus(status, doctor) {
       desc: Number(tg.count || 0) > 0 ? '已选 ' + tg.count + ' 个' : '默认含 GMS、Play 商店与 GSF；在「功能 → 目标名单」里确认',
     },
   ];
-  // 体检不占步骤：平时首页自动查，只有真出问题时才冒一行出来。
-  if (doctor && doctor.bad > 0) {
-    steps.push({
-      title: '体检发现 ' + doctor.bad + ' 项异常',
-      done: false,
-      desc: '在「功能 → 体检」里逐项看',
-    });
-  }
   const left = steps.filter((s2) => !s2.done).length;
   const box = el('div', 'kl-steps');
   for (let i = 0; i < steps.length; i += 1) {
@@ -82,7 +74,7 @@ function setupStatus(status, doctor) {
   return section(left ? '还差 ' + left + ' 步' : '都设置好了', box);
 }
 
-function metrics(status, doctor) {
+function metrics(status) {
   const kb = (status && status.keybox) || {};
   const tg = (status && status.targets) || {};
   const at = (status && status.attest) || {};
@@ -92,59 +84,12 @@ function metrics(status, doctor) {
   grid.appendChild(stat('目标名单', String(tg.count || 0) + ' 个', tg.root ? '含系统应用' : '只含第三方'));
   grid.appendChild(stat('keybox', fmtDays(kb.days_left), kb.strong_ready ? 'Google 根 · ' + (kb.certs || '?') + ' 张' : '根不是 Google 或链不完整', kbTone));
   grid.appendChild(stat('证词版本', 'v' + ((at.version || 0) / 100 || '—'), (at.ids || 0) + ' 项标识 · ' + (at.stage || '—')));
-  const bad = doctor ? doctor.bad : '—';
-  const warn = doctor ? doctor.warn : '—';
-  grid.appendChild(stat('体检', bad === 0 ? '全部正常' : bad + ' 项异常', warn + ' 项注意 · ' + (doctor ? doctor.checks : '—') + ' 项', bad === 0 ? 'ok' : 'bad'));
   return grid;
 }
 
-function readyCard(pi, ctx) {
-  if (!pi) {
-    return card(null, el('p', 'kl-hint', '这版核心还没有 pi 自检，升级后再看。'));
-  }
-  const p = piOf(pi);
-  const tone = pi.ready ? 'ok' : 'bad';
-  const box = card();
-  const head = el('div', 'kl-row-between');
-  head.appendChild(chip(pi.ready ? '三绿就绪' : '三绿有阻塞', tone === 'ok' ? 'ok' : 'bad'));
-  head.appendChild(el('span', 'kl-hint', 'keybox ' + (pi.leaf_days_left ?? '—') + ' 天 · 池里 ' + (pi.pool ?? 0) + ' 份'));
-  box.appendChild(head);
-  const labels = el('div', 'kl-actions');
-  for (const k of ['BASIC', 'DEVICE', 'STRONG']) labels.appendChild(chip(k, p[k.toLowerCase()] ? 'ok' : 'bad'));
-  if (p.count) box.appendChild(labels);
-  if (pi.summary) box.appendChild(el('p', 'kl-hint', pi.summary));
-  for (const b of pi.blockers || []) {
-    const line = el('div', 'kl-problem kl-problem-bad');
-    line.appendChild(icon('bad'));
-    line.appendChild(el('span', null, b));
-    box.appendChild(line);
-  }
-  for (const n of pi.notes || []) {
-    const line = el('div', 'kl-problem kl-problem-warn');
-    line.appendChild(icon('warn'));
-    line.appendChild(el('span', null, n));
-    box.appendChild(line);
-  }
-  const act = el('div', 'kl-actions');
-  act.appendChild(btn('重新自检', {
-    icon: 'refresh',
-    variant: 'tonal',
-    onClick: async () => {
-      const r = await load('pi', {}, { noCache: true });
-      toast(r.error ? '自检失败：' + r.error : (r.data.ready ? '三绿就绪' : '有阻塞：' + (r.data.blockers || []).join('；')), r.error || !r.data.ready ? 'bad' : 'ok');
-      ctx.refresh();
-    },
-  }));
-  box.appendChild(act);
-  return box;
-}
-
-function problems(status, doctor) {
+function problems(status) {
   const items = [];
   for (const e of (status && status.errors) || []) items.push({ tone: 'bad', text: String(e) });
-  for (const r of (doctor && doctor.rows) || []) {
-    if (r.status === 'bad' || r.status === 'warn') items.push({ tone: r.status, text: r.name + '：' + r.detail + (r.hint ? '（' + r.hint + '）' : '') });
-  }
   if (!items.length) return null;
   const box = el('div', 'kl-problem-list');
   for (const it of items.slice(0, 8)) {
@@ -153,29 +98,26 @@ function problems(status, doctor) {
     line.appendChild(el('span', null, it.text));
     box.appendChild(line);
   }
-  if (items.length > 8) box.appendChild(el('p', 'kl-hint', '还有 ' + (items.length - 8) + ' 项，见「功能 → 体检」'));
+  if (items.length > 8) box.appendChild(el('p', 'kl-hint', '还有 ' + (items.length - 8) + ' 项没显示'));
   return box;
 }
 
-export async function render(ctx) {
-  const [st, dr, pi] = await Promise.all([
+export async function render() {
+  const [st, pi] = await Promise.all([
     load('status', {}, { noCache: true }),
-    load('doctor'),
     load('pi'),
   ]);
   if (!st.data) {
     return card(null, el('p', 'kl-hint', '读不到状态（' + (st.code || 'E_UNKNOWN') + '）：' + st.error));
   }
   const status = st.data;
-  const doctor = dr.data;
   const page = el('div', 'kl-page');
 
   page.appendChild(topHero(status, pi.data));
-  page.appendChild(setupStatus(status, doctor));
-  page.appendChild(section('关键指标', metrics(status, doctor)));
-  page.appendChild(section('三绿就绪', readyCard(pi.data, ctx)));
+  page.appendChild(setupStatus(status));
+  page.appendChild(section('关键指标', metrics(status)));
 
-  const probs = problems(status, doctor);
+  const probs = problems(status);
   if (probs) page.appendChild(section('需要留意', probs));
 
   const foot = el('p', 'kl-foot');

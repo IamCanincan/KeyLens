@@ -42,9 +42,9 @@ tools/build.sh     唯一构建入口（WSL）
 - **目标名单**：第三方/系统应用两档，整份列表可搜；行只认勾选框；新装第三方应用自动纳入，可关。
 - **身份**：Google 机型指纹目录，每日在设备上检查一次，有更新自动套用；同时伪装 `ro.product.*` / `ro.build.*` / vending 字段。
 - **证词保真**：证词记录版本跟随设备声明的 KeyMint HAL 版本；写入 brand/device/product/manufacturer/model 与真机序列号/IMEI；身份保存后即时生效，不用重启。
-- **keybox**：多份池、选中编辑、启停与热换；导入支持直接贴 XML、从设备路径、或给一条 https 链接（模块自己下载后入池，同内容不会重复）。成功启用的选择跨重启保留，过期或文件丢失时自动选池内到期最晚的一份；体检盯有效期与证书链。
+- **keybox**：多份池、选中编辑、启停与热换；导入支持直接贴 XML、从设备路径、或给一条 https 链接（模块自己下载后入池，同内容不会重复）。成功启用的选择跨重启保留，过期或文件丢失时自动选池内到期最晚的一份；首页会盯有效期与证书链。
 - **自动维护**：管家每 6 小时清一次过期箱子、按 `keybox.sources`（每行一个链接）拉候选、对照吊销名单、再重新选箱——**拉下来的 keybox 必须先过 X.509 校验**（链连续 + 根是 Google + 叶未过期），不合格直接丢弃、不碰当前生效的那份；换箱后自动重启 GMS/Vending 并重签目标应用的旧链。池里放一份长期有效的 Google 根 keybox，三绿到期会自己接上，不用手动维护。
-- **可观测**：运行日志、体检（23 项）；`pi` 一条命令回答「三绿的前置条件现在齐不齐」（链、到期、吊销、TA、名单、接替箱子）。
+- **可观测**：运行日志；首页直接给出三绿徽标；命令行 `doctor`（23 项自检）与 `pi`（三绿前置条件）留给验收与排障。
 - **单入口 WebUI**：所有命令都只在 WebUI 里出现；命令层契约与界面由自检闸门双向核对。
 
 ## 安装
@@ -52,7 +52,7 @@ tools/build.sh     唯一构建入口（WSL）
 1. 在 KernelSU / APatch / Magisk（需要 Zygisk）里刷入模块并重启。
 2. 打开 WebUI，在 **keybox** 页导入一份有效的 Google 根 keybox（模块不附带私钥材料）：贴 XML、填设备路径，或直接给 https 链接。
 3. 在 **应用名单** 里勾选需要软件证明的应用；默认已含 GMS、Play 商店、GSF 等。
-4. 打开 **体检**：期望 `bad=0`，keybox 链 `5 张 · 根=Key Attestation CA1`。
+4. 回到 **主页**：三绿徽标全亮即通；想逐项确认就跑 `keylens-core doctor`，期望 `bad=0`，keybox 链 `5 张 · 根=Key Attestation CA1`。
 
 要求：Android 12+、arm64。`su` 下运行，模块目录 `/data/adb/modules/keylens`，状态文件在 `/data/misc/keystore/.kl-*`。
 
@@ -121,7 +121,7 @@ powershell -File tools/three-green.ps1 -NoUnlock -TapRequest
 - 只接 keystore2（Android 12+），不含 Android 10/11 的旧 keystore 路径。
 - 只有证书生成模式，没有「重签真机硬件证词」的 patch 模式。
 - 单一全局身份；没有按 App 分组的 profile。
-- 换 keybox 后，旧应用已存的证书链不会自动重签；体检的「旧链」会点名这类应用，重建其密钥即可。
+- 换 keybox 后，旧应用已存的证书链不会自动重签；`doctor` 的「旧链」行会点名这类应用，重建其密钥即可。
 - 三绿的持续性取决于 keybox：池里必须有一份长期有效的 Google 根 keybox。只有自制根时会退到
   BASIC（模块会照常自动选箱、清过期项，但救不回 STRONG）。
 - 证词的 verified boot key/hash 优先取 keybox 叶证书里的 attestation 扩展（签发方当时的真机取值），
