@@ -268,6 +268,25 @@ await tick(20);
   app.back();
   const setBack = await until(() => viewText().includes('运行中'), 2000);
   check('返回 · 设置页退回主页', setBack, viewText().slice(0, 24));
+
+  /* 关键：回到主页后历史里不能再有残留，否则在主页要按好几次才退得出去 */
+  check('返回 · 主页没有残留历史（一次就能退出）', globalThis.history.length === 1, 'len=' + globalThis.history.length);
+
+  navItems()[1].click(); /* 功能 */
+  await until(() => viewText().includes('keybox 与出证'), 2000);
+  const deep = globalThis.document.querySelectorAll('.kl-entry').find((n) => (n.textContent || '').includes('体检'));
+  if (deep) {
+    deep.click();
+    await until(() => viewText().includes('需要处理') || viewText().includes('没有需要处理的项'), 2000);
+    check('返回 · 二级页时历史三格', globalThis.history.length === 3, 'len=' + globalThis.history.length);
+    app.back();
+    const up1 = await until(() => viewText().includes('keybox 与出证'), 2000);
+    check('返回 · 二级页一次退回功能页', up1, 'len=' + globalThis.history.length);
+    app.back();
+    const up2 = await until(() => viewText().includes('运行中'), 2000);
+    check('返回 · 功能页一次退回主页', up2, 'len=' + globalThis.history.length);
+    check('返回 · 退到主页后历史归零', globalThis.history.length === 1, 'len=' + globalThis.history.length);
+  }
 }
 
 /* 演示模式：摘掉 transport，页面应仍能渲染（离线截图用） */

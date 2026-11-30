@@ -326,11 +326,20 @@ function install(globals) {
       return true;
     },
     back() {
-      if (entries.length <= 1) return false;
-      entries.pop();
-      syncHash(entries[entries.length - 1].url);
-      win.dispatchEvent({ type: 'popstate' });
-      return true;
+      return this.go(-1);
+    },
+    go(delta) {
+      const n = Number(delta) || 0;
+      if (n >= 0) return false;
+      let moved = false;
+      for (let i = 0; i < -n; i += 1) {
+        if (entries.length <= 1) break;
+        entries.pop();
+        syncHash(entries[entries.length - 1].url);
+        win.dispatchEvent({ type: 'popstate' });
+        moved = true;
+      }
+      return moved;
     },
   };
 
