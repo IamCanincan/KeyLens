@@ -1035,3 +1035,61 @@ page.appendChild(disclosure('高级：作用域、签名范围、自动更新', 
 - 核心里的 `doctor` 命令保留：`tools/verify-device.ps1`、`boot late` 的日志和真机排障都靠它，
   删掉是把支援能力也一起删了。
 
+## 22 keybox 到期：别等它过期了才发现
+
+### 22.1 问题
+
+keybox 有明确的到期时间（本机 `integritybox.xml` 的叶证书 2026-12-04 到期）。到期这件事是
+**时间驱动**的：文件内容、mtime 都不变，而 hook 只在文件变了才重读，所以原来那条路是——
+
+- 运行中的 keystore2 完全不感知到期，继续拿过期的链签，`status` 也照样报 `strong_ready=true`
+  （它只判「根是 Google、链完整」，没判有效期）；
+- 直到下一次重启 keystore2 或重启手机，hook 重读文件时若证书已过期，才算「这把不能用」；
+- 用户看到的只是「某天起 Play 完整性突然掉档」，没有任何一条日志说明原因。
+
+2026-11-30 的实验取证（删 keybox、冷启动、再放回）也证实了这一点：运行态永远不会自己发现，
+只有重注入才会重新判断。
+
+### 22.2 实现
+
+| 位置 | 改动 |
+| --- | --- |
+| `native/keymint_hook.cpp` | 新增 `WatchExpiry()` 线程：每 60 秒 `kl_km_not_after(ta)` 读叶证书 `not_after`，过了就 `LOGE("keybox expired at … (now …): attestation will fail until a new keybox is imported and keystore2 restarts")`，6 小时内不重复刷；同时重写 `.kl-status`，新增 `expired=0/1` 字段 |
+| `core/src/keybox.rs` | 新增 `chain_ready(chain, now_ms)`：`google_root && linked && not_after > now`；`verify` 与 `status` 共用 |
+| `core/src/cmd/status.rs` | `keybox` 对象加 `expired`；`strong_ready` 改用 `chain_ready`（过期即 `false`） |
+| `core/src/cmd/diag.rs` | 过期行从 warn 改成 `bad`：`已过期 N 天` + 提示「换一份 keybox，再重启 keystore2（或重启手机）」 |
+
+**不改变路由**：到期后不把请求打回真 TEE。理由写在 `WatchExpiry()` 的注释里——已建在软件 TA
+里的密钥一旦被踢回真 TEE，会直接报「密钥不存在」，比「用过期链继续签」更难排查；而且用户
+只要补一份新箱、重启 keystore2 就恢复，不需要模块替他做决定。
+
+### 22.3 真机验证
+
+设备时钟是唯一的杠杆（fixture 里的过期箱会被 `boot late` 的选箱逻辑还原，手动注入又被
+SELinux `ftruncate errno 13` 拦下）。所以做法是：`adb shell date 120512002026.00`
+把机器拨到 2026-12-05，等一个检查周期，再拨回来。
+
+```text
+# 拨快之后 15 秒
+E KeyLensHook: keybox expired at 1796381660754 (now 1796443215170): attestation will fail
+  until a new keybox is imported and keystore2 restarts
+$ cat /data/misc/keystore/.kl-status
+not_after=1796381660754
+expired=1
+$ keylens-core status            # keybox 段
+{"selected":"integritybox.xml","days_left":-1,"expired":true,"strong_ready":false,…}
+$ keylens-core doctor
+bad keybox: 已过期 1 天 // 出证会失败：换一份 keybox，再重启 keystore2（或重启手机）
+```
+
+拨回 2026-11-30 18:48 并重启 keystore2 后：`.kl-status` 变 `expired=0`，`status` 回到
+`days_left=4, expired=false, strong_ready=true`，`doctor` 回到 `bad=0 warn=3`，
+Play 完整性 3/3（重启 GMS/Vending 后复测）。
+
+### 22.4 还没做的
+
+- 到期后**不会**自动换成池里另一份还没过期的箱——`keybox-prune` 要在下一轮 `boot late`
+  （最多 6 小时）才把过期箱挪进 `expired/` 并选新的，那之前仍在用过期链；
+- 没有「到期前 48 小时提醒」这类主动通知（只有 `doctor` 的 warn 与 WebUI 的 `days_left`）；
+- 到期日晚于 12-04 的真实场景只能等真到期那天再验一次，本节证据是时钟前移得到的。
+

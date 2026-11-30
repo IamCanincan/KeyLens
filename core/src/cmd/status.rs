@@ -92,10 +92,17 @@ pub fn run(paths: &Paths) -> Result<J> {
                     .unwrap_or(""),
             )
             .boolean(
+                "expired",
+                chain
+                    .as_ref()
+                    .map(|c| c.not_after * 1000 <= now_ms())
+                    .unwrap_or(false),
+            )
+            .boolean(
                 "strong_ready",
                 chain
                     .as_ref()
-                    .map(|c| c.google_root && c.linked)
+                    .map(|c| crate::keybox::chain_ready(c, now_ms()))
                     .unwrap_or(false),
             );
     });

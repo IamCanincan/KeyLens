@@ -396,7 +396,11 @@ fn doctor(paths: &Paths) -> Result<J> {
         let sec = if ms > 10_000_000_000 { ms / 1000 } else { ms };
         let days = (sec - now_s).div_euclid(86_400);
         let row = if days < 0 {
-            Row::bad("keybox", format!("已过期（{days} 天）"), "换一份 Google 根 keybox")
+            Row::bad(
+                "keybox",
+                format!("已过期 {} 天", -days),
+                "出证会失败：换一份 keybox，再重启 keystore2（或重启手机）",
+            )
         } else if days == 0 {
             let hours = (sec - now_s) / 3600;
             let hint = successor_hint(paths, sec);

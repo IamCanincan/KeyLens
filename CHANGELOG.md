@@ -2,6 +2,18 @@
 
 ---
 
+#### 2026-11-30 keybox 到期检测：过期当天就能看见
+
+- `keymint_hook.cpp` 新增 `WatchExpiry()` 线程：每 60 秒读一次叶证书 `not_after`，过期就打
+  `LOGE keybox expired at …`（6 小时内不重复），并重写 `.kl-status`（新增 `expired=` 字段）。
+- `keybox::chain_ready(chain, now_ms)` 成为「能不能用」的唯一判据（根是 Google + 链完整 +
+  未过期）；`status` 的 `strong_ready`、`keybox-verify` 都改用它，`keybox` 对象新增 `expired`。
+- `doctor` 的过期行从 warn 升为 bad，提示「换一份 keybox，再重启 keystore2（或重启手机）」。
+- 到期后**不改变路由**：不把请求打回真 TEE（会让已建密钥直接报错，比用过期链更难查）。
+- 真机验证用设备时钟前移（`date 120512002026.00` → 2026-12-05）：15 秒后出 `expired` 日志、
+  `.kl-status` 变 `expired=1`、`status` 的 `days_left=-1 / strong_ready=false`、`doctor` 报
+  「已过期 1 天」；拨回并重启 keystore2 后全部复原，Play 完整性 3/3。
+
 #### 2026-11-30 简单模式：新用户默认只见四页
 
 - 新增 `webui/src/mode.js`（`simple()` / `setSimple()`，存 `localStorage['kl-simple']`，改完发 `kl-mode` 事件）。

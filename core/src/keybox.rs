@@ -667,6 +667,12 @@ fn needs_rotation(after_sec: i64, now_sec: i64, window_hours: i64) -> bool {
     after_sec > now_sec && after_sec - now_sec <= window_hours * 3600
 }
 
+/// 生效链是否能撑起 STRONG：根是 Google、链接完整、而且还没过期。
+/// 到期是时间驱动的（文件不变），所以这里必须显式比时间，不能只看文件在不在。
+pub fn chain_ready(chain: &crate::x509::Chain, now_ms: i64) -> bool {
+    chain.google_root && chain.linked && chain.not_after * 1000 > now_ms
+}
+
 pub fn verify(paths: &Paths, name: Option<&str>) -> Result<J> {
     let (label, bytes) = match name {        Some(n) => (n.to_string(), read(paths, n)?),
         None => (
@@ -688,7 +694,7 @@ pub fn verify(paths: &Paths, name: Option<&str>) -> Result<J> {
         .str("leaf_cn", &chain.leaf_cn)
         .int("not_after", chain.not_after * 1000)
         .int("days_left", (chain.not_after - now).div_euclid(86_400))
-        .boolean("strong_ready", chain.google_root && chain.linked);
+        .boolean("strong_ready", chain_ready(&chain, now_ms()));
     d.arr_with("chain", |a| {
         for (cn, not_after) in &chain.items {
             let mut o = J::obj();
@@ -1084,5 +1090,31 @@ mod tests {
         let empty = fs::read_to_string(p.file("keybox_sources")).unwrap();
         assert!(parse_sources(&empty).unwrap().is_empty());
         assert!(show_sources(&p).finish().contains("\"configured\":false"));
+    }
+
+    fn chain(google_root: bool, linked: bool, not_after: i64) -> crate::x509::Chain {
+        crate::x509::Chain {
+            certs: 3,
+            linked,
+            ordered: true,
+            google_root,
+            root_cn: "Key Attestation CA1".to_string(),
+            leaf_cn: "leaf".to_string(),
+            not_after,
+            items: Vec::new(),
+            serials: Vec::new(),
+        }
+    }
+
+    /// 到期不是文件变了，是时间过了：同一份 keybox 一天前是 ready、一天后就不是。
+    #[test]
+    fn chain_ready_accounts_for_expiry() {
+        let now = 1_800_000_000_000; // 毫秒
+        let good = chain(true, true, 1_800_000_000); // 到期时刻 = now，已经不能用了
+        assert!(!chain_ready(&good, now));
+        assert!(chain_ready(&good, now - 1000));
+        assert!(chain_ready(&chain(true, true, 1_900_000_000), now - 2_000_000_000));
+        assert!(!chain_ready(&chain(false, true, 2_000_000_000), now), "根不是 Google");
+        assert!(!chain_ready(&chain(true, false, 2_000_000_000), now), "链接不完整");
     }
 }

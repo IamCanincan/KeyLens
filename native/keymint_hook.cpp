@@ -522,13 +522,49 @@ extern "C" bool keylens_is_target(uid_t uid) {
 
 extern "C" void keylens_set_forwarding(bool forwarding) { g_forwarding = forwarding; }
 
+static int64_t NowMs() {
+  return std::chrono::duration_cast<std::chrono::milliseconds>(
+             std::chrono::system_clock::now().time_since_epoch())
+      .count();
+}
+
+// .kl-status 里多写一个 expired 标记：到期是时间驱动的，keybox 文件不会变，
+// 光看 mtime 永远发现不了，core 侧要能读到这个字段再决定怎么说。
 static void WriteStatus(int64_t not_after, int32_t attest_version, int32_t attest_ids) {
   std::ofstream out(kStatusPath, std::ios::trunc);
   if (!out) return;
+  const bool expired = not_after > 0 && not_after < NowMs();
   out << "not_after=" << not_after << "\n";
+  out << "expired=" << (expired ? 1 : 0) << "\n";
   out << "attest_version=" << attest_version << "\n";
   out << "attest_ids=" << attest_ids << "\n";
   out << "pid=" << getpid() << "\n";
+}
+
+// 到期监听：每 60 秒看一眼当前 TA 的证书到期时间。到点记一次日志（之后每 6 小时再提醒一次），
+// 不改变路由——证书过期后出证必然失败，但把已经建好的密钥打回真 TEE 会让应用直接报错，
+// 那比“拿到过期链”更难排查。真正的修复是换一份 keybox 再重启 keystore2。
+static void WatchExpiry() {
+  bool announced = false;
+  int64_t last_nag = 0;
+  for (;;) {
+    std::this_thread::sleep_for(std::chrono::seconds(60));
+    void* ta = Ta();
+    if (ta == nullptr) continue;
+    const int64_t not_after = kl_km_not_after(ta);
+    if (not_after <= 0 || not_after >= NowMs()) {
+      announced = false;
+      continue;
+    }
+    if (!announced || NowMs() - last_nag > 6 * 3600 * 1000) {
+      LOGE("keybox expired at %lld (now %lld): attestation will fail until a new "
+           "keybox is imported and keystore2 restarts",
+           static_cast<long long>(not_after), static_cast<long long>(NowMs()));
+      WriteStatus(not_after, kl_km_attest_version(ta), kl_km_attest_ids(ta));
+      announced = true;
+      last_nag = NowMs();
+    }
+  }
 }
 
 static void ReloadKeybox() {
@@ -662,5 +698,6 @@ extern "C" __attribute__((visibility("default"))) bool entry(void*) {
        kl_km_attest_version(g_ta), kl_km_attest_ids(g_ta));
   std::thread(WatchKeystoreFiles).detach();
   std::thread(RescanModules).detach();
+  std::thread(WatchExpiry).detach();
   return true;
 }

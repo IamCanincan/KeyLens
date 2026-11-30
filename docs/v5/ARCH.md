@@ -106,6 +106,9 @@ shell 只保留「时序 + 外部程序」这两件事，业务逻辑全在 core
 | 管家 | `service.sh` 里的 `while sleep 21600` | `keybox-fetch`（按 `keybox.sources` 拉候选）+ `keybox-revoke-check` + 可选 `identity-refresh` + `boot late`（prune 过期箱、`proactive_rotate` 选箱、必要时重注入）+ `keys all=1` |
 
 `boot late` 内部按依赖排序并各自带超时，任一步失败写 `.kl-status` 的 `stage=` 字段，体检据此点名。
+`.kl-status` 的其余字段由 hook 写：`not_after`（叶证书到期，秒）、`expired`（到期后由
+`WatchExpiry()` 每秒级检查置 1）、`attest_version`、`attest_ids`、`pid`。`expired` 是「这一刻链还能不能用」
+的硬事实，`status` 的 `strong_ready` 与 `doctor` 的 keybox 行都以它为准。
 
 **自动维护链**：选箱顺序是「有 Google 根 > 用户选中 > 到期最远」，`keybox-use` / `keybox-next`
 / 管家换箱成功后都会重启 `com.android.vending` 与 `com.google.android.gms.unstable`，让它们丢掉
