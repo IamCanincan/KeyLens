@@ -357,15 +357,9 @@ fn doctor(paths: &Paths) -> Result<J> {
         rows.push(Row::warn("设备标识", "未写入", "运行 service 或重启手机"));
     }
     // 7 keystore2
-    let kpid = crate::sys::find_process("keystore2");
-    let maps = kpid
-        .and_then(|p| fs::read_to_string(format!("/proc/{p}/maps")).ok())
-        .unwrap_or_default();
-    match kpid {
-        Some(p) if maps.contains("kl-keylens") => {
-            rows.push(Row::ok("keystore2", format!("pid={p} · 已注入")))
-        }
-        Some(p) => rows.push(Row::bad(
+    match keystore2_probe() {
+        Some((p, true)) => rows.push(Row::ok("keystore2", format!("pid={p} · 已注入"))),
+        Some((p, false)) => rows.push(Row::bad(
             "keystore2",
             format!("pid={p} · 未注入"),
             "运行 service 或重启手机",
@@ -380,8 +374,11 @@ fn doctor(paths: &Paths) -> Result<J> {
     if paths.ks.join(".kl-keymint.so").exists() {
         old.push_str(" 旧库文件");
     }
-    if maps.contains("kl-keymint") {
-        old.push_str(" 旧注入");
+    if let Some((pid, _)) = keystore2_probe() {
+        let maps = fs::read_to_string(format!("/proc/{pid}/maps")).unwrap_or_default();
+        if maps.contains("kl-keymint") {
+            old.push_str(" 旧注入");
+        }
     }
     if old.is_empty() {
         rows.push(Row::ok("旧名残留", "clean"));
@@ -670,18 +667,16 @@ fn compat(paths: &Paths) -> Result<J> {
     }
 
     // 3 keystore2 进程与注入（旧 ROM 用的是 keystore + keymaster，本模块不覆盖）。
-    match crate::sys::find_process("keystore2") {
-        Some(pid) => {
-            let mapped = crate::sys::process_mapped(pid, ".kl-keylens.so");
-            if mapped {
-                rows.push(Row::ok("keystore2", format!("pid {pid} · 已注入")));
-            } else {
-                rows.push(Row::warn(
-                    "keystore2",
-                    format!("pid {pid} · 未注入"),
-                    "等 boot late / 管家重注入；一直不注入看 keylens.log",
-                ));
-            }
+    match keystore2_probe() {
+        Some((pid, true)) => {
+            rows.push(Row::ok("keystore2", format!("pid {pid} · 已注入")));
+        }
+        Some((pid, false)) => {
+            rows.push(Row::warn(
+                "keystore2",
+                format!("pid {pid} · 未注入"),
+                "等 boot late / 管家重注入；一直不注入看 keylens.log",
+            ));
         }
         None => rows.push(Row::bad(
             "keystore2",
@@ -783,6 +778,13 @@ fn compat(paths: &Paths) -> Result<J> {
         }
     });
     Ok(d)
+}
+
+/// keystore2 的 pid 与「注入库是否已映射进来」。doctor 与 compat 都要问这一句，
+/// 以前各写一遍（一个读 /proc/maps，一个走 sys::process_mapped），现在只留一份。
+fn keystore2_probe() -> Option<(i32, bool)> {
+    let pid = crate::sys::find_process("keystore2")?;
+    Some((pid, crate::sys::process_mapped(pid, ".kl-keylens.so")))
 }
 
 /// 真机厂商名：先在各个分区的 build.prop 里找，找不到才 fork getprop

@@ -53,7 +53,8 @@ pub fn pairs(paths: &Paths, pkg: &str) -> Vec<(String, String)> {
         .collect()
 }
 
-pub fn run_list(paths: &Paths) -> Result<J> {
+/// 列表；带 `pkg` 时顺带把那个应用的键值一起返回（原 `profile-show` 的活）。
+pub fn run_list(paths: &Paths, pkg: Option<&str>) -> Result<J> {
     let mut out = J::obj();
     let names = list(paths);
     out.uint("count", names.len() as u64);
@@ -65,21 +66,18 @@ pub fn run_list(paths: &Paths) -> Result<J> {
             arr.push_raw(&o.finish());
         }
     });
-    Ok(out)
-}
-
-pub fn run_show(paths: &Paths, pkg: &str) -> Result<J> {
-    let pkg = check_pkg(pkg)?;
-    let kv = pairs(paths, &pkg);
-    let mut out = J::obj();
-    out.str("pkg", &pkg).uint("keys", kv.len() as u64);
-    out.arr_with("fields", |arr| {
-        for (k, v) in &kv {
-            let mut o = J::obj();
-            o.str("key", k).str("value", v);
-            arr.push_raw(&o.finish());
-        }
-    });
+    if let Some(pkg) = pkg {
+        let pkg = check_pkg(pkg)?;
+        let kv = pairs(paths, &pkg);
+        out.str("pkg", &pkg).uint("keys", kv.len() as u64);
+        out.arr_with("fields", |arr| {
+            for (k, v) in &kv {
+                let mut o = J::obj();
+                o.str("key", k).str("value", v);
+                arr.push_raw(&o.finish());
+            }
+        });
+    }
     Ok(out)
 }
 

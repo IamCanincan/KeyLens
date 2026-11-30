@@ -11,8 +11,7 @@ use crate::profiles;
 
 pub fn run(name: &str, args: &Args, paths: &Paths) -> Result<J> {
     match name {
-        "profile-list" => profiles::run_list(paths),
-        "profile-show" => profiles::run_show(paths, &args.req("pkg")?),
+        "profile-list" => profiles::run_list(paths, args.get("pkg")),
         "profile-delete" => profiles::run_delete(paths, &args.req("pkg")?),
         "profile-save" => save(args, paths),
         other => unreachable!("profile::run {other}"),

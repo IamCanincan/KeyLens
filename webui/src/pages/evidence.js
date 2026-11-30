@@ -163,7 +163,7 @@ function importSheet(ctx) {
             return;
           }
           const args = /^https?:\/\//.test(v) ? { url: v } : { path: v };
-          const r = await write('keybox-import', args);
+          const r = await write('keybox-save', args);
           if (!r.ok) {
             toast('导入失败：' + r.error, 'bad');
             return;

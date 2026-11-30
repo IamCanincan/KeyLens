@@ -59,7 +59,7 @@ docs/v5/     ARCH.md（决策与现状）、PI-DEBUG.md（三绿根因）、DUCK
 - **命令契约**：`keylens-core <命令> k=v …`，输出单个 JSON：
   成功 `{"ok":true,"api":5,"version":"5.0.0","data":{…}}`；
   失败 `{"ok":false,…,"error":{"code":"E_…","message":"…"}}`。
-  退出码 0 成功 / 1 运行时 / 2 参数 / 3 未知或未实现。共 **57 条命令**，注册表在
+  退出码 0 成功 / 1 运行时 / 2 参数 / 3 未知或未实现。共 **55 条命令**，注册表在
   `core/src/registry.rs`（`contract` 命令输出全表，界面按它做契约对拍）。
 - **开机**：`post-fs-data.sh` → `core boot early`（种子、属性）；`service.sh` 等
   `sys.boot_completed` → `core boot late`（HAL/IDENT/选箱/名单/同步库/注入），再起
@@ -553,7 +553,7 @@ curl: (35) TLS connect error: error:00000000:invalid library (0):OPENSSL_interna
 所以是代理 / 假 IP 那一层在抖，不是设备或 BUNDLE 问题。
 
 一次失败就退回过期缓存，用户看到的就是「没联网」。现在五个调用点（吊销名单、`keybox-fetch`、
-`keybox-import url`、指纹清单、更新通道）统一走 `core/src/net.rs` 的 `net::command()`：
+`keybox-save url`、指纹清单、更新通道）统一走 `core/src/net.rs` 的 `net::command()`：
 
 ```text
 -fsSL --connect-timeout 5 --retry 2 --retry-delay 1 --retry-all-errors
@@ -902,7 +902,7 @@ SEC1，若 `parameters` 缺失，就从 PKCS#8 的 `AlgorithmIdentifier` 取曲�
 
 ### 20.1 为什么改
 
-57 条命令、5 个 tab、14 个二级页本身不算错，但**同一件事有两条入口**才是真问题：
+55 条命令、5 个 tab、14 个二级页本身不算错，但**同一件事有两条入口**才是真问题：
 属性伪装有 `props-on/off`（开关文件）与 `spoofProps`（身份层改写进程属性）两份记录，
 关掉一个另一个还在生效；证据页的 keybox 操作区一口气 8 个按钮并排，日常动作被淹。
 这一轮只做「不动契约」的分层，外加修掉那份双记录。
@@ -946,10 +946,20 @@ page.appendChild(disclosure('高级：作用域、签名范围、自动更新', 
   sha256 `94cce4273b446d5f473908b079874a0311df67adcd292c5453801214a1aef1c2`）与真机
   `install-device.ps1` / `verify-device.ps1` 见提交记录。
 
-### 20.6 没做的（仍按第二档留着）
+### 20.6 命令契约收敛（同日第二刀，57 → 55）
 
-- `autosync-on/off` 与 `restore-apps`/`remove-apps` 仍是 4 条命令 1 个概念；
-- `keybox-save` 与 `keybox-import` 只差输入形态；`profile-show` 可以并进 `profile-list pkg=…`；
-- `doctor`（23 项）与 `compat`（8 项）仍有 5 项重叠。
+- `keybox-save` 吸收 `keybox-import`：`data=<b64>` / `path=<XML>` / `url=<https>` 三选一，
+  下载临时文件用完即删；`keybox-import` 已删除，`tools/check-keybox-import.sh` 改打 `keybox-save`。
+- `profile-show` 并进 `profile-list pkg=…`：列表照旧，带 `pkg` 时额外返回 `pkg`/`keys`/`fields`。
+- 注册表命令数 57 → 55，`registry::tests::names_unique_and_sorted_groups` 与
+  HANDOFF/README 的计数同步。
 
-这些要动命令契约、WebUI、文档与测例，等有第二台机器做回归时再一起做。
+### 20.7 还没做的
+
+- `props-on/off`、`autosync-on/off` 仍是成对命令。理论上可合成 `props-mask mode=on|off`
+  这类单命令，但文档/脚本里已经大量按成对写法引用，收益小于改动面，留到有第二台机器回归时再评估；
+- `doctor`（23 项）与 `compat`（8 项）的「重叠」细看只有**探测**这一层真共享：
+  `keystore2` 的 pid + 注入判断已经抽成 `core/src/cmd/diag.rs` 的 `keystore2_probe()`，
+  两边共用一份。其余行虽然名字相近（`keybox`、身份），问的问题不同——
+  doctor 问「现在还好吗」（到期天数、链完整性），compat 问「这台机器能不能用」
+  （根是不是 Google、ABI、SDK），硬合并会把两种语义揉成一个，所以保留两套行文本。

@@ -12,7 +12,7 @@ mkdir -p "$ROOT/mod" "$ROOT/home" "$ROOT/ks"
 trap 'rm -rf "$ROOT"' EXIT
 
 SRC=/data/misc/keystore/.kl-keybox.xml
-[ -s "$SRC" ] || { echo "keybox-import check: no active keybox on device" >&2; exit 1; }
+[ -s "$SRC" ] || { echo "keybox-save check: no active keybox on device" >&2; exit 1; }
 cp "$SRC" "$ROOT/box.xml"
 
 run() {
@@ -21,7 +21,7 @@ run() {
 
 fail=0
 
-out=$(run keybox-import "url=file://$ROOT/box.xml" || true)
+out=$(run keybox-save "url=file://$ROOT/box.xml" || true)
 case "$out" in
     *'"ok":false'*) ;;
     *) echo "  FAIL valid url: expected a JSON error, got: $out" >&2; fail=$((fail + 1)) ;;
@@ -31,13 +31,13 @@ if [ -e "$ROOT/home/.keybox.download" ]; then
     fail=$((fail + 1))
 fi
 
-out=$(run keybox-import "url=file://$ROOT/missing.xml" || true)
+out=$(run keybox-save "url=file://$ROOT/missing.xml" || true)
 case "$out" in
     *'下载失败'*) ;;
     *) echo "  FAIL missing url: expected a download error, got: $out" >&2; fail=$((fail + 1)) ;;
 esac
 
-out=$(run keybox-import || true)
+out=$(run keybox-save || true)
 case "$out" in
     *E_USAGE*) ;;
     *) echo "  FAIL no args: expected E_USAGE, got: $out" >&2; fail=$((fail + 1)) ;;

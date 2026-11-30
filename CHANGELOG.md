@@ -2,6 +2,15 @@
 
 ---
 
+#### 2026-11-30 命令契约收敛：57 → 55
+
+- `keybox-save` 吸收 `keybox-import`：`data=<b64>` / `path=<XML>` / `url=<https>` 三选一，
+  下载临时文件用完即删；`keybox-import` 删除（`tools/check-keybox-import.sh` 改打 `keybox-save`）。
+- `profile-show` 并进 `profile-list pkg=…`：列表照旧，带 `pkg` 时额外返回 `pkg`/`keys`/`fields`，
+  WebUI 的「按应用身份」点开详情改用它。
+- `doctor` / `compat` 的 keystore2 探测抽成 `keystore2_probe()` 一份；其余行语义不同，保持分开。
+- `cargo test` 94 项（`registry` 断言 55 条命令）、`ui-render` 35 项、文档自检 142 处全过。
+
 #### 2026-11-30 界面分层：日常动作留在首屏，高级操作收进折叠
 
 - 新增折叠组件 `disclosure()`（`webui/src/ui.js` + `webui/src/style.css` 的 `.kl-fold*`），

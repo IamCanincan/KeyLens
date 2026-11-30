@@ -290,7 +290,7 @@ export async function render(ctx) {
       variant: 'text',
       title: '查看这个应用覆盖了哪些键',
       onClick: async () => {
-        const shown = await load('profile-show', { pkg: row.pkg }, { noCache: true });
+        const shown = await load('profile-list', { pkg: row.pkg }, { noCache: true });
         const box = card('kl-card-pad');
         const fields = (shown.data && shown.data.fields) || [];
         if (!fields.length) box.appendChild(el('p', 'kl-hint', '这份配置读不出来：' + shown.error));
