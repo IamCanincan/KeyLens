@@ -151,7 +151,7 @@ await tick(20);
   }
 }
 
-/* 写命令往返：名单页关掉自动同步 → autosync-off → toast */
+/* 写命令往返：名单页关掉自动同步 → autosync mode=off → toast */
 await app.show('targets');
 await tick(20);
 {
@@ -160,7 +160,7 @@ await tick(20);
   if (sw) {
     sw.click();
     const ok = await until(() => bodyText().includes('已关闭自动同步'), 2000);
-    check('targets · 写命令 autosync-off 往返', ok, bodyText().slice(0, 40));
+    check('targets · 写命令 autosync mode=off 往返', ok, bodyText().slice(0, 40));
   }
 
   /* 逐包加入：必须是位置参数（restore-apps <pkg>），不能拼成 pkg= */

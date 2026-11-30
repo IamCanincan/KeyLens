@@ -2,14 +2,14 @@
 
 ---
 
-#### 2026-11-30 命令契约收敛：57 → 55
+#### 2026-11-30 命令契约收敛：57 → 51
 
 - `keybox-save` 吸收 `keybox-import`：`data=<b64>` / `path=<XML>` / `url=<https>` 三选一，
   下载临时文件用完即删；`keybox-import` 删除（`tools/check-keybox-import.sh` 改打 `keybox-save`）。
 - `profile-show` 并进 `profile-list pkg=…`：列表照旧，带 `pkg` 时额外返回 `pkg`/`keys`/`fields`，
   WebUI 的「按应用身份」点开详情改用它。
 - `doctor` / `compat` 的 keystore2 探测抽成 `keystore2_probe()` 一份；其余行语义不同，保持分开。
-- `cargo test` 94 项（`registry` 断言 55 条命令）、`ui-render` 35 项、文档自检 142 处全过。
+- `props` 由「查/应用/开/关」四条合成一条：`props` 只读、`props mode=on|off` 开关、`props mode=apply` 重新应用；`autosync` 由两条合成一条（不带 `mode` 现在能读状态）。`props-apply`/`props-on`/`props-off`/`autosync-on`/`autosync-off` 删除，WebUI、演示契约、冒烟脚本同步。
 
 #### 2026-11-30 界面分层：日常动作留在首屏，高级操作收进折叠
 
@@ -18,7 +18,7 @@
 - 身份页：身份层作用域 / 商店签名范围 / 身份自动更新 收进「高级」；
   证据页：keybox 8 个按钮 → 3 个主按钮 +「更多 keybox 操作」；首页新增「先做这两件」引导卡
   （没有 keybox / 快到期 / 名单为空时才出现）。
-- **修语义问题**：`props-on/off` 与 `identity.prop` 的 `spoofProps` 是同一件事的两份记录，
+- **修语义问题**：属性伪装开关（当时的 `props-on/off`）与 `identity.prop` 的 `spoofProps` 是同一件事的两份记录，
   原来关一个另一个还在生效。现在 `props::set_masking()` 与 `identity::save()` 双向同步，
   新增 `identity::set_flag_quiet()` 与单测 `props_flag_and_spoof_props_stay_in_sync`。
 - `cargo test` 94 项、`ui-render` 35 项全过。

@@ -46,8 +46,9 @@ run remove-apps com.google.android.gms
 run identity
 run identity-save FINGERPRINT=google/frankel_beta/frankel:17/BP1A/1:user/release-keys MODEL=Pixel
 run props
-run props-off
-run props-on
+run props mode=off
+run props mode=on
+run props mode=apply
 run keybox-pool
 run keybox-save data=
 run keybox-read name=none.xml
@@ -61,8 +62,9 @@ run clear-log
 run backups
 run backup-create
 run backup-delete name=none
-run autosync-off
-run autosync-on
+run autosync mode=off
+run autosync mode=on
+run autosync
 run doctor
 run update-fetch
 

@@ -70,9 +70,9 @@ schema/contract.json ──▶ 已取消：注册表手写在 core/src/registry.
 
 命令清单以 `keylens-core contract` 为准（注册表手写在 `core/src/registry.rs`），分八组：状态/诊断（status、env、doctor、compat、log、attest-log）、
 名单（targets、target-meta、apps、icons、restore-apps、remove-apps）、身份（identity、identity-save、
-identity-scope、identity-refresh、props、props-apply、props-on、props-off）、keybox（keybox-pool、keybox-save、keybox-read、keybox-use、
+identity-scope、identity-refresh、props（mode=on/off/apply））、keybox（keybox-pool、keybox-save、keybox-read、keybox-use、
 keybox-fetch、keybox-sources、keybox-next、keybox-delete、boot-hash）、备份（backups、backup-create、backup-restore、backup-delete）、
-自更新（update-fetch、update-install）、杂项（clear-log、autosync-on、autosync-off、backend-info）。
+自更新（update-fetch、update-install）、杂项（clear-log、autosync（mode=on/off）、backend-info）。
 
 联网只有一个出口：`core/src/net.rs` 的 `net::command()`（设备上没有 HTTP 库，一律调系统 curl）。
 它统一带 `--connect-timeout 5 --retry 2 --retry-delay 1 --retry-all-errors`——真机实测到

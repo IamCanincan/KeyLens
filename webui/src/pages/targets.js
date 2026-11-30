@@ -47,7 +47,7 @@ async function toggle(pkg, on, ctx) {
 }
 
 async function setAutosync(on, ctx) {
-  const r = await write(on ? 'autosync-on' : 'autosync-off');
+  const r = await write('autosync', { mode: on ? 'on' : 'off' });
   if (!r.ok) {
     toast('切换失败：' + r.error, 'bad');
     return;

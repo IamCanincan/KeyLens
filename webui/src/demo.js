@@ -181,19 +181,17 @@ const CONTRACT = {
   api: 5, binary: 'keylens-core', version: '5.0.0',
   commands: [
     'contract', 'status', 'env', 'backend-info', 'targets', 'target-meta', 'apps', 'icons', 'restore-apps',
-    'remove-apps', 'props', 'props-apply', 'props-on', 'props-off', 'boot-hash', 'identity', 'identity-save',
+    'remove-apps', 'props', 'boot-hash', 'identity', 'identity-save',
     'attest-log', 'keybox-pool', 'keybox-save', 'keybox-read', 'keybox-use', 'keybox-next', 'keybox-delete',
-    'keybox-prune', 'keybox-verify', 'keybox-revoke-check', 'autosync-on', 'autosync-off', 'backups',
+    'keybox-prune', 'keybox-verify', 'keybox-revoke-check', 'autosync', 'backups',
     'backup-create', 'backup-restore', 'backup-delete', 'clear-log', 'log', 'doctor', 'audit', 'update-fetch',
     'update-install',
   ].map((name) => ({ name, group: 'meta', summary: name, page: '', args: [], writes: [] })),
 };
 
 const WRITES = {
-  'autosync-off': { autosync: 'off' },
-  'autosync-on': { autosync: 'on' },
-  'props-on': { props_masking: 'on' },
-  'props-off': { props_masking: 'off' },
+  'autosync': { autosync: 'on' },
+  'props': { props_masking: 'on' },
   'restore-apps': { restored: 1 },
   'remove-apps': { removed: 1 },
 };

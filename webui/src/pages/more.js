@@ -232,7 +232,7 @@ async function settingsPage(ctx) {
   pill.appendChild(el('span', 'kl-switch-knob'));
   sw.appendChild(pill);
   sw.addEventListener('click', async () => {
-    const res = await write(on ? 'props-off' : 'props-on');
+    const res = await write('props', { mode: on ? 'off' : 'on' });
     if (!res.ok) toast('切换失败：' + res.error, 'bad');
     else toast(on ? '已关闭属性伪装' : '已开启属性伪装', 'ok');
     ctx.refresh();

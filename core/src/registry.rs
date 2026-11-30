@@ -48,10 +48,7 @@ pub const COMMANDS: &[Cmd] = &[
     Cmd { name: "profile-list", group: "identity", summary: "按包名的身份配置列表（带 pkg= 时连同键值一起返回）", args: &[arg("pkg", false, "包名；省略=只列名单")], writes: &[], page: "identity" },
     Cmd { name: "profile-save", group: "identity", summary: "给某个应用单独一套身份（覆盖全局 identity.prop）", args: &[arg("pkg", true, "包名"), arg("data", false, "b64 的 KEY=VALUE；也可直接 MODEL=…")], writes: &["profiles_dir"], page: "identity" },
     Cmd { name: "profile-delete", group: "identity", summary: "删掉某个应用的身份配置", args: &[arg("pkg", true, "包名")], writes: &["profiles_dir"], page: "identity" },
-    Cmd { name: "props", group: "props", summary: "17 项属性伪装的当前值", args: &[], writes: &[], page: "props" },
-    Cmd { name: "props-apply", group: "props", summary: "重新应用属性伪装", args: &[], writes: &[], page: "props" },
-    Cmd { name: "props-on", group: "props", summary: "打开属性伪装", args: &[], writes: &["props_off"], page: "props" },
-    Cmd { name: "props-off", group: "props", summary: "关闭属性伪装", args: &[], writes: &["props_off"], page: "props" },
+    Cmd { name: "props", group: "props", summary: "属性伪装：不带 mode 只读，mode=on/off 开关，mode=apply 重新应用", args: &[arg("mode", false, "on / off / apply；省略=只读")], writes: &["props_off"], page: "props" },
 
     Cmd { name: "keybox-pool", group: "keybox", summary: "keybox 池（选中/启用/到期）", args: &[], writes: &[], page: "keybox" },
     Cmd { name: "keybox-save", group: "keybox", summary: "导入 keybox（data=b64 / path=<XML> / url=<https> 三选一）", args: &[arg("data", false, "b64 的 keybox XML"), arg("path", false, "设备上的 keybox XML 路径"), arg("url", false, "https 链接，模块下载后导入"), arg("name", false, "池内名字（默认 sha 前 16 位）")], writes: &["pool_dir", "keybox"], page: "keybox" },
@@ -86,8 +83,7 @@ pub const COMMANDS: &[Cmd] = &[
     Cmd { name: "backup-restore", group: "backup", summary: "恢复备份", args: &[arg("name", true, "")], writes: &[], page: "backups" },
     Cmd { name: "backup-delete", group: "backup", summary: "删除备份", args: &[arg("name", true, "")], writes: &["backups_dir"], page: "backups" },
 
-    Cmd { name: "autosync-on", group: "settings", summary: "打开自动同步", args: &[], writes: &["autosync_off"], page: "settings" },
-    Cmd { name: "autosync-off", group: "settings", summary: "关闭自动同步", args: &[], writes: &["autosync_off"], page: "settings" },
+    Cmd { name: "autosync", group: "settings", summary: "自动同步：不带 mode 只读，mode=on/off 开关", args: &[arg("mode", false, "on / off；省略=只读")], writes: &["autosync_off"], page: "settings" },
     Cmd { name: "update-fetch", group: "update", summary: "检查更新（GitHub release）", args: &[], writes: &[], page: "update" },
     Cmd { name: "update-install", group: "update", summary: "下载并安装更新", args: &[arg("url", false, "")], writes: &[], page: "update" },
 ];
@@ -113,7 +109,7 @@ mod tests {
             assert!(seen.insert(c.name), "重复命令 {}", c.name);
             assert!(!c.summary.is_empty());
         }
-        assert_eq!(COMMANDS.len(), 55, "命令数变了就同步这行（WebUI/文档按它核对）");
+        assert_eq!(COMMANDS.len(), 51, "命令数变了就同步这行（WebUI/文档按它核对）");
     }
 
     #[test]

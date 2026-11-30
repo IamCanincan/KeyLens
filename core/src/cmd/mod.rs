@@ -132,7 +132,7 @@ pub fn dispatch(name: &str, mut args: Args, paths: &Paths) -> Result<J> {
             identity::run(name, args, paths)
         }
         n if n.starts_with("profile-") => profile::run(name, args, paths),
-        "props" | "props-apply" | "props-on" | "props-off" => props::run(name, args, paths),
+        "props" => props::run(name, args, paths),
         n if n.starts_with("keybox-") => keybox::run(name, args, paths),
         "log" | "clear-log" | "doctor" | "compat" | "auth-token" | "boot-source" => diag::run(name, args, paths),
         "store-check" => crate::cmd::store::run(paths),
@@ -165,7 +165,7 @@ pub fn dispatch(name: &str, mut args: Args, paths: &Paths) -> Result<J> {
         "audit" => audit::run(paths, args),
         "attest-log" | "boot-hash" => attest::run(name, args, paths),
         n if n == "backups" || n.starts_with("backup-") => backups::run(name, args, paths),
-        "autosync-on" | "autosync-off" => settings::run(name, args, paths),
+        "autosync" => settings::run(name, args, paths),
         "update-fetch" | "update-install" => update::run(name, args, paths),
         other => match registry::find(other) {
             // 已登记但还没迁移：返回 3，壳据此回落到 legacy 实现。
