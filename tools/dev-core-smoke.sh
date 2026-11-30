@@ -36,11 +36,8 @@ run() {
 run contract
 run status
 run env
-run backend-info
 run targets
-run target-meta pkg=com.google.android.gms
 run apps
-run icons
 run restore-apps com.google.android.gms
 run remove-apps com.google.android.gms
 run identity
@@ -51,7 +48,6 @@ run props mode=on
 run props mode=apply
 run keybox-pool
 run keybox-save data=
-run keybox-read name=none.xml
 run keybox-use name=none.xml
 run keybox-next
 run keybox-delete name=none.xml

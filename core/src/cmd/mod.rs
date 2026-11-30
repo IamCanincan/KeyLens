@@ -8,7 +8,6 @@ pub mod diag;
 pub mod env;
 pub mod identity;
 pub mod keybox;
-pub mod meta;
 pub mod profile;
 pub mod store;
 pub mod props;
@@ -124,8 +123,7 @@ pub fn dispatch(name: &str, mut args: Args, paths: &Paths) -> Result<J> {
         "contract" => contract::run(),
         "status" => status::run(paths),
         "env" => env::run(paths),
-        "backend-info" => meta::backend_info(paths),
-        "targets" | "target-meta" | "apps" | "icons" | "restore-apps" | "remove-apps" => {
+        "targets" | "apps" | "restore-apps" | "remove-apps" => {
             targets::run(name, args, paths)
         }
         "identity" | "identity-save" | "identity-scope" | "identity-refresh" => {

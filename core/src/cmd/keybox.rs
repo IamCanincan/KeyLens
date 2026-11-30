@@ -13,12 +13,6 @@ pub fn run(name: &str, args: &Args, paths: &Paths) -> Result<J> {
     match name {
         "keybox-pool" => keybox::show(paths),
         "keybox-save" => import(args, paths),
-        "keybox-read" => {
-            let name = args
-                .get("name")
-                .ok_or_else(|| Error::Usage("keybox-read 需要 name=<池内文件名>".into()))?;
-            read(name, paths)
-        }
         "keybox-import" => unreachable!("keybox-import 已并入 keybox-save"),
         "keybox-use" => keybox::use_name(paths, args.req("name")?, args.flag("force")),
         "keybox-verify" => keybox::verify(paths, args.get("name")),
@@ -77,20 +71,4 @@ fn import(args: &Args, paths: &Paths) -> Result<J> {
     Err(Error::Usage(
         "keybox-save 需要 data=<b64 的 XML> / path=<设备上的 XML> / url=<https 链接>".into(),
     ))
-}
-
-/// 原文按 UTF-8 文本返回；不是合法 UTF-8 时退回 base64，避免污染 JSON。
-fn read(name: &str, paths: &Paths) -> Result<J> {
-    let bytes = keybox::read(paths, name)?;
-    let mut d = J::obj();
-    d.str("name", name).uint("bytes", bytes.len() as u64);
-    match String::from_utf8(bytes.clone()) {
-        Ok(text) => {
-            d.str("encoding", "utf8").str("keybox", &text);
-        }
-        Err(_) => {
-            d.str("encoding", "base64").str("keybox", &crate::b64::encode(&bytes));
-        }
-    }
-    Ok(d)
 }

@@ -12,9 +12,7 @@ use crate::targets;
 pub fn run(name: &str, args: &Args, paths: &Paths) -> Result<J> {
     match name {
         "targets" => targets_cmd(args, paths),
-        "target-meta" => target_meta(args, paths),
         "apps" => apps(args),
-        "icons" => Ok(J::obj()),
         "restore-apps" => mutate(args, paths, true),
         "remove-apps" => mutate(args, paths, false),
         other => unreachable!("targets::run {other}"),
@@ -64,19 +62,6 @@ fn targets_cmd(args: &Args, paths: &Paths) -> Result<J> {
             arr.push_raw(&o.finish());
         }
     });
-    Ok(d)
-}
-
-fn target_meta(args: &Args, paths: &Paths) -> Result<J> {
-    let pkg = args.req("pkg")?;
-    let list = targets::read_list(paths);
-    let installed: BTreeMap<String, i32> = installed_map();
-    let mut d = J::obj();
-    d.str("pkg", pkg)
-        .opt_int("uid", installed.get(pkg).map(|u| *u as i64))
-        .boolean("installed", installed.contains_key(pkg))
-        .boolean("selected", list.iter().any(|p| p == pkg))
-        .boolean("fixed", targets::FIXED.contains(&pkg));
     Ok(d)
 }
 

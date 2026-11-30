@@ -2,6 +2,21 @@
 
 ---
 
+#### 2026-11-30 命令收口 51 → 47：删掉四个没人走到的入口
+
+- **`icons`**：`core/src/cmd/targets.rs` 里一直是 `=> Ok(J::obj())` 的空壳（界面从 v3 起就自己
+  从桌面缓存取图标），删掉整条命令。
+- **`target-meta`**：只回 `pkg/uid/installed/selected/fixed`，这些字段 `targets` 的名单行里本来
+  就有，界面从来没点过它。删掉。
+- **`keybox-read`**：把池里某份 XML 原文吐给界面，但「这份能不能用」由 `keybox-verify` 回答、
+  「池里有什么」由 `keybox-pool` 回答，原文没有任何界面消费它。删掉（`keybox.rs` 内部的
+  `read()` 保留，verify/bind/next 还在用）。
+- **`backend-info`**：文件头自己写着「给老界面用的宽表」，`关于` 页只挑 8 个字段，其中
+  keystore pid / keybox 到期 / 名单条数 / HAL 版本 `status` 全都有。删掉，关于页改成读
+  `status` 的「运行状态」卡（版本、keystore 注入、HAL 版本、keybox 剩余天数、名单条数）。
+- 顺带删掉零引用且引用上述命令的 `tools/capture-core.sh`。
+- `cargo test` 95 项（命令数断言 51 → 47）；`ui-render` 43 项；`doc-check` 157 处。
+
 #### 2026-11-30 界面去掉「简单 / 完整」两档，改成一套 + 折叠
 
 - 删掉 `webui/src/mode.js`（`simple()` / `setSimple()` / `localStorage['kl-simple']` / `kl-mode` 事件）

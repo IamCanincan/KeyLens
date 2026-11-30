@@ -296,7 +296,7 @@ fn store(paths: &Paths, decoded: Vec<u8>, name_hint: Option<&str>) -> Result<J> 
     Ok(d)
 }
 
-pub fn read(paths: &Paths, name: &str) -> Result<Vec<u8>> {
+fn read(paths: &Paths, name: &str) -> Result<Vec<u8>> {
     let e = check_name(name)?;
     let p = dir(paths).join(e);
     fs::read(&p).map_err(|_| Error::NotFound(format!("pool entry missing: {name}")))

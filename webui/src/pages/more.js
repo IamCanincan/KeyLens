@@ -281,8 +281,8 @@ async function settingsPage(ctx) {
 /* ---------- 关于 ---------- */
 
 async function aboutPage(ctx) {
-  const [env, contract, au, backend, rkp, store, ident] = await Promise.all([
-    load('env'), load('contract', {}, { noCache: true }), load('audit'), load('backend-info'),
+  const [env, contract, au, st, rkp, store, ident] = await Promise.all([
+    load('env'), load('contract', {}, { noCache: true }), load('audit'), load('status'),
     load('rkp'), load('store-check'), load('identity', {}, { noCache: true }),
   ]);
   const page = el('div', 'kl-page');
@@ -310,37 +310,16 @@ async function aboutPage(ctx) {
     page.appendChild(section('系统', sys));
   }
 
-  if (backend.data) {
+  if (st.data) {
+    /* 详情页只放「一眼要看的运行事实」；宽表（hash/路径/字节数）属于日志和命令行 */
     const b = card('kl-card-pad');
-    /* backend-info 是给老界面用的宽表，含 hash/路径等长值；这里只挑人要看的那几个 */
-    const pick = [
-      ['backend', '后端'],
-      ['backend_name', '后端名'],
-      ['module_version', '模块版本'],
-      ['module_dir', '模块目录'],
-      ['target_entries', '名单条数'],
-      ['keybox_bytes', 'keybox 大小'],
-      ['keybox_not_after', 'keybox 到期'],
-      ['keystore_pid', 'keystore pid'],
-    ];
-    let shown = 0;
-    for (const [k, label] of pick) {
-      if (backend.data[k] === undefined || backend.data[k] === null || backend.data[k] === '') continue;
-      let v = backend.data[k];
-      if (k === 'keybox_not_after') {
-        const ms = Number(v);
-        v = ms > 0 ? fmtTime(ms) : '—';
-      } else if (k === 'keybox_bytes') {
-        v = fmtBytes(Number(v));
-      }
-      b.appendChild(row(label, String(v), { mono: k === 'module_dir' }));
-      shown++;
-    }
-    if (!shown) {
-      const keys = Object.keys(backend.data).filter((k) => String(backend.data[k]).length <= 40);
-      for (const k of keys.slice(0, 8)) b.appendChild(row(k, String(backend.data[k]), { mono: true }));
-    }
-    page.appendChild(section('KeyMint HAL', b));
+    const s = st.data;
+    b.appendChild(row('版本', s.version + ' · ' + s.version_code));
+    b.appendChild(row('keystore', s.keystore && s.keystore.running ? 'pid ' + s.keystore.pid + (s.keystore.injected ? ' · 已注入' : ' · 未注入') : '未运行'));
+    b.appendChild(row('KeyMint HAL', s.hook && s.hook.present ? 'v' + s.hook.hal_version + (s.hook.supported ? ' · 门禁通过' : ' · 版本不支持') : '未发现'));
+    b.appendChild(row('keybox', s.keybox && s.keybox.selected ? s.keybox.selected + ' · ' + s.keybox.days_left + ' 天' : '没有生效中的 keybox'));
+    b.appendChild(row('名单', String(s.targets && s.targets.count || 0) + ' 个应用'));
+    page.appendChild(section('运行状态', b));
   }
 
   if (au.data) {

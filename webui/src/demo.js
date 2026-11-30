@@ -180,9 +180,9 @@ const UPDATE = {
 const CONTRACT = {
   api: 5, binary: 'keylens-core', version: '5.0.0',
   commands: [
-    'contract', 'status', 'env', 'backend-info', 'targets', 'target-meta', 'apps', 'icons', 'restore-apps',
+    'contract', 'status', 'env', 'targets', 'apps', 'restore-apps',
     'remove-apps', 'props', 'boot-hash', 'identity', 'identity-save',
-    'attest-log', 'keybox-pool', 'keybox-save', 'keybox-read', 'keybox-use', 'keybox-next', 'keybox-delete',
+    'attest-log', 'keybox-pool', 'keybox-save', 'keybox-use', 'keybox-next', 'keybox-delete',
     'keybox-prune', 'keybox-verify', 'keybox-revoke-check', 'autosync', 'backups',
     'backup-create', 'backup-restore', 'backup-delete', 'clear-log', 'log', 'doctor', 'audit', 'update-fetch',
     'update-install',
@@ -213,9 +213,7 @@ const MAP = {
   audit: AUDIT,
   'update-fetch': UPDATE,
   'boot-hash': { mode: 'auto', source: 'seed', configured: '', effective: '288de4e9…01c9', current: '288de4e9…01c9', status: 'ok' },
-  'target-meta': { pkg: 'com.google.android.gms', uid: 10101, installed: true, selected: true, fixed: true },
   'keybox-revoke-check': { network: false, checked: 0, list: 0, revoked: [], summary: '演示模式不联网' },
-  'backend-info': { hal_version: 2, attest_version: 200, keybox_sha16: '059a99e975644ba3' },
 };
 
 export function demo(cmd, args) {

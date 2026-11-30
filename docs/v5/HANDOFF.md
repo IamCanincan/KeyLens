@@ -59,7 +59,7 @@ docs/v5/     ARCH.md（决策与现状）、PI-DEBUG.md（三绿根因）、DUCK
 - **命令契约**：`keylens-core <命令> k=v …`，输出单个 JSON：
   成功 `{"ok":true,"api":5,"version":"5.0.0","data":{…}}`；
   失败 `{"ok":false,…,"error":{"code":"E_…","message":"…"}}`。
-  退出码 0 成功 / 1 运行时 / 2 参数 / 3 未知或未实现。共 **51 条命令**，注册表在
+  退出码 0 成功 / 1 运行时 / 2 参数 / 3 未知或未实现。共 **47 条命令**，注册表在
   `core/src/registry.rs`（`contract` 命令输出全表，界面按它做契约对拍）。
 - **开机**：`post-fs-data.sh` → `core boot early`（种子、属性）；`service.sh` 等
   `sys.boot_completed` → `core boot late`（HAL/IDENT/选箱/名单/同步库/注入），再起
@@ -902,7 +902,7 @@ SEC1，若 `parameters` 缺失，就从 PKCS#8 的 `AlgorithmIdentifier` 取曲�
 
 ### 20.1 为什么改
 
-51 条命令、5 个 tab、14 个二级页本身不算错，但**同一件事有两条入口**才是真问题：
+47 条命令、4 个 tab、14 个二级页本身不算错，但**同一件事有两条入口**才是真问题：
 属性伪装当时有 `props-on/off`（开关文件）与 `spoofProps`（身份层改写进程属性）两份记录，
 关掉一个另一个还在生效；证据页的 keybox 操作区一口气 8 个按钮并排，日常动作被淹。
 这一轮先做「不动契约」的分层，外加修掉那份双记录（命令本身的收敛见 §20.6 / §20.7）。
@@ -1090,4 +1090,35 @@ Play 完整性 3/3（重启 GMS/Vending 后复测）。
   （最多 6 小时）才把过期箱挪进 `expired/` 并选新的，那之前仍在用过期链；
 - 没有「到期前 48 小时提醒」这类主动通知（只有 `doctor` 的 warn 与 WebUI 的 `days_left`）；
 - 到期日晚于 12-04 的真实场景只能等真到期那天再验一次，本节证据是时钟前移得到的。
+
+## 23 命令收口：51 → 47（2026-11-30）
+
+界面的两档已经并成一套，剩下的冗余在**命令层**：有四条命令界面上没有任何入口，
+各自还有一个「同类命令已经回答了这件事」的替身。删掉的是入口，不是能力：
+
+| 删掉 | 为什么 | 现在用谁 |
+| --- | --- | --- |
+| `icons` | `core/src/cmd/targets.rs` 里一直是 `=> Ok(J::obj())` 的空壳 | 界面自己从桌面缓存取图标 |
+| `target-meta` | 只回 `pkg/uid/installed/selected/fixed`，名单行里都有 | `targets` |
+| `keybox-read` | 把池里 XML 原文吐给界面，没有界面消费 | `keybox-pool`（有什么）+ `keybox-verify`（能不能用） |
+| `backend-info` | 文件头写着「给老界面用的宽表」，关于页只挑 8 个字段 | `status` |
+
+`keybox.rs` 内部的 `read()` 保留（`verify`/`bind`/`next` 还在用），删的只是命令入口。
+`关于` 页原来那张「KeyMint HAL」宽表改成「运行状态」：版本、keystore pid 与注入态、
+HAL 版本与门禁、keybox 剩余天数、名单条数，全部来自 `status`。
+
+一并删掉 `capture-core.sh`（`tools/` 下的零引用脚本，且它调用的正是上面删掉的命令）。
+
+验证：`cargo test` 95 项（注册表断言 51 → 47）、`ui-render` 43 项、`doc-check` 157 处、
+全量构建与真机 `verify-device` 32 项 fail=0（装机后 `contract` 回 47 条）。
+
+### 23.1 还没删、但值得讨论的
+
+- `keybox-bind` / `keybox-bind-list`（按 uid 用不同的箱子）：原生侧 `ta_for_call()` 与
+  `.kl-keybox-map` 就是为它存在的，删它要动 native；且「一个池养多个箱子」本身是真需求，
+  不建议为了少两条命令动它；
+- `store-check`：`spoofSignature` 做掉之后它更像「诊断」，但它是唯一能回答「这台机器的商店
+  是不是被重签过」的入口，删了换机时就没法判断要不要开 `spoofSignature`；
+- `boot-source` / `auth-token`：两个策略开关，`strict`/`keybox` 是默认且安全的一档，另一档
+  是逃生口；删逃生口比删诊断更危险。
 

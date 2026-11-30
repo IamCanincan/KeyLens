@@ -32,12 +32,9 @@ pub const COMMANDS: &[Cmd] = &[
     Cmd { name: "contract", group: "meta", summary: "输出本契约（api/命令/参数/写入）", args: &[], writes: &[], page: "" },
     Cmd { name: "status", group: "status", summary: "核心状态：keystore/注入/watchdog/名单/keybox/证词", args: &[], writes: &[], page: "home" },
     Cmd { name: "env", group: "status", summary: "环境：路径、设备、SDK、SELinux、架构", args: &[], writes: &[], page: "home" },
-    Cmd { name: "backend-info", group: "status", summary: "KeyMint HAL 版本与 attest 配置", args: &[], writes: &[], page: "about" },
 
     Cmd { name: "targets", group: "targets", summary: "目标名单（uid 与包名）", args: &[arg("refresh", false, "1=先按当前安装状态刷新")], writes: &[], page: "targets" },
-    Cmd { name: "target-meta", group: "targets", summary: "单个应用：安装态/选中态/uid", args: &[arg("pkg", true, "包名")], writes: &[], page: "targets" },
     Cmd { name: "apps", group: "targets", summary: "已安装应用列表（可带关键词）", args: &[arg("q", false, "关键词")], writes: &[], page: "apps" },
-    Cmd { name: "icons", group: "targets", summary: "应用图标索引", args: &[], writes: &[], page: "apps" },
     Cmd { name: "restore-apps", group: "targets", summary: "把新装应用补进名单", args: &[], writes: &["targets", "installed_last"], page: "targets" },
     Cmd { name: "remove-apps", group: "targets", summary: "把已卸载应用移出名单", args: &[], writes: &["targets", "installed_last"], page: "targets" },
 
@@ -52,7 +49,6 @@ pub const COMMANDS: &[Cmd] = &[
 
     Cmd { name: "keybox-pool", group: "keybox", summary: "keybox 池（选中/启用/到期）", args: &[], writes: &[], page: "keybox" },
     Cmd { name: "keybox-save", group: "keybox", summary: "导入 keybox（data=b64 / path=<XML> / url=<https> 三选一）", args: &[arg("data", false, "b64 的 keybox XML"), arg("path", false, "设备上的 keybox XML 路径"), arg("url", false, "https 链接，模块下载后导入"), arg("name", false, "池内名字（默认 sha 前 16 位）")], writes: &["pool_dir", "keybox"], page: "keybox" },
-    Cmd { name: "keybox-read", group: "keybox", summary: "读 keybox 原文与解析结果", args: &[arg("name", false, "默认当前选中")], writes: &[], page: "keybox" },
     Cmd { name: "keybox-use", group: "keybox", summary: "切换到指定 keybox 并热换（过期的需 force=1）", args: &[arg("name", true, "池内名字"), arg("force", false, "允许启用已过期的 keybox")], writes: &["keybox", "pool_dir"], page: "keybox" },
     Cmd { name: "keybox-next", group: "keybox", summary: "启用下一份可用 keybox", args: &[], writes: &["keybox", "pool_dir"], page: "keybox" },
     Cmd { name: "keybox-delete", group: "keybox", summary: "从池里删除一份 keybox", args: &[arg("name", true, "池内名字")], writes: &["pool_dir"], page: "keybox" },
@@ -109,7 +105,7 @@ mod tests {
             assert!(seen.insert(c.name), "重复命令 {}", c.name);
             assert!(!c.summary.is_empty());
         }
-        assert_eq!(COMMANDS.len(), 51, "命令数变了就同步这行（WebUI/文档按它核对）");
+        assert_eq!(COMMANDS.len(), 47, "命令数变了就同步这行（WebUI/文档按它核对）");
     }
 
     #[test]
