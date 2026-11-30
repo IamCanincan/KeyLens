@@ -277,6 +277,11 @@ sig-spoof: genuine com.android.vending certs=4 kept=4 round-trip=1
 且没有 `Build spoofed` 行；改回 `play` 后同一应用变成 `skip com.android.settings`。
 商店路径没变（`scope hit` + `sig-spoof: genuine … kept=4`）。
 
+all 模式短跑（2026-11-30，解锁后）：`all` 下新起的 Settings 与 `com.tencent.mobileqq`
+都是 `sig-only hit` + `sig-hook installed (… parcel=1)`，期间没有 `FATAL EXCEPTION` /
+`ANR in`；跑完立刻改回 `play`，`identity.prop` 复核为 `SPOOF_SIG_SCOPE=play`。只是
+冒烟级别，不是长时间压测（压测仍列在 §8.4）。
+
 开关：`spoofSignature=true`（总开关，WebUI 身份页 / `identity-save` 都能写），配
 `SPOOF_SIG_SCOPE=play|all`（play 只跟身份作用域，all 铺到每个 64 位进程）。改身份层
 **代码**必须重启手机（zygote 启动时加载 zygisk/arm64-v8a.so）；只改这两个键不用重启，
