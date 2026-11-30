@@ -2,6 +2,17 @@
 
 ---
 
+#### 2026-11-30 身份页「按应用覆盖」修好，冗余实现清理
+
+- **修 bug**：身份页读 `profile-list` 的返回值读错了字段（`profs.profiles` 应为
+  `profs.data.profiles`），导致不管配了几个应用都显示「还没有按应用单独配置的身份」。
+- `profile-show` 之前没有任何入口（57 条命令里唯一一条），现在点应用名就能看它覆盖了哪些键。
+- 清理：`getprop` 四份合成一份（`sys::getprop_any`）；删掉 `ends_with`、`companion_lines`
+  等死代码；管家不再重复跑 `keybox-prune`（`boot late` 已做）；doctor 的项数文案 21 → 23。
+- 四份无人引用的调研文档移进 `docs/v5/archive/`。`cargo check` 零警告、`cargo test` 93 项全过。
+
+---
+
 #### 2026-11-30 KeyMint 侧 host 单测离线可跑
 
 - 开发机出网受限（`hex` 依赖来自 crates.io、系统缺 `pkg-config`/`libssl-dev`），
