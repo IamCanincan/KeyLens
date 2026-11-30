@@ -1,12 +1,14 @@
 // AIBinder_transact hook for keystore2.
 //
-// Every loaded module that imports the binder symbols gets its GOT patched
-// (see HookCallback / dl_iterate_phdr): AIBinder_transact plus the two
+// Every module in this process that imports the binder symbols gets its GOT
+// patched (see HookCallback / dl_iterate_phdr): AIBinder_transact plus the two
 // AServiceManager lookup calls, so both the transact path and the "fetch the
-// HAL once at startup" path land here.  Our own .so does not import them, so
-// its calls to the real HAL are deliberately left alone.  Every KeyMint
-// transaction is redirected to an in-process local device which decides per
-// request whether to serve the software TA or forward to the real HAL.
+// HAL once at startup" path land here.  Our own .so is skipped by mapping base,
+// not by name (it is unlinked after injection), so its forwards to the real HAL
+// stay direct.  Modules loaded after injection are picked up by RescanModules.
+// Every KeyMint transaction is redirected to an in-process local device which
+// decides per request whether to serve the software TA or forward to the real
+// HAL.
 
 #include <android/binder_auto_utils.h>
 #include <android/binder_ibinder.h>
@@ -327,7 +329,7 @@ int PageProt(uintptr_t addr) {
 }
 
 bool HookRelaRange(uint64_t base, uint64_t symtab, uint64_t strtab, const Elf64_Rela* rel,
-                   size_t count, const char* symbol, void* hook, void** orig) {
+                   size_t count, const char* symbol, const char* module, void* hook, void** orig) {
   bool found = false;
   for (size_t i = 0; i < count; ++i) {
     unsigned sym = ELF64_R_SYM(rel[i].r_info);
@@ -350,13 +352,13 @@ bool HookRelaRange(uint64_t base, uint64_t symtab, uint64_t strtab, const Elf64_
     __builtin___clear_cache(reinterpret_cast<char*>(page), reinterpret_cast<char*>(page) + ps);
     mprotect(reinterpret_cast<void*>(page), (size_t)ps, old_prot);
     found = true;
-    LOGI("patched %s slot=%p orig=%p", symbol, slot, *orig);
+    LOGI("patched %s in %s slot=%p orig=%p", symbol, module, slot, *orig);
   }
   return found;
 }
 
 bool HookModule(uint64_t base, const Elf64_Phdr* phdrs, size_t phnum, const char* symbol,
-                void* hook, void** orig) {
+                const char* module, void* hook, void** orig) {
   const Elf64_Dyn* dyn = nullptr;
   size_t dyn_count = 0;
   for (size_t i = 0; i < phnum; ++i) {
@@ -394,34 +396,66 @@ bool HookModule(uint64_t base, const Elf64_Phdr* phdrs, size_t phnum, const char
   bool found = false;
   if (jmprel && pltrelsz && pltrel == DT_RELA) {
     found |= HookRelaRange(base, symtab, strtab, reinterpret_cast<const Elf64_Rela*>(jmprel),
-                           pltrelsz / sizeof(Elf64_Rela), symbol, hook, orig);
+                           pltrelsz / sizeof(Elf64_Rela), symbol, module, hook, orig);
   }
   if (rela && relasz) {
     found |= HookRelaRange(base, symtab, strtab, reinterpret_cast<const Elf64_Rela*>(rela),
-                           relasz / sizeof(Elf64_Rela), symbol, hook, orig);
+                           relasz / sizeof(Elf64_Rela), symbol, module, hook, orig);
   }
   return found;
 }
+
+// 自己的映射基址：注入进去的这份 .so 也会出现在 dl_iterate_phdr 里，
+// 而它的转发调用（g_real_transact）必须是直调，一旦把它自己的 GOT 槽也改掉，
+// 就会变成 HookedTransact → HookedTransact 的无限递归。用 dladdr 取基址而不是
+// 比文件名，注入后文件已经 unlink，名字不可靠。
+uint64_t SelfModuleBase() {
+  static uint64_t base = 0;
+  static bool done = false;
+  if (!done) {
+    Dl_info di{};
+    if (dladdr(reinterpret_cast<void*>(&SelfModuleBase), &di) && di.dli_fbase) {
+      base = reinterpret_cast<uint64_t>(di.dli_fbase);
+    }
+    done = true;
+  }
+  return base;
+}
+
+int g_patched_modules = 0;
 
 int HookCallback(dl_phdr_info* info, size_t, void*) {
   if (!info) return 0;
   const char* name = info->dlpi_name ? info->dlpi_name : "";
   const char* base = strrchr(name, '/');
   base = base ? base + 1 : name;
-  if (name[0] != '\0' && std::strcmp(base, "keystore2") != 0) return 0;
   const uint64_t mod_base = static_cast<uint64_t>(info->dlpi_addr);
+  const uint64_t self = SelfModuleBase();
+  if (self && mod_base == self) return 0;
+  const char* label = name[0] != '\0' ? base : "keystore2";
   bool transact = HookModule(mod_base, info->dlpi_phdr, info->dlpi_phnum, "AIBinder_transact",
-                             reinterpret_cast<void*>(&HookedTransact),
+                             label, reinterpret_cast<void*>(&HookedTransact),
                              reinterpret_cast<void**>(&g_real_transact));
   bool get = HookModule(mod_base, info->dlpi_phdr, info->dlpi_phnum, "AServiceManager_getService",
-                        reinterpret_cast<void*>(&HookedGetService),
+                        label, reinterpret_cast<void*>(&HookedGetService),
                         reinterpret_cast<void**>(&g_real_get_service));
   bool wait = HookModule(mod_base, info->dlpi_phdr, info->dlpi_phnum,
-                         "AServiceManager_waitForService",
+                         "AServiceManager_waitForService", label,
                          reinterpret_cast<void*>(&HookedWaitForService),
                          reinterpret_cast<void**>(&g_real_wait_for_service));
-  if (transact || get || wait) return 1;
+  if (transact) ++g_patched_modules;
   return 0;
+}
+
+// AIDL 客户端库（android.hardware.security.keymint-V5-ndk.so 之类）是
+// keystore2 用到时才 dlopen 的，注入那一刻还没进链接器链。所以装完先密扫
+// 一阵子：前 2 分钟每 2 秒扫一次，之后每 30 秒一次。重复扫描是安全的，
+// HookRelaRange 看到槽已经指向 hook 就直接跳过。
+void RescanModules() {
+  for (int i = 0;; ++i) {
+    dl_iterate_phdr(HookCallback, nullptr);
+    std::this_thread::sleep_for(std::chrono::seconds(i < 60 ? 2 : 30));
+  }
 }
 
 void LoadTargets() {
@@ -623,9 +657,10 @@ extern "C" __attribute__((visibility("default"))) bool entry(void*) {
     LOGE("AIBinder_transact not found in keystore2");
     return false;
   }
-  LOGI("keymint hook installed, keybox expires %lld, attestation v%d, ids %d",
-       static_cast<long long>(kl_km_not_after(g_ta)), kl_km_attest_version(g_ta),
-       kl_km_attest_ids(g_ta));
+  LOGI("keymint hook installed in %d module(s), keybox expires %lld, attestation v%d, ids %d",
+       g_patched_modules, static_cast<long long>(kl_km_not_after(g_ta)),
+       kl_km_attest_version(g_ta), kl_km_attest_ids(g_ta));
   std::thread(WatchKeystoreFiles).detach();
+  std::thread(RescanModules).detach();
   return true;
 }

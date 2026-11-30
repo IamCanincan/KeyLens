@@ -63,8 +63,10 @@ docs/v5/     ARCH.md（决策与现状）、PI-DEBUG.md（三绿根因）、DUCK
 - **开机**：`post-fs-data.sh` → `core boot early`（种子、属性）；`service.sh` 等
   `sys.boot_completed` → `core boot late`（HAL/IDENT/选箱/名单/同步库/注入），再起
   `keylens-watch` 与六小时一轮的管家（prune 过期池项、吊销检查、重跑 boot late）。
-- **拦截**：ptrace 注入 libkeylens.so，GOT 补 `AIBinder_transact` +
-  `AServiceManager_getService` + `AServiceManager_waitForService`；目标 UID 走本地
+- **拦截**：ptrace 注入 libkeylens.so，给进程内**每个**导入 `AIBinder_transact` /
+  `AServiceManager_getService` / `AServiceManager_waitForService` 的模块补 GOT，并按映射基址跳过
+  自己（注入后 .so 已 unlink，不能按文件名判断）；注入之后才 dlopen 的 AIDL 客户端由后台线程
+  每 2 秒重扫（2 分钟后每 30 秒）。目标 UID 走本地
   `KlDevice : BnKeyMintDevice`（类型化 relay），其余转发真 HAL；认不出的方法回落真 HAL。
   HAL 版本门禁读 `.kl-hal-info` 的 `attest_version`，只接管 v1–v5，结果写 `.kl-hook-state`。
 - **三绿的真正根因**（已修，见 `docs/v5/PI-DEBUG.md`）：TA 里
@@ -150,9 +152,12 @@ node tools/pi-play.mjs --wait 40                                             # �
    `pi.successors=0`（没有更晚的 Google 根可接替）。到期当天 STRONG 会掉，需要用户放
    1–2 份长期有效的 keybox。
 2. **发布链闭环**：根目录 `update.json` 是已发布版本的更新入口，目前指向 v3.0.7。构建只生成 `dist/update.candidate.json` 候选清单。正式发布时先上传并核对 ZIP，再更新根目录清单。
-3. **可选项**：多模块 GOT；
-   注入提前到 keystore2 启动前（现在入口 A 只是兜底——keystore2 启动时就把 HAL 取进缓存，
-   证据见 `docs/v5/RELAY-PLAN.md` 的 M0 结论）；真机 UI 手点一遍（脚本只验文本）。
+3. **可选项**：注入提前到 keystore2 启动前——**评估后不做**：RELAY-PLAN M0 实测入口 B 已覆盖全部
+   现有调用（零 `relay miss`），入口 A 只在 HAL 迟连/重连时起作用，preload 不会改变任何可观测行为，
+   反而要动 init/装载层。真机 UI 手点一遍仍待做（脚本只验文本；需解锁屏幕）。
+   多模块 GOT 已完成（2026-11-30，真机 keystore2 里补到 8 个模块，含
+   `android.hardware.security.keymint-V5-ndk.so`、`android.security.compat-ndk.so`、
+   `android.system.keystore2-V6-ndk.so`、`rkp-V3-ndk.so` 等）。
 4. **spoofSignature 的覆盖面**：默认只改 in-scope 进程（商店与 DroidGuard）看到的商店签名。
    已经加了 `SPOOF_SIG_SCOPE=all`（只铺 binder hook、不做机型伪装，见 §11.1），还没在
    真机上长时间验证「所有应用都装 hook」的稳定性与开销；32 位进程仍然装不上（要补

@@ -22,6 +22,19 @@
 - `spoofProvider` 论证后不做（PIF 那套是让 DroidGuard 拿不到证书链，会拆掉本模块自己的
   证明），理由见 `docs/v5/HANDOFF.md` §11.2。
 
+#### 2026-11-30 多模块 GOT（keystore2 里不再只补主程序）
+
+- `native/keymint_hook.cpp` 去掉「只补 keystore2 主可执行文件」的过滤：进程内所有导入
+  `AIBinder_transact` / `AServiceManager_getService` / `AServiceManager_waitForService` 的模块都补，
+  日志逐条打模块名，安装时汇总 `installed in N module(s)`。真机 keystore2 实测 8 个模块。
+- 跳过自己的那份映射改用 `dladdr` 取基址（注入后 .so 已 unlink，文件名不可靠）；
+  新增 `RescanModules()` 后台线程：前 2 分钟每 2 秒重扫，之后每 30 秒，覆盖注入后才 dlopen 的
+  AIDL 客户端（`keymint-V5-ndk`、`compat-ndk`、`keystore2-V6-ndk`、`rkp-V3-ndk` 等）。
+- 验证：重启 keystore2 后补到 8 个模块；`keystore_cli_v2 generate` 成功；`doctor` 23 项 bad=0；
+  `tools/verify-device.ps1` 32 项 fail=0（warn 仍是 keybox/旧链/身份一致性那 4 条）。
+- 同一轮评估了「注入提前到 keystore2 启动前」：RELAY-PLAN M0 实测入口 B 已覆盖全部调用且零
+  `relay miss`，preload 不会改变可观测行为，按不做处理（结论写进 HANDOFF §8.3 与 ARCH §16）。
+
 #### 2026-11-30 按应用的身份配置（profiles）
 
 - `profiles/<包名>.prop`：给单个应用一套身份，只写要覆盖的键（如 `MODEL`、`MANUFACTURER`），

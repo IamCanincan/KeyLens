@@ -166,8 +166,11 @@ v5 判定顺序（`route.cpp`，纯函数，主机可单测）：
 
 ### 7.3 拦截层
 
-- GOT 补丁从「只补 keystore2 主可执行文件」扩到**所有导入 `AIBinder_transact` 的模块**（跳过
-  libbinder_ndk 自身，避免递归），仍以内联 hook 作为兜底（可选，默认关）。
+- GOT 补丁从「只补 keystore2 主可执行文件」扩到**所有导入 `AIBinder_transact` 的模块**：注入时扫一遍，
+  之后后台线程每 2 秒重扫（2 分钟后每 30 秒），把 lazily dlopen 的 AIDL 客户端也补上（`keymint-V5-ndk`、
+  `compat-ndk`、`keystore2-V6-ndk`、`rkp-V3-ndk`、`sharedsecret-V1-ndk`、`secureclock-V1-ndk`、
+  `confirmationui-V1-ndk`；2026-11-30 真机 keystore2 实测 8 个模块）。跳过自己的那份映射
+  （按 `dladdr` 取的基址，注入后 .so 已 unlink、文件名不可靠），否则转发调用会被自己的槽再拦一次而递归。
 - **版本门禁**：启动时解析 `/vendor/etc/vintf/manifest/*keymint*.xml` 的 `version`，只对已验证的
   KeyMint AIDL 版本（1/2/3/4/5）启用拦截；未知版本一律透传并在 `.kl-status` 写 `hal_unsupported=<ver>`，
   不再「静默失效」。
@@ -327,7 +330,7 @@ v5 判定顺序（`route.cpp`，纯函数，主机可单测）：
 | 界面过渡 | 完成（11-28 替换） | 旧的 `native/webui/` 与 `compat.js` 已删除；新界面 `webui/src/**` 直接吃 JSON 契约，`tools/webui-build.mjs` 出单文件产物，`ui-render` 35 项渲染断言 + 两条跨层单测 |
 | 真机三绿 | 完成 | 2026-11-28 实测 Play 商店「检查完整性」返回 `MEETS_BASIC_INTEGRITY, MEETS_DEVICE_INTEGRITY, MEETS_STRONG_INTEGRITY`。根因是 TA 拒绝 ID 证词（`CANNOT_ATTEST_IDS`：GMS 按真实机型请求、模块预置伪装身份），改成回显调用方请求后通过；验收 `node tools/pi-play.mjs`，细节见 `docs/v5/PI-DEBUG.md` |
 | 三绿就绪自检 | 完成 | `keylens-core pi` 把「链到 Google 根 / 叶证书剩几天 / 是否命中吊销 / TA 是否接管 / 名单有没有 GMS·Vending / 池里有没有更晚的 Google 根」汇成一行 JSON；`verify-device.ps1` 第 25 项硬断言，WebUI 首页「三绿就绪」卡片带一键复检 |
-| P2 原生深水区 | 进行中 | 已完成：认证绑定密钥 fail-closed、keybox 池去重/过期锁/摘要修错、看门狗自愈与 keystore2 重启重注入实测、证词 ROT 跟 keybox 走。待做：多模块 GOT、HAL 版本门禁 + 未知事务码回落、AIDL relay（方案见 `docs/v5/RELAY-PLAN.md`，M0 探针起步）。`chars_` 只是进程内缓存，未命中会从 TA 重算，**不算缺口** |
+| P2 原生深水区 | 进行中 | 已完成：认证绑定密钥 fail-closed、keybox 池去重/过期锁/摘要修错、看门狗自愈与 keystore2 重启重注入实测、证词 ROT 跟 keybox 走、多模块 GOT（2026-11-30）。「注入提前到 keystore2 启动前」按 RELAY-PLAN M0 结论不做（入口 B 已覆盖全部调用、零 miss）。待做：真机 UI 手点。`chars_` 只是进程内缓存，未命中会从 TA 重算，**不算缺口** |
 | P3 前端重写 | 完成 | MD3 五主页面 + 六二级页；`webui-build --check` 进 CI 与 `build.sh` |
 | 自动维护 | 完成 | 管家每 6 小时 `keybox-prune` + `keybox-revoke-check` + `boot late`；换箱后重启 GMS/Vending；过期满箱归档到 `keyboxes/expired/`（0700）、吊销命中归档到 `keyboxes/revoked/`（0700）。只要池里有一份长期有效的 Google 根 keybox，三绿到期自动接上 |
 | 环境隐藏 | 完成 | `keylens-core audit` 自查磁盘/属性痕迹，零问题；`verify-device.ps1` 31 项含该断言。真机上抓出并修掉 `expired/` 0777、`.lock` 0666、`backups/` 0777 |
