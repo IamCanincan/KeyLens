@@ -734,3 +734,61 @@ attestation 扩展（本机箱子没有），否则 `sha256(seed||label)` ——
 ### 17.3 命令数
 
 `boot-source` 是第 **57** 条命令（`HANDOFF` §4 / `README.md` 已同步）。
+
+## 18. 多用户、反检测面审计、商店指纹开关（2026-11-30）
+
+### 18.1 FBE storage key 必须留在真 TEE（修 work profile 建不出来的 bug）
+
+`targets` 快照的第一行是 `0`，意思是「uid 0 也算目标」——这是给 `keystore_cli_v2` /
+`app_process` 这类 root 自测用的。但 keystore2 在替 **vold** 做文件级加密时，HAL 调用的
+调用方 uid 恰好也是 0：于是 `generateKey` 落到软件 TA，参数里带 `Tag::STORAGE_KEY` 和
+厂商扩展 tag（本机是 `0x70003F49`，Sony 的 FBE 标记），TA 按 `INVALID_ARGUMENT` 拒掉，
+`vold` 报 `keystore2 Keystore generateKey returned service specific error: -38`，
+`pm create-user` 直接失败（`Failed to protect CE key for user N`）。
+
+修法：`generateKey` / `importKey` 开头先看参数里有没有 `Tag::STORAGE_KEY`，有就原样转发
+真 TEE（日志 `system-level key creation forwarded to the real TEE`）。storage key 的 blob
+之后由真 HAL 做 begin/finish，软件 TA 本来也用不了；非 storage key 的路径不变。
+
+真机证据：修之前 `pm create-user KLMultiTest` 报 `Failed to protect CE key for user 10`，
+把 `libkeylens.so` 移走再重启 keystore2 就能建成功；修之后（hook 正常注入）`pm create-user`
+直接 `Success: created user 15`。
+
+### 18.2 多用户 / 工作资料的名单
+
+`core/src/targets.rs` 原本就有副用户解析（`pm list users` + `pm list packages -U --user <id>`），
+本轮真机验证了一遍：建临时用户 15 → `pm install-existing --user 15 com.tencent.mobileqq`
+→ `targets resolve` 的 `uids` 里出现 `1510099 / 1510101 / 1510148 / 1510213`（GMS、商店、
+GSF 等目标包在用户 15 的 uid）→ `pm remove-user 15` 后快照回到只剩用户 0 的 uid。
+isolated 进程的宿主反查也补了副用户路径：先 `stat("/data/user/<uid/100000>/<包名>")`，
+再回落 `/data/data/<包名>`（`native/keymint_local.cpp` 的 `IsolatedHostUid(pid, caller, host)`）。
+
+### 18.3 反检测面审计（`audit` 扩展）
+
+`audit` 原来只查「模块/keystore 目录里有没有 group/other 可读的文件」和「属性里有没有
+keylens 字样」。本轮补两项：
+
+- `injected_procs`：扫 `/proc/*/maps` 里映射 `.kl-keylens` 的进程，非 keystore 域（uid≠0
+  且进程名不以 `keystore` 开头）就记一条 issue——用来发现 GOT 补丁铺得过宽；
+- `selinux_enforcing`：permissive 下任何隐藏都失效，单独给一条 note。
+
+真机输出：`{"ok":true,"checked":272,"issues":[],"injected_procs":1,"selinux_enforcing":true}`。
+
+**没有做** Shamiko 级的挂载/命名空间隐藏，理由：本模块不往应用命名空间挂任何东西
+（identity 走 Zygisk、认证链走 keystore2 内的 HAL 代理），应用侧能看到的残留只有
+Zygisk 本身与 root 方案自身的痕迹，那属于 KernelSU/Magisk 的隐藏职责；在模块内做
+mount 层伪装既没有对应挂载点可藏，也容易把自己搞坏。
+
+### 18.4 `spoofVendingFinger`
+
+PIFork 的 `spoofVendingFinger` 与 `spoofVendingBuild` 不等价：前者只换商店进程看到的
+`Build.FINGERPRINT`，后者整套换。本轮把前者补上（`native/keylens-identity/identity.cpp`
+的 `spoof_vending_fingerprint()` + `Config::spoof_vending_finger`），`identity.rs` 的
+`ALLOWED` / `SHOWN` 加 `spoofVendingFinger`。分支顺序：`spoofVendingBuild` 优先（它已经
+覆盖指纹），其次 `spoofVendingFinger`。
+
+真机证据（关掉 spoofVendingBuild、只开 finger）：商店进程日志
+`KeyLensIdentity: Vending FINGERPRINT spoofed`；再开 `spoofVendingSdk` 日志出现
+`Vending SDK_INT spoofed to 32`。两项验证完已恢复 `spoofVendingBuild=true`、
+`spoofVendingFinger=false`、`spoofVendingSdk=false`。`node tools/pi-play.mjs --wait 40`
+在这轮改动之后仍然是 `play: 3/3 [BASIC DEVICE STRONG]`。

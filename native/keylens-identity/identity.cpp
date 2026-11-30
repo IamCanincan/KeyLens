@@ -68,6 +68,7 @@ struct Config {
   bool spoof_props = false;
   bool spoof_vending_build = false;
   bool spoof_vending_sdk = false;
+  bool spoof_vending_finger = false;
   // 商店签名伪装：spoofSignature 是总开关，SPOOF_SIG_SCOPE=all 把它铺到所有进程
   // （只装 binder hook，不碰 Build / 属性，所以不会把机型伪装带进别的应用）。
   bool spoof_sig = false;
@@ -93,6 +94,7 @@ struct Config {
     spoof_props = get("spoofProps") == "true";
     spoof_vending_build = get("spoofVendingBuild") == "true";
     spoof_vending_sdk = get("spoofVendingSdk") == "true";
+    spoof_vending_finger = get("spoofVendingFinger") == "true";
     spoof_sig = get("spoofSignature") == "true";
     sig_all = spoof_sig && get("SPOOF_SIG_SCOPE") == "all";
   }
@@ -310,6 +312,18 @@ void set_string_field(JNIEnv* env, jclass clazz, const char* name, const std::st
   env->SetStaticObjectField(clazz, field, string);
   env->DeleteLocalRef(string);
   if (env->ExceptionCheck()) env->ExceptionClear();
+}
+
+// PIFork 的 spoofVendingFinger 语义：只把商店进程看到的 Build.FINGERPRINT 换成配置里的
+// 指纹，不碰其它 Build 字段（spoofVendingBuild 是整套换）。两者可独立开关。
+void spoof_vending_fingerprint(JNIEnv* env, const Config& cfg) {
+  jclass build = env->FindClass("android/os/Build");
+  if (!build) {
+    env->ExceptionClear();
+    return;
+  }
+  set_string_field(env, build, "FINGERPRINT", cfg.get("FINGERPRINT"));
+  env->DeleteLocalRef(build);
 }
 
 void spoof_build(JNIEnv* env, const Config& cfg) {
@@ -1014,6 +1028,10 @@ class KeyLensIdentity : public zygisk::ModuleBase {
     } else if (vending_ && active_.spoof_vending_build) {
       spoof_build(env_, active_);
       LOGI("Build spoofed for Play Store");
+    } else if (vending_ && active_.spoof_vending_finger) {
+      // 只换指纹：spoofVendingBuild 没开时也能单独对齐商店看到的 FINGERPRINT。
+      spoof_vending_fingerprint(env_, active_);
+      LOGI("Vending FINGERPRINT spoofed");
     } else if (broad && active_.spoof_build) {
       spoof_build(env_, active_);
       LOGI("Build spoofed for scoped app");

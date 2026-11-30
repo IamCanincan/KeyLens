@@ -519,6 +519,16 @@ bool AnyLevelEarlyBootOnly(const std::vector<KeyCharacteristics>& chars) {
   return false;
 }
 
+// 系统级密钥（vold 给每个用户建的 FBE storage key）必须留在真 TEE。它们的 blob 之后
+// 要交给真 HAL 做 begin/finish，软件 TA 用不了；参数里还常带厂商扩展 tag（0x7000xxxx）。
+// targets 里写 uid 0 是给 keystore_cli 自测用的，不能让系统级请求也落到 TA 上。
+bool HasStorageKey(const std::vector<KeyParameter>& params) {
+  for (const auto& p : params) {
+    if (p.tag == Tag::STORAGE_KEY) return true;
+  }
+  return false;
+}
+
 // 错误码与 AIDL 的 ErrorCode.aidl 对齐（-73 EARLY_BOOT_ENDED，-26 KEY_USER_NOT_AUTHENTICATED）。
 constexpr int kErrEarlyBootEnded = -73;
 
@@ -540,9 +550,10 @@ bool ProcName(pid_t pid, std::string* out) {
 }
 
 // isolated 进程（appId 90000–99999，例如 WebView 的 sandboxed_process0）的名字形如
-// "com.example.pkg:sandboxed_process0:…"；取 ':' 前那段当包名，用 /data/data 的属主
-// 反查宿主 uid（/data/data 是指向 /data/user/0 的符号链接，属主就是 app uid）。
-bool IsolatedHostUid(pid_t pid, uid_t* host) {
+// "com.example.pkg:sandboxed_process0:…"；取 ':' 前那段当包名，用包目录的属主反查宿主
+// uid。多用户/工作资料下先查 /data/user/<uid/100000>/<包名>，再回落 /data/data（= 用户
+// 0）。两处都是真实目录（不是 /proc），stat 拿到的 st_uid 就是该用户的 app uid。
+bool IsolatedHostUid(pid_t pid, uid_t caller, uid_t* host) {
   std::string name;
   if (!ProcName(pid, &name)) return false;
   const size_t colon = name.find(':');
@@ -552,6 +563,15 @@ bool IsolatedHostUid(pid_t pid, uid_t* host) {
     if (!(std::isalnum(static_cast<unsigned char>(c)) || c == '.' || c == '_')) return false;
   }
   struct stat st {};
+  const unsigned user = static_cast<unsigned>(caller / 100000);
+  if (user > 0) {
+    char per_user[160];
+    snprintf(per_user, sizeof(per_user), "/data/user/%u/%s", user, name.c_str());
+    if (stat(per_user, &st) == 0) {
+      *host = st.st_uid;
+      return true;
+    }
+  }
   const std::string dir = "/data/data/" + name;
   if (stat(dir.c_str(), &st) != 0) return false;
   *host = st.st_uid;
@@ -656,6 +676,16 @@ class KlDevice : public BnKeyMintDevice {
       LOGW("refuse EARLY_BOOT_ONLY key creation after early boot");
       return ErrorStatus(kErrEarlyBootEnded);
     }
+    // 文件级加密的 storage key（vold 给每个用户建）必须留在真 TEE：它的 blob 之后要
+    // 交给真 HAL 做 begin/finish，软件 TA 用不了；参数里还带厂商扩展 tag（0x7000xxxx，
+    // 例如 Sony 的 FBE 标记），TA 会当 INVALID_ARGUMENT 拒掉。targets 里写 uid 0 是给
+    // keystore_cli 自测用的，不能让系统级请求也落到 TA 上。
+    if (HasStorageKey(keyParams)) {
+      if (!real_) return ErrorStatus(3);
+      LOGI("system-level key creation forwarded to the real TEE");
+      ForwardingGuard g;
+      return real_->generateKey(keyParams, attestationKey, out);
+    }
     auto has = [&](Tag tag) {
       for (const auto& p : keyParams) {
         if (p.tag == tag) return true;
@@ -700,6 +730,12 @@ class KlDevice : public BnKeyMintDevice {
     if (EarlyBootEnded() && ParamBool(keyParams, Tag::EARLY_BOOT_ONLY)) {
       LOGW("refuse EARLY_BOOT_ONLY key import after early boot");
       return ErrorStatus(kErrEarlyBootEnded);
+    }
+    if (HasStorageKey(keyParams)) {
+      if (!real_) return ErrorStatus(3);
+      LOGI("system-level key import forwarded to the real TEE");
+      ForwardingGuard g;
+      return real_->importKey(keyParams, keyFormat, keyData, attestationKey, out);
     }
     // 认证绑定密钥同理：strict 下软件路径验不了 authToken 的 MAC，一律交给真 TEE；
     // relaxed 下自己接，TA 只跳过 MAC，其余检查照旧。
@@ -955,7 +991,7 @@ class KlDevice : public BnKeyMintDevice {
     // 逆映射（AMS 动态分配），用进程名里的包名前缀反查 /data/data 的属主。
     if (app >= 90000 && app <= 99999) {
       uid_t host = 0;
-      if (IsolatedHostUid(AIBinder_getCallingPid(), &host)) {
+      if (IsolatedHostUid(AIBinder_getCallingPid(), uid, &host)) {
         if (keylens_is_target(host)) return true;
         static std::once_flag once;
         std::call_once(once, [host] {

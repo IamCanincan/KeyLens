@@ -1,3 +1,15 @@
+#### 2026-11-30 多用户、FBE 密钥与反检测审计
+
+- 修 `generateKey` / `importKey`：参数带 `Tag::STORAGE_KEY` 的请求（vold 建的 FBE
+  storage key）一律原样转发真 TEE。不修的话 `pm create-user` / 工作资料会直接失败
+  （keystore2 报 -38，`Failed to protect CE key`）。
+- 多用户：`targets resolve` 的副用户 uid（`pm list users` + `pm list packages -U --user`）
+  真机验证通过；isolated 进程的宿主反查补 `/data/user/<uid/100000>/<包名>` 路径。
+- `audit` 扩展：新增 `injected_procs`（注入库有没有漏到 keystore 域之外）与
+  `selinux_enforcing`（permissive 时给提示）。本机输出 272 项检查、0 issue。
+- 新增身份开关 `spoofVendingFinger`：只换商店进程的 `Build.FINGERPRINT`；真机日志
+  `Vending FINGERPRINT spoofed`，与 `spoofVendingSdk` 的 `Vending SDK_INT spoofed to 32`
+  一起验过；PI 仍 3/3。
 # 更新日志 (CHANGELOG)
 
 ---

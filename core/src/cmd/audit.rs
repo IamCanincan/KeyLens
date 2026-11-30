@@ -90,6 +90,34 @@ fn leaked_props() -> Vec<String> {
     leaks
 }
 
+/// 扫 /proc/<pid>/maps，找出映射了注入库的进程。普通应用读不到别的进程的 maps，
+/// 所以这里不是「应用能看到」，而是回答「注入有没有漏到 keystore 域之外」。
+fn mapped_by(needle: &str) -> Vec<(i32, u32, String)> {
+    let mut out = Vec::new();
+    let Ok(dir) = fs::read_dir("/proc") else {
+        return out;
+    };
+    for entry in dir.flatten() {
+        let name = entry.file_name();
+        let Some(pid) = name.to_str().and_then(|s| s.parse::<i32>().ok()) else {
+            continue;
+        };
+        let Ok(text) = fs::read_to_string(format!("/proc/{pid}/maps")) else {
+            continue;
+        };
+        if !text.contains(needle) {
+            continue;
+        }
+        let uid = fs::metadata(format!("/proc/{pid}")).map(|m| m.uid()).unwrap_or(0);
+        let comm = fs::read_to_string(format!("/proc/{pid}/comm"))
+            .map(|s| s.trim().to_string())
+            .unwrap_or_default();
+        out.push((pid, uid, comm));
+    }
+    out.sort_unstable();
+    out
+}
+
 pub fn run(paths: &Paths, _args: &Args) -> Result<J> {
     let mut issues: Vec<(String, String)> = Vec::new();
     let mut checked: u32 = 0;
@@ -115,6 +143,20 @@ pub fn run(paths: &Paths, _args: &Args) -> Result<J> {
         issues.push((p.clone(), "存在可被 getprop 读到的模块线索".into()));
     }
 
+    // 注入库只应该出现在 keystore2 域；跑到别的 uid 里说明 GOT 补丁铺得太宽。
+    let injected = mapped_by(".kl-keylens");
+    let stray: Vec<String> = injected
+        .iter()
+        .filter(|(_, uid, comm)| *uid != 0 && !comm.starts_with("keystore"))
+        .map(|(pid, uid, comm)| format!("{pid} uid={uid} {comm}"))
+        .collect();
+    for s in &stray {
+        issues.push((s.clone(), "非 keystore 进程映射了注入库".into()));
+    }
+
+    // permissive 下任何隐藏都失效，单独提示（不算「痕迹」，但审计要说话）。
+    let permissive = !crate::sys::selinux_enforcing().unwrap_or(true);
+
     let ok = issues.is_empty();
     let mut j = J::obj();
     j.boolean("ok", ok).uint("checked", checked as u64);
@@ -133,6 +175,11 @@ pub fn run(paths: &Paths, _args: &Args) -> Result<J> {
             a.push_raw(&row.finish());
         }
     });
+    j.uint("injected_procs", injected.len() as u64);
+    j.boolean("selinux_enforcing", !permissive);
+    if permissive {
+        j.str("selinux_note", "SELinux 是 permissive，任何隐藏都会失效");
+    }
     Ok(j)
 }
 
