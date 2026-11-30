@@ -4,18 +4,20 @@
 
 import { load, write } from '../api.js';
 import * as theme from '../theme.js';
+import { simple, setSimple } from '../mode.js';
 import {
-  el, card, section, row, badge, btn, icon, iconBtn, toast, field,
+  el, card, section, row, badge, btn, icon, iconBtn, toast, field, switchRow,
   fmtBytes, fmtTime, empty, pageHead, spinner, confirmDialog,
 } from '../ui.js';
 
+/* simple: false 的入口只在完整模式出现（备份、设置这种一年动一次的）。 */
 const ENTRIES = [
-  { sub: 'doctor', label: '体检', desc: '23 项自检，看异常与建议', icon: 'check' },
-  { sub: 'logs', label: '日志', desc: '模块运行日志', icon: 'logs' },
-  { sub: 'backups', label: '备份', desc: '名单 / 身份 / 开关的快照', icon: 'backup' },
-  { sub: 'update', label: '更新', desc: '检查渠道与安装新版本', icon: 'update' },
-  { sub: 'settings', label: '设置', desc: '主题、属性伪装、环境自查', icon: 'settings' },
-  { sub: 'about', label: '关于', desc: '版本、路径、契约', icon: 'info' },
+  { sub: 'doctor', label: '体检', desc: '23 项自检，看异常与建议', icon: 'check', simple: true },
+  { sub: 'logs', label: '日志', desc: '模块运行日志', icon: 'logs', simple: true },
+  { sub: 'update', label: '更新', desc: '检查渠道与安装新版本', icon: 'update', simple: true },
+  { sub: 'about', label: '关于', desc: '版本、路径、契约', icon: 'info', simple: true },
+  { sub: 'backups', label: '备份', desc: '名单 / 身份 / 开关的快照', icon: 'backup', simple: false },
+  { sub: 'settings', label: '设置', desc: '主题、属性伪装、环境自查', icon: 'settings', simple: false },
 ];
 
 function backHead(title, subtitle, ctx) {
@@ -381,8 +383,15 @@ export async function render(ctx) {
   }
   const page = el('div', 'kl-page');
   page.appendChild(pageHead('更多', '体检、备份与运行设置'));
+  const modeBox = card('kl-card-pad');
+  modeBox.appendChild(switchRow('完整模式', !simple(), (on) => {
+    setSimple(!on);
+    toast(on ? '已切到完整模式' : '已切到简单模式');
+  }, '关掉后只留日常几步；身份、备份、设置等高级入口收起来'));
+  page.appendChild(section('显示', modeBox));
   const list = card('kl-card-pad kl-entries');
   for (const e of ENTRIES) {
+    if (!e.simple && simple()) continue;
     const item = el('button', 'kl-entry');
     item.type = 'button';
     const ic = el('span', 'kl-entry-icon');

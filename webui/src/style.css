@@ -644,6 +644,33 @@ textarea.kl-input { resize: vertical; min-height: 64px; font-family: var(--kl-mo
 .kl-entry:active { background: var(--md-sys-color-surface-container-high); }
 
 /* 折叠块：装「一年用一次」的高级操作，展开前不渲染内容。 */
+/* 三步上手：编号圆点 + 完成态打勾 */
+.kl-step {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--kl-outline-variant, rgba(255, 255, 255, 0.08));
+}
+.kl-step:last-child { border-bottom: 0; padding-bottom: 2px; }
+.kl-step-no {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-size: 12px;
+  font-weight: 600;
+  background: var(--kl-surface-container-high, rgba(255, 255, 255, 0.08));
+  color: var(--kl-on-surface-variant, #a8b0ba);
+}
+.kl-step-done .kl-step-no {
+  background: var(--kl-primary, #7bd0a8);
+  color: var(--kl-on-primary, #06251a);
+}
+.kl-step-done .kl-entry-label { color: var(--kl-on-surface-variant, #a8b0ba); }
+.kl-step .kl-entry-text { flex: 1; min-width: 0; }
 .kl-fold { display: flex; flex-direction: column; }
 .kl-fold-head {
   appearance: none; border: 0; background: transparent; cursor: pointer; font-family: inherit;

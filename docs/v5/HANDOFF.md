@@ -973,3 +973,48 @@ page.appendChild(disclosure('高级：作用域、签名范围、自动更新', 
   `keystore2_probe()` 共用；`keybox-pool` 与 `keybox-verify` 一个看池、一个看链完整性；
 - 再往下合就会把「状态」和「动作」揉进同一条命令（比如把 `doctor` 也塞 `mode=`），
   只会让契约更难读，所以停在这里。
+
+## 21 简单模式：默认只露日常几步
+
+### 21.1 为什么
+
+命令从 57 条收到 51 条之后，界面上的「面」还是太大：身份、证据细节、备份、设置
+一屏排开，第一次打开的人不知道先点哪里。这一节改的不是功能，是**默认可见面**：
+
+- 新用户默认进「简单模式」：底栏只有 `首页 / 名单 / 证据 / 更多` 四页，
+  首页顶部是一张「三步上手」（放 keybox → 选应用 → 跑体检），每步带完成标记。
+- 「更多」页顶部有「完整模式」开关；打开后身份页回到底栏，备份与设置也重新出现。
+- 页面内部再按模式收一层：简单模式下「证据」页隐藏按应用 keybox、启动度量、
+  出证记录，只留当前链状态、keybox 池与三个主按钮；首页隐藏启动度量卡片。
+
+什么也没删：`identity`、`backups`、`settings` 这些命令和页面都还在，只是默认不露。
+被藏起来的页仍然可以路由（首页的「去导入」「去选」按钮就能跳进去），只是底栏不显示。
+
+### 21.2 实现
+
+| 文件 | 改动 |
+| --- | --- |
+| `webui/src/mode.js`（新） | `simple()` / `setSimple(on)`，存 `localStorage['kl-simple']`；改完 `dispatchEvent(new CustomEvent('kl-mode'))`。读不到存储（隐私模式、影子 DOM）按简单处理 |
+| `webui/src/app.js` | `TABS` 每项加 `simple` 标记；`navTabs()` 过滤；`buildShell()` 只按 `navTabs()` 建底栏；新增 `rebuild()`；`boot()` 监听 `kl-mode` 事件 |
+| `webui/src/pages/more.js` | 顶部「显示 → 完整模式」开关（`switchRow`）；`ENTRIES` 里备份/设置标 `simple: false`，简单模式跳过 |
+| `webui/src/pages/evidence.js` | 按应用 keybox / 启动度量 / 出证记录三段包在 `if (!simple())` 里 |
+| `webui/src/pages/home.js` | `nextSteps()` 换成 `onboarding()`：固定三步、带 `✓` 完成态与跳转；简单模式常驻，完整模式只在没做完时出现；启动度量卡片也只在完整模式显示 |
+| `webui/src/style.css` | `.kl-step` / `.kl-step-no` / `.kl-step-done` |
+
+`mode.js` 用 `globalThis` 取 `localStorage` 与事件目标，`ui-render.mjs` 在没有存储的
+环境里跑也能拿到默认值（simple = true），不需要 mock。
+
+### 21.3 验证
+
+- `node tools/ui-render.mjs` → 35 项通过（含 `demo · 首页渲染`、`page more/settings`）；
+- `node tools/webui-build.mjs` → `module/webroot/index.html` 116132 字节；
+- `node tools/doc-check.mjs` → 146 处引用通过；
+- `cargo test --offline`（core）→ 94 passed；
+- 真机：装机后底栏 4 项；打开「更多 → 显示 → 完整模式」后底栏变 5 项、身份页出现；
+  关掉后回到 4 项；`localStorage` 里 `kl-simple` 随开关变 `1`/`0`。
+
+### 21.4 没做的
+
+- 没有做「首次启动引导页」（现在靠首页那张三步卡，点到哪步算哪步）；
+- 简单模式下仍然保留「证据」页的 keybox 池列表——它是换箱的唯一入口，收起来反而不好找；
+- 语言/字号这类可访问性设置没跟着模式走（设置页在完整模式里）。

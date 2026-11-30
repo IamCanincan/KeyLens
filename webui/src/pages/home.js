@@ -1,6 +1,7 @@
 /* 首页：一眼看清「注入、名单、keybox、证词、体检」四件事。 */
 
 import { load, write } from '../api.js';
+import { simple } from '../mode.js';
 import { el, card, section, row, stat, chip, btn, icon, toast, fmtDays } from '../ui.js';
 
 function stateOf(status) {
@@ -32,31 +33,59 @@ function hero(status) {
   return box;
 }
 
-/* 上手三步：只在确实缺东西时出现，平时不占首屏。 */
-function nextSteps(status, pi, ctx) {
+/* 上手三步：简单模式常驻（新用户照着点就行），完整模式下只在没做完时提醒。 */
+function onboarding(status, doctor, ctx) {
   const kb = (status && status.keybox) || {};
   const tg = (status && status.targets) || {};
-  const steps = [];
-  if (!kb.selected) {
-    steps.push(['还没有 keybox', '导入一份有效的 keybox，模块才能签出完整的证明链。', 'evidence', '去导入']);
-  } else if (kb.strong_ready && Number(kb.days_left) <= 7) {
-    steps.push(['keybox 快到期了', '还剩 ' + (kb.days_left ?? '?') + ' 天，换一份新的可以避免 STRONG 掉档。', 'evidence', '去换一份']);
-  }
-  if (!Number(tg.count || 0)) {
-    steps.push(['名单是空的', '选几个要拦截的应用，它们才会拿到伪装后的身份。', 'targets', '去选应用']);
-  }
-  if (!steps.length) return null;
-  const box = card('kl-card-pad');
-  for (const [title, desc, tab, label] of steps) {
-    const line = el('div', 'kl-row');
+  const steps = [
+    {
+      title: '放一份 keybox',
+      done: !!kb.selected && !!kb.strong_ready,
+      desc: !kb.selected
+        ? '没有它就只能靠真 TEE 出证，拿不到 STRONG'
+        : kb.strong_ready
+          ? (kb.certs || '?') + ' 张证书 · ' + fmtDays(kb.days_left)
+          : '根不是 Google 或链不完整，换一份',
+      tab: 'evidence',
+      label: kb.selected ? '查看' : '去导入',
+    },
+    {
+      title: '选要伪装的应用',
+      done: Number(tg.count || 0) > 0,
+      desc: Number(tg.count || 0) > 0
+        ? '已选 ' + tg.count + ' 个'
+        : '默认包含 GMS、Play 商店与 GSF，确认一下就好',
+      tab: 'targets',
+      label: '去选',
+    },
+    {
+      title: '跑一次体检',
+      done: !!doctor && doctor.bad === 0,
+      desc: !doctor
+        ? '还没跑过，看看有没有异常'
+        : doctor.bad
+          ? doctor.bad + ' 项异常需要处理'
+          : '没有异常' + (doctor.warn ? '，' + doctor.warn + ' 项留意' : ''),
+      tab: 'more/doctor',
+      label: '去体检',
+    },
+  ];
+  const left = steps.filter((s2) => !s2.done).length;
+  if (!simple() && !left) return null;
+
+  const box = card('kl-card-pad kl-steps');
+  for (let i = 0; i < steps.length; i += 1) {
+    const s2 = steps[i];
+    const line = el('div', 'kl-step' + (s2.done ? ' kl-step-done' : ''));
+    line.appendChild(el('span', 'kl-step-no', s2.done ? '✓' : String(i + 1)));
     const text = el('div', 'kl-entry-text');
-    text.appendChild(el('span', 'kl-entry-label', title));
-    text.appendChild(el('span', 'kl-entry-desc', desc));
+    text.appendChild(el('span', 'kl-entry-label', s2.title));
+    text.appendChild(el('span', 'kl-entry-desc', s2.desc));
     line.appendChild(text);
-    line.appendChild(btn(label, { variant: 'tonal', onClick: () => ctx.go(tab) }));
+    line.appendChild(btn(s2.label, { variant: s2.done ? 'text' : 'tonal', onClick: () => ctx.go(s2.tab) }));
     box.appendChild(line);
   }
-  return section('先做这两件', box);
+  return section(simple() ? '三步上手' + (left ? '（还剩 ' + left + ' 步）' : '') : '还没做完的', box);
 }
 
 function metrics(status, doctor) {
@@ -195,12 +224,12 @@ export async function render(ctx) {
   const page = el('div', 'kl-page');
 
   page.appendChild(hero(status));
-  const steps = nextSteps(status, pi.data, ctx);
+  const steps = onboarding(status, doctor, ctx);
   if (steps) page.appendChild(steps);
   page.appendChild(section('关键指标', metrics(status, doctor)));
   page.appendChild(section('三绿就绪', readyCard(pi.data, ctx)));
 
-  if (boot.data) {
+  if (boot.data && !simple()) {
     const bh = card('kl-card-pad');
     bh.appendChild(row('启动度量来源', boot.data.source === 'cache' ? '显式配置' : boot.data.source === 'keybox' ? 'keybox 叶证书' : '安装种子'));
     bh.appendChild(row('当前摘要', String(boot.data.current || '').slice(0, 24) + '…', { mono: true }));

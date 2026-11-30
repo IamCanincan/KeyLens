@@ -120,7 +120,7 @@ const CASES = [
   ['targets', ['第三方', '自动同步', '个包']],
   ['identity', ['指纹', '指纹伪装', '属性伪装']],
   ['evidence', ['keybox', '启用', '保存新 keybox']],
-  ['more', ['体检', '备份', '日志', '更新', '设置', '关于']],
+  ['more', ['体检', '日志', '更新', '关于']],
   ['more/doctor', ['keystore2', 'keybox链']],
   ['more/backups', ['备份']],
   ['more/logs', ['boot late']],
@@ -179,6 +179,33 @@ await tick(20);
     const line = EXEC_LOG.filter((l) => l.startsWith('restore-apps')).pop() || '';
     check('targets · restore-apps 用位置参数', ok && /^restore-apps [a-z0-9_.]+$/.test(line), line);
   }
+}
+
+/* 简单模式：默认只露四页，更多里没有备份/设置；切到完整模式再回来 */
+const mode = await import('../webui/src/mode.js');
+const navItems = () => globalThis.document.querySelectorAll('.kl-nav-item');
+const entryLabels = () => globalThis.document.querySelectorAll('.kl-entry-label').map((n) => n.textContent || '');
+{
+  await app.show('home');
+  await tick(20);
+  check('简单模式 · 底栏 4 项', navItems().length === 4, navItems().length + ' 项');
+  check('简单模式 · 首页有三步上手', viewText().includes('三步上手'), viewText().slice(0, 30));
+  await app.show('more');
+  await tick(20);
+  check('简单模式 · 更多不含备份入口', !entryLabels().includes('备份'), entryLabels().join('/'));
+
+  mode.setSimple(false);
+  app.refreshShell();
+  await tick(20);
+  check('完整模式 · 底栏 5 项', navItems().length === 5, navItems().length + ' 项');
+  await app.show('more');
+  await tick(20);
+  check('完整模式 · 备份入口回来', entryLabels().includes('备份'), entryLabels().join('/'));
+
+  mode.setSimple(true);
+  app.refreshShell();
+  await tick(20);
+  check('切回简单模式 · 底栏 4 项', navItems().length === 4, navItems().length + ' 项');
 }
 
 /* 演示模式：摘掉 transport，页面应仍能渲染（离线截图用） */
