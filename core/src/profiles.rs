@@ -5,7 +5,6 @@
 //! `/data/adb`，只能靠 companion 代读。
 
 use std::fs;
-use std::path::Path;
 
 use crate::error::{Error, Result};
 use crate::identity;
@@ -123,27 +122,6 @@ pub fn run_delete(paths: &Paths, pkg: &str) -> Result<J> {
     Ok(out)
 }
 
-/// 身份层下发用：把每个 profile 摊平成 `profile.<包名>.<KEY>=<VALUE>` 行。
-pub fn companion_lines(paths: &Paths) -> String {
-    let mut out = String::new();
-    let dir = paths.file("profiles_dir");
-    if !Path::new(&dir).is_dir() {
-        return out;
-    }
-    for pkg in list(paths).iter().take(64) {
-        for (k, v) in pairs(paths, pkg) {
-            if v.is_empty() {
-                continue;
-            }
-            out.push_str(&format!("profile.{pkg}.{k}={v}\n"));
-            if out.len() > 64 * 1024 {
-                return out;
-            }
-        }
-    }
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -153,27 +131,5 @@ mod tests {
         assert!(check_pkg("../etc/passwd").is_err());
         assert!(check_pkg("com..evil").is_ok());
         assert!(check_pkg("nodot").is_err());
-    }
-
-    #[test]
-    fn companion_lines_flatten_profiles() {
-        let tmp = std::env::temp_dir().join(format!("kl-prof-{}", std::process::id()));
-        let paths = Paths {
-            moddir: tmp.join("mod"),
-            home: tmp.join("home"),
-            ks: tmp.join("ks"),
-        };
-        state::ensure_dir_private(&paths.file("profiles_dir")).unwrap();
-        state::write_atomic(
-            &paths.file("profiles_dir").join("com.example.app.prop"),
-            b"MODEL=Pixel 10\n",
-            "root:root",
-            0o600,
-            None,
-        )
-        .unwrap();
-        let lines = companion_lines(&paths);
-        assert!(lines.contains("profile.com.example.app.MODEL=Pixel 10"), "{lines}");
-        let _ = std::fs::remove_dir_all(&tmp);
     }
 }

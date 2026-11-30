@@ -103,7 +103,7 @@ shell 只保留「时序 + 外部程序」这两件事，业务逻辑全在 core
 | post-fs-data | `module/post-fs-data.sh`（≤15 行） | `keylens-core boot early`：ensure seed、写身份属性（输出 `k=v` 由 shell 逐条 `resetprop`） |
 | late_start | `module/service.sh`（≤50 行） | 等 `sys.boot_completed` → `keylens-core boot late`：HAL/IDS/keybox/名单 → 同步 lib → `keylens-inject`；起 `keylens-watch` 与「六小时一轮的管家」 |
 | 常驻 | `keylens-watch`（C++，保留） | servicemanager 事件 → 重新注入；`packages.list` 变化 → `keylens-core targets refresh` |
-| 管家 | `service.sh` 里的 `while sleep 21600` | `keybox-prune`（过期且未生效的箱子挪进 `expired/`）+ `boot late`（重新选箱、必要时重注入） |
+| 管家 | `service.sh` 里的 `while sleep 21600` | `keybox-fetch`（按 `keybox.sources` 拉候选）+ `keybox-revoke-check` + 可选 `identity-refresh` + `boot late`（prune 过期箱、`proactive_rotate` 选箱、必要时重注入）+ `keys all=1` |
 
 `boot late` 内部按依赖排序并各自带超时，任一步失败写 `.kl-status` 的 `stage=` 字段，体检据此点名。
 
@@ -342,7 +342,7 @@ v5 判定顺序（`route.cpp`，纯函数，主机可单测）：
 | 三绿就绪自检 | 完成 | `keylens-core pi` 把「链到 Google 根 / 叶证书剩几天 / 是否命中吊销 / TA 是否接管 / 名单有没有 GMS·Vending / 池里有没有更晚的 Google 根」汇成一行 JSON；`verify-device.ps1` 第 25 项硬断言，WebUI 首页「三绿就绪」卡片带一键复检 |
 | P2 原生深水区 | 进行中 | 已完成：认证绑定密钥 fail-closed、keybox 池去重/过期锁/摘要修错、看门狗自愈与 keystore2 重启重注入实测、证词 ROT 跟 keybox 走、多模块 GOT（2026-11-30）。「注入提前到 keystore2 启动前」按 RELAY-PLAN M0 结论不做（入口 B 已覆盖全部调用、零 miss）。待做：真机 UI 手点。`chars_` 只是进程内缓存，未命中会从 TA 重算，**不算缺口** |
 | P3 前端重写 | 完成 | MD3 五主页面 + 六二级页；`webui-build --check` 进 CI 与 `build.sh` |
-| 自动维护 | 完成 | 管家每 6 小时 `keybox-prune` + `keybox-fetch`（按 `keybox.sources` 拉候选）+ `keybox-revoke-check` + `boot late`；来源清单用 `keybox-sources` 读写，WebUI 有编辑器；换箱后重启 GMS/Vending；过期满箱归档到 `keyboxes/expired/`（0700）、吊销命中归档到 `keyboxes/revoked/`（0700）。只要池里有一份长期有效的 Google 根 keybox，三绿到期自动接上 |
+| 自动维护 | 完成 | 管家每 6 小时 `keybox-fetch`（按 `keybox.sources` 拉候选）+ `keybox-revoke-check` + `boot late`（里面做清过期与 `proactive_rotate` 选箱）+ `keys all=1`；来源清单用 `keybox-sources` 读写，WebUI 有编辑器；换箱后重启 GMS/Vending；过期满箱归档到 `keyboxes/expired/`（0700）、吊销命中归档到 `keyboxes/revoked/`（0700）。只要池里有一份长期有效的 Google 根 keybox，三绿到期自动接上 |
 | 环境隐藏 | 完成 | `keylens-core audit` 自查磁盘/属性痕迹，零问题；`verify-device.ps1` 31 项含该断言。真机上抓出并修掉 `expired/` 0777、`.lock` 0666、`backups/` 0777 |
 
 真机实测（2026-11-28，XQ-DQ72 / Android 17）：

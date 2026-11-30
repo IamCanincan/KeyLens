@@ -54,10 +54,6 @@ std::string trim(std::string s) {
   return s.substr(i);
 }
 
-bool ends_with(const std::string& s, const std::string& suffix) {
-  return s.size() >= suffix.size() && s.compare(s.size() - suffix.size(), suffix.size(), suffix) == 0;
-}
-
 struct Config {
   std::map<std::string, std::string> values;
   std::map<std::string, bool> targets;

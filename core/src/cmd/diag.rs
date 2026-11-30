@@ -640,8 +640,8 @@ fn compat(paths: &Paths) -> Result<J> {
     let mut rows: Vec<Row> = Vec::with_capacity(9);
 
     // 1 架构：只有 arm64-v8a 的 zygisk 与 hook 模板（与 NeoZygisk 同取舍）。
-    let abi = getprop("ro.product.cpu.abilist")
-        .or_else(|| getprop("ro.product.cpu.abi"))
+    let abi = crate::sys::getprop_any("ro.product.cpu.abilist")
+        .or_else(|| crate::sys::getprop_any("ro.product.cpu.abi"))
         .unwrap_or_default();
     if abi.contains("arm64-v8a") {
         rows.push(Row::ok("架构", format!("{abi} · 有 arm64-v8a")));
@@ -654,7 +654,7 @@ fn compat(paths: &Paths) -> Result<J> {
     }
 
     // 2 系统版本：注入用 AIDL keystore2 + KeyMint HAL，Android 12 起才稳定。
-    let sdk = getprop("ro.build.version.sdk")
+    let sdk = crate::sys::getprop_any("ro.build.version.sdk")
         .and_then(|v| v.trim().parse::<i64>().ok())
         .unwrap_or(0);
     if sdk >= 31 {
@@ -785,10 +785,6 @@ fn compat(paths: &Paths) -> Result<J> {
     Ok(d)
 }
 
-fn getprop(name: &str) -> Option<String> {
-    crate::sys::getprop(name)
-}
-
 /// 真机厂商名：先在各个分区的 build.prop 里找，找不到才 fork getprop
 /// （doctor 少一次进程创建，真机上省 30ms 上下）。
 fn real_manufacturer() -> String {
@@ -803,7 +799,7 @@ fn real_manufacturer() -> String {
             return v;
         }
     }
-    getprop("ro.product.manufacturer").unwrap_or_default()
+    crate::sys::getprop_any("ro.product.manufacturer").unwrap_or_default()
 }
 
 fn getprop_in_file(path: &str) -> Option<String> {

@@ -455,8 +455,10 @@ keylens-core keybox-fetch url=<http(s)>     # 临时指定一条，不读清单
 - 正文格式：一行一个 `http(s)` 链接，空行与 `#` 注释忽略；去重；最多 32 条；单行 ≤512 字节；
   非 http(s) 直接报 `E_USAGE`（带行号）。落盘统一带注释头，0600。
 - WebUI：keybox 卡新增「自动拉取来源…」（textarea 预填当前清单 + 保存）。
-- 管家：`module/service.sh` 每 6 小时 `keybox-prune` → `keybox-fetch` → `keybox-revoke-check`
-  → `boot late`；`boot late` 里 `proactive_rotate`（到期前 24h 自动换池里更晚的一份）。
+- 管家：`module/service.sh` 每 6 小时 `keybox-fetch` → `keybox-revoke-check`
+  → `identity-refresh`（配了来源才跑）→ `boot late` → `keys all=1`；清过期与换箱都在
+  `boot late` 里（`core/src/boot.rs` 的 prune + `proactive_rotate`，到期前 24h 自动换池里更晚的一份），
+  管家不再单独 `keybox-prune`。
 - 验链门禁（`keybox::fetch_sources` → `x509::analyze_xml`）：证书 ≥2 张、叶→根连续、
   根是 Google Key Attestation CA、叶未过期；同一份内容按 sha 复用池里旧条目，不产生重复。
 

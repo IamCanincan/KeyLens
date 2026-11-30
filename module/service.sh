@@ -50,14 +50,15 @@ done
 ) &
 echo $! >"$HOME_DIR/watchdog.pid"
 
-# 定时管家：每 6 小时做一次「清过期 keybox + 重新选箱 + 重签新出现的旧链」。
+# 定时管家：每 6 小时做一次「拉 keybox + 查吊销 + 刷身份指纹 + 重签新出现的旧链」。
 # 三绿依赖 keybox 的叶证书，箱到期后如果不换，STRONG 会静默掉；
-# 这里不需要网络、不需要用户操作，到期当天就会被换到池里最远的那份。
+# 这里不需要用户操作，到期当天就会被换到池里最远的那份。
+# 清过期 / 重新选箱都在 `boot late` 里做（core/src/boot.rs 的 prune + proactive_rotate），
+# 这里不再单独调 keybox-prune，免得同一件事跑两遍。
 # `keys all=1` 是增量的：已被当前 keybox 签过的链会跳过，只补新出现的。
 (
     while true; do
         sleep 21600
-        "$CORE" keybox-prune >/dev/null 2>&1
         # 有 keybox.sources 才真的去拉；没配置时它立刻返回，不连网络。
         "$CORE" keybox-fetch >/dev/null 2>&1
         "$CORE" keybox-revoke-check >/dev/null 2>&1
@@ -67,7 +68,7 @@ echo $! >"$HOME_DIR/watchdog.pid"
         fi
         "$CORE" boot late >/dev/null 2>&1
         "$CORE" keys all=1 >/dev/null 2>&1
-        echo "=== $(date) housekeeping: keybox-prune + keybox-fetch + keybox-revoke-check + identity-refresh + keys all=1 + boot late"
+        echo "=== $(date) housekeeping: keybox-fetch + keybox-revoke-check + identity-refresh + keys all=1 + boot late"
     done
 ) &
 echo "$!" >"$HOME_DIR/housekeeping.pid"

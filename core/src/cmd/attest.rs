@@ -83,7 +83,7 @@ fn boot_hash(paths: &Paths) -> Result<J> {
     let cache = crate::state::read_kv(&paths.file("boot_cache"));
     let configured = cache.get("boothash").cloned().unwrap_or_default();
     let current = crate::sys::read_prop_file("/system/build.prop", "ro.boot.vbmeta.digest")
-        .or_else(|| getprop("ro.boot.vbmeta.digest"))
+        .or_else(|| crate::sys::getprop_any("ro.boot.vbmeta.digest"))
         .unwrap_or_default();
     let status = if !hash.is_empty() && hash == current {
         "ok"
@@ -101,20 +101,4 @@ fn boot_hash(paths: &Paths) -> Result<J> {
         .str("current", &current)
         .str("status", status);
     Ok(d)
-}
-
-fn getprop(name: &str) -> Option<String> {
-    if let Some(t) = crate::sys::props_table() {
-        return t
-            .get(name)
-            .filter(|v| !v.trim().is_empty())
-            .cloned();
-    }
-    let out = std::process::Command::new("getprop").arg(name).output().ok()?;
-    let v = String::from_utf8_lossy(&out.stdout).trim().to_string();
-    if v.is_empty() {
-        None
-    } else {
-        Some(v)
-    }
 }

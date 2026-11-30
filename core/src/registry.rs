@@ -71,7 +71,7 @@ pub const COMMANDS: &[Cmd] = &[
 
     Cmd { name: "attest-log", group: "attest", summary: "出证审计（最近 N 条）", args: &[arg("limit", false, "默认 50")], writes: &[], page: "logs" },
     Cmd { name: "boot-hash", group: "attest", summary: "verified boot key/hash 来源与取值", args: &[], writes: &[], page: "attest" },
-    Cmd { name: "doctor", group: "diag", summary: "体检（21 项，含 bad/warn 计数）", args: &[], writes: &[], page: "doctor" },
+    Cmd { name: "doctor", group: "diag", summary: "体检（23 项，含 bad/warn 计数）", args: &[], writes: &[], page: "doctor" },
     Cmd { name: "compat", group: "diag", summary: "换设备/ROM 前的兼容自检：架构、SDK、keystore2、HAL、SELinux、keybox", args: &[], writes: &[], page: "doctor" },
   Cmd { name: "auth-token", group: "diag", summary: "authToken 校验策略：strict 转发真 TEE，relaxed 让认证绑定密钥也走软件 TA", args: &[arg("mode", false, "strict / relaxed；不带就只读")], writes: &["auth_mode"], page: "doctor" },
   Cmd { name: "boot-source", group: "diag", summary: "证词 RootOfTrust 来源：keybox 扩展 / 本机真实 vbmeta / 安装种子", args: &[arg("mode", false, "keybox / system / seed；不带就只读")], writes: &["boot_source", "rot"], page: "doctor" },

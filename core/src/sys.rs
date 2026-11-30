@@ -124,6 +124,22 @@ pub fn getprop(name: &str) -> Option<String> {
         .cloned()
 }
 
+/// 读单个系统属性：优先进程内那张表，表里没有就退回外部 `getprop`。
+///
+/// 表只在容器/异常环境里读不出来，此时多 fork 一次总比读不到好。
+pub fn getprop_any(name: &str) -> Option<String> {
+    if let Some(v) = getprop(name) {
+        return Some(v);
+    }
+    let out = std::process::Command::new("getprop").arg(name).output().ok()?;
+    let v = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    if v.is_empty() {
+        None
+    } else {
+        Some(v)
+    }
+}
+
 /// 目标进程是否已加载指定 so（按 maps 里的路径子串判断）。
 pub fn process_mapped(pid: i32, needle: &str) -> bool {
     match fs::read_to_string(format!("/proc/{pid}/maps")) {
