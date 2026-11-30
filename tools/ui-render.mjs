@@ -223,7 +223,7 @@ await tick(20);
   }
 }
 
-/* 返回键：二级页退到上一页，主页按返回不动（把退出交给管理器） */
+/* 返回键：二级页退到「功能」，底栏三页退到主页，主页按返回不动（交给管理器退出） */
 {
   await app.show('home');
   await tick(20);
@@ -249,6 +249,25 @@ await tick(20);
     await tick(30);
     check('返回 · 主页按返回不动（交给管理器退出）', viewText().includes('运行中'), viewText().slice(0, 24));
   }
+
+  /* 平级切换只替换当前记录：日志 / 设置按返回都回主页，不回上一个底栏页 */
+  await app.show('home');
+  await tick(20);
+  const flat = globalThis.history.length;
+  navItems()[1].click(); /* 功能 */
+  await until(() => viewText().includes('keybox 与出证'), 2000);
+  navItems()[2].click(); /* 日志 */
+  await until(() => viewText().includes('boot late') || viewText().includes('日志'), 2000);
+  check('返回 · 平级切换不涨历史', globalThis.history.length === flat + 1, flat + ' → ' + globalThis.history.length);
+  app.back();
+  const logBack = await until(() => viewText().includes('运行中'), 2000);
+  check('返回 · 日志页退回主页（不是功能页）', logBack, viewText().slice(0, 24));
+
+  navItems()[3].click(); /* 设置 */
+  await until(() => viewText().includes('主题'), 2000);
+  app.back();
+  const setBack = await until(() => viewText().includes('运行中'), 2000);
+  check('返回 · 设置页退回主页', setBack, viewText().slice(0, 24));
 }
 
 /* 演示模式：摘掉 transport，页面应仍能渲染（离线截图用） */

@@ -1381,31 +1381,38 @@ super_key / maintenance / metrics 一整层，5 万行级），不是像我们�
 - 「日志」页保留「清空日志」按钮：它是排障动作，留在页内比收进设置更顺手；
 - 首页仍然展示体检的 bad/warn 行（只读），因为那是「现在好不好」的结论，不是入口。
 
-### 27.6 返回键：只有主页按返回才回管理器（2026-12-01）
+### 27.6 返回键：一层一层退，只有主页退到管理器（2026-12-01）
 
-问题：`pushHash()` 原来只用 `history.replaceState()`，地址变了但不压历史，所以 WebView
-的 `canGoBack()` 永远是 false —— 在任何二级页按硬件/手势返回，都会把整个 WebUI 关掉
-回到管理器；页面里的「返回」按钮也只是原地替换，退不回上一页。
+问题有两层。先是 `pushHash()` 只用 `history.replaceState()`，不压历史，WebView 的
+`canGoBack()` 恒为 false，任意页按返回都会把 WebUI 关掉；第一版修成「退一格回上一页」
+之后又出现横跳——从「功能」跳到「日志」再按返回，会回到「功能」而不是主页。
 
-改法（`webui/src/app.js`）：
+最终模型（`webui/src/app.js`）：页面分三层，返回永远只上一层。
 
-- `pushHash(h, replace)` 分 `history.pushState` / `replaceState` 两种，都不允许时回落到
-  `location.hash`（file:// 下改地址会被拒）；
-- `go()` 的正常导航走 pushState，于是每进一页压一格历史；
-- `boot()` 里加 `popstate → route()`：硬件/手势返回就是退一格、重渲染上一页；
-- `seedHistory()` 在首次渲染后把当前地址替换成 `#/home`，深链接到二级页时再压一格，
-  保证「第一次按返回」也是回主页而不是退出；
-- `back()`（页内「返回」按钮）优先 `history.back()`，到栈底才 `go("features", true)`；
-  已经在主页时直接 return，把退出交给管理器 —— 「只有主页能退出」因此由历史栈本身保证；
-- 名单 / keybox 与出证 / 身份三页的返回按钮从 `ctx.go("features")` 改成 `ctx.back()`，
-  避免「返回」再压一格历史形成环。
+```
+主页 (0)
+├── 功能 (1) ── 名单 / keybox 与出证 / 身份 / 体检 (2)
+├── 日志 (1)
+└── 设置 (1)
+```
+
+- `depthOf(state)`：主页 0、底栏其余三页 1、功能下的二级页 2；
+- `parentOf(state)`：二级页 → `features`，底栏三页 → `home`，主页 → `home`；
+- **只有往深一层才 pushState**，平级切换以及从主页进底栏页都用 `replaceState`，
+  所以历史栈最多三格，平级切换不涨栈（自检断言 `flat + 1`）；
+- `back()`（页内返回）先记下 `backWant`，再 `history.back()`；
+- `onPopState()` 接管硬件/手势返回：落到 `backWant`（或当前页的父级）就照办，落在更浅的
+  祖先也接受，其它情况用 `replaceState` 校正到父级，因此不会出现「日志 → 功能」这种横跳；
+- 主页的 `back()` 直接 return，退出交给管理器——「只有主页才能退出」由层级本身保证；
+- `seedHistory()` 首次渲染后把地址规整成 `#/home`，深链接进二级页时再压一格，保证第一次
+  按返回也是回主页。
 
 自检：`tools/ui-dom.mjs` 的假 DOM 补了最小 `history`（pushState / replaceState / back /
-length）与真正的 `addEventListener` 记录，`history.back()` 会派发 `popstate`；
-`tools/ui-render.mjs` 新增 5 项断言（底栏进功能压历史 1 → 2、二级页退回功能页、
-功能页退回主页、主页按返回不动），合计 47 项通过。
+length）与真正的监听器登记，`history.back()` 会派发 `popstate`。`tools/ui-render.mjs`
+共 50 项，其中返回相关 8 项：底栏进功能压历史、功能页有入口、二级页退回功能页、功能页退回
+主页、主页按返回不动、平级切换不涨历史、日志页退回主页、设置页退回主页。
 
-真机侧的限制：能不能真正拦住硬件返回，取决于管理器的 WebView 是否在自己 onBackPressed
-里先 canGoBack()。KernelSU 的 WebUI 是 MainActivity 里的 WebView，标准实现会先 goBack()；
-若某个管理器直接 finish()，我们只能保证「栈里有上一页」，拦不住它关闭整个界面 —— 这种
-情况下界面内的「返回」按钮仍按新语义工作。
+真机侧的限制：能不能真正拦住硬件返回取决于管理器的 WebView 是否在自己 onBackPressed 里先
+`canGoBack()`。KernelSU 的 WebUI 是 MainActivity 里的 WebView，标准实现会先 `goBack()`；
+若某个管理器直接 `finish()`，界面内的「返回」按钮仍按上面的层级工作，但拦不住它关闭界面。
+

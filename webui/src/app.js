@@ -66,6 +66,25 @@ function hashFor(path) {
   return '#/' + String(path || 'home').replace(/^\/+/, '');
 }
 
+/* 层级：主页 0、底栏其余三页（功能 / 日志 / 设置）1、功能下的二级页 2。
+   规则很简单：往深一层才压历史，平级或往浅的跳都只替换当前那条记录，
+   于是历史栈最多是「主页 → 当前底栏页 → 二级页」，返回永远只退一层。 */
+const NAV = ['home'];
+/** 页内「返回」按下的目标；popstate 时优先用它，避免把落点按层级再改一次。 */
+let backWant = '';
+
+function depthOf(state) {
+  if (!state || state.tab === 'home') return 0;
+  const tab = TAB_BY_ID[state.tab];
+  return tab && tab.nav === false ? 2 : 1;
+}
+
+/** 上一层页面：二级页回「功能」，底栏其余三页回主页，主页回主页（交给管理器退出）。 */
+function parentOf(state) {
+  if (state.sub) return state.tab;
+  return depthOf(state) >= 2 ? 'features' : 'home';
+}
+
 function pushHash(h, replace) {
   const hist = typeof history !== 'undefined' && history && history.pushState ? history : null;
   if (hist) {
@@ -93,35 +112,48 @@ function canStepBack() {
   );
 }
 
+/** 让 NAV 跟上实际落点：能回退到栈里已有的位置就截断，否则替换栈顶。 */
+function syncNav(path) {
+  const at = NAV.lastIndexOf(path);
+  if (at >= 0) NAV.length = at + 1;
+  else NAV[NAV.length - 1] = path;
+}
+
 export function go(path, replace) {
-  const h = hashFor(path);
-  if (replace) {
-    pushHash(h, true);
-    apply(splitPath(path), true);
-  } else if (current && pathOf(current) === String(path).replace(/^\/+/, '')) {
-    apply(splitPath(path), true);
-  } else {
-    pushHash(h, false);
-    apply(splitPath(path), true);
+  const target = String(path || 'home').replace(/^\/+/, '');
+  const next = splitPath(target);
+  const now = pathOf(next);
+  const here = pathOf(current);
+  if (now === here) {
+    apply(next, true);
+    return;
   }
+  const prev = NAV[NAV.length - 1] || 'home';
+  let mode = 'replace';
+  if (!replace && depthOf(next) > depthOf(splitPath(prev))) mode = 'push';
+  if (mode === 'push') NAV.push(now);
+  else NAV[NAV.length - 1] = now;
+  pushHash(hashFor(now), mode === 'replace');
+  apply(next, true);
 }
 
 /**
- * 页内返回：优先退浏览器历史的上一格（硬件/手势返回走的是同一条路），
- * 到栈底就回上一级页面。已经在主页时什么都不做——让管理器自己退出 WebUI，
+ * 页内返回：二级页回「功能」，功能 / 日志 / 设置回主页。
+ * 已经在主页时什么都不做——让管理器自己退出 WebUI，
  * 这样「只有主页按返回才回到管理器」这条规则由历史栈本身保证。
  */
 export function back() {
-  const { tab, sub } = current;
-  // 已经在主页：什么也不做，把返回交给管理器（退到管理器首页）。
-  if (!sub && tab === 'home') return;
+  const want = parentOf(current);
+  if (pathOf(current) === want) return;
   if (canStepBack()) {
+    backWant = want;
     try {
       history.back();
       return;
     } catch (e) { /* 落到下方 */ }
   }
-  go(sub ? tab : 'features', true);
+  backWant = '';
+  go(want, true);
 }
 
 /* ---------- 主题（实现见 theme.js） ---------- */
@@ -284,7 +316,7 @@ async function apply(next, force) {
 }
 
 /**
- * 深链接进来时在底下补一格主页：这样任何二级页按返回都先回主页（或上一页），
+ * 深链接进来时在底下补一格主页：这样任何页面按返回都先回主页，
  * 而不是第一次按返回就直接退出 WebUI。
  */
 function seedHistory() {
@@ -294,6 +326,25 @@ function seedHistory() {
     history.replaceState(null, '', hashFor('home'));
     if (here !== 'home') history.pushState(null, '', hashFor(here));
   } catch (e) { /* 不允许改地址就保持原样 */ }
+  if (here === 'home') NAV.splice(0, NAV.length, 'home');
+  else NAV.splice(0, NAV.length, 'home', here);
+}
+
+/**
+ * 硬件 / 手势返回：退一格，然后按层级校正落点 ——
+ * 二级页落回「功能」，底栏三页落回主页，主页落到栈底就交给管理器退出。
+ */
+function onPopState() {
+  const want = backWant || parentOf(current);
+  backWant = '';
+  const from = depthOf(current);
+  const next = parseHash();
+  const landed = pathOf(next);
+  /* 落点是更浅的祖先（比如从二级页直接跳到底栏另一页再返回），就接受它。 */
+  const accept = landed === want || depthOf(next) < from;
+  syncNav(accept ? landed : want);
+  if (!accept) pushHash(hashFor(want), true);
+  apply(accept ? next : splitPath(want), true);
 }
 
 function route(force) {
@@ -323,8 +374,7 @@ export async function boot() {
     if (shell.barSub) shell.barSub.textContent = 'v' + (contract.version || '5') + ' · ' + n + ' 条命令';
   }
   window.addEventListener('hashchange', () => route());
-  // 硬件/手势返回：退一格回上一页，退到栈底（主页）再按才会交给管理器退出。
-  window.addEventListener('popstate', () => route());
+  window.addEventListener('popstate', () => onPopState());
   await route();
   seedHistory();
 }
