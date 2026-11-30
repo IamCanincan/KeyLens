@@ -4,6 +4,24 @@
 
 ### 5.0.0 - 2026-11-28
 
+#### 2026-11-30 商店签名伪装（spoofSignature）
+
+- 身份层新增 `spoofSignature`：在 in-scope 进程里 inline hook `android::BpBinder::transact`，
+  把 `PackageInfo` 回包里非官方的商店证书换成 Google 原版（官方 current/legacy 两张原样保留）。
+  识别不靠事务码，靠 `[int32 status][int32 presence][string8 packageName]` + 证书 TLV 长度，
+  `getPackageInfo` 的几个变体都覆盖；改写前要求回包没有 binder/fd 对象，写完回读复核。
+- 新增 `SPOOF_SIG_SCOPE=play|all`：`play`（默认）只跟身份作用域，`all` 给每个 64 位应用进程
+  装 hook——只改回包，不做 Build/属性伪装，不会把机型带进别的应用。32 位进程仍装不上。
+- 新文件：`native/keylens-identity/{sig_spoof.h,sig_spoof.cpp,sig_spoof_test.cpp,play_cert.h}`、
+  `tools/{check-sig-spoof.sh,play-cert.py}`；`identity-save` 允许写 `spoofSignature` 与
+  `SPOOF_SIG_SCOPE`，WebUI 身份页有开关与范围选择，关于页显示当前状态。
+- 官方证书从原版 base.apk 的签名块生成（`tools/play-cert.py`，current 1484 字节 / legacy
+  1095 字节）；`dumpsys` 里的 `98deb0ca` 是 `Arrays.hashCode(DER)`，不是 sha256。
+- 安全阀：inline hook 落笔前扫 target 开头 5 条指令，碰到 PC 相对指令就拒装；回包大小、
+  证书边界、setData 回读都设了门。
+- `spoofProvider` 论证后不做（PIF 那套是让 DroidGuard 拿不到证书链，会拆掉本模块自己的
+  证明），理由见 `docs/v5/HANDOFF.md` §11.2。
+
 #### 2026-11-30 按应用的身份配置（profiles）
 
 - `profiles/<包名>.prop`：给单个应用一套身份，只写要覆盖的键（如 `MODEL`、`MANUFACTURER`），

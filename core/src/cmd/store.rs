@@ -1,7 +1,8 @@
 //! 商店状态：Play Store 是不是原版签名的，以及完整性 provider 在不在。
 //!
-//! `spoofSignature` / `spoofProvider` 两个开关只在「商店被重签 / provider 被删」的
-//! 机器上才有意义；这个命令负责先把「你这台机器到底需不需要」量出来。
+//! 先量出「你这台机器到底需不需要伪装」：`genuine=false` 就该开 `spoofSignature`
+//! （身份层改写 PackageInfo 回包，见 docs/v5/HANDOFF.md §11.1）。`spoofProvider`
+//! 只在检测器报「provider 缺失」时有意义，PIF 那套做法本模块按设计不做（§11.2）。
 
 use crate::error::Error;
 use crate::json::J;
@@ -95,7 +96,10 @@ pub fn run(_paths: &Paths) -> Result<J, Error> {
     let mut notes: Vec<String> = Vec::new();
     match genuine {
         Some(true) => notes.push("Play 商店是原版签名，spoofSignature 不需要".into()),
-        Some(false) => notes.push("Play 商店签名不是 Google 原版，需要 spoofSignature（本模块暂未实现强制路径）".into()),
+        Some(false) => notes.push(
+            "Play 商店签名不是 Google 原版，需要 spoofSignature=1（身份层改写回包，改完重启手机生效）"
+                .into(),
+        ),
         None => notes.push("读不到商店签名，无法判断是否需要 spoofSignature".into()),
     }
     if !gms {
@@ -107,7 +111,10 @@ pub fn run(_paths: &Paths) -> Result<J, Error> {
                 .into(),
         );
     }
-    notes.push("spoofProvider 的强制实现依赖 system_server 侧 hook（PIF 用注入 dex 做），本模块只有检测".into());
+    notes.push(
+        "spoofProvider 按设计不做：PIF 那套是让 DroidGuard 拿不到证书链，会拆掉本模块自己的证明（见 HANDOFF §11.2）"
+            .into(),
+    );
     out.arr_str("notes", &notes);
     Ok(out)
 }

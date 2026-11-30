@@ -68,6 +68,10 @@ struct Config {
   bool spoof_props = false;
   bool spoof_vending_build = false;
   bool spoof_vending_sdk = false;
+  // 商店签名伪装：spoofSignature 是总开关，SPOOF_SIG_SCOPE=all 把它铺到所有进程
+  // （只装 binder hook，不碰 Build / 属性，所以不会把机型伪装带进别的应用）。
+  bool spoof_sig = false;
+  bool sig_all = false;
 
   std::string get(const char* key) const {
     auto it = values.find(key);
@@ -89,6 +93,8 @@ struct Config {
     spoof_props = get("spoofProps") == "true";
     spoof_vending_build = get("spoofVendingBuild") == "true";
     spoof_vending_sdk = get("spoofVendingSdk") == "true";
+    spoof_sig = get("spoofSignature") == "true";
+    sig_all = spoof_sig && get("SPOOF_SIG_SCOPE") == "all";
   }
 
 
@@ -976,18 +982,27 @@ class KeyLensIdentity : public zygisk::ModuleBase {
     const bool in_scope = unstable_ || vending_ || has_profile ||
                           active_.scope == "all" ||
                           (active_.scope == "targets" && named);
-    if (!in_scope) {
+    // 签名伪装能脱离身份作用域单独铺开：SPOOF_SIG_SCOPE=all 的进程只装 binder
+    // hook，Build / 属性 / 名单卸载一概不碰——否则会把机型伪装带进不该碰的应用。
+    const bool sig_only = !in_scope && active_.sig_all;
+    if (!in_scope && !sig_only) {
       LOGI("skip %s (scope=%s targets=%zu unstable=%d vending=%d)", name.c_str(),
            active_.scope.c_str(), config_.targets.size(), (int)unstable_, (int)vending_);
       api_->setOption(zygisk::DLCLOSE_MODULE_LIBRARY);
       return;
     }
-    LOGI("scope hit %s (scope=%s targets=%zu profile=%d)", name.c_str(),
-         active_.scope.c_str(), config_.targets.size(), (int)has_profile);
-    api_->setOption(zygisk::FORCE_DENYLIST_UNMOUNT);
-    loaded_ = true;
-    if (active_.get("spoofSignature") == "true") InstallSigHook(api_, env_);
-    if (active_.spoof_props && (unstable_ || broad || has_profile)) apply_properties(active_);
+    if (in_scope) {
+      LOGI("scope hit %s (scope=%s targets=%zu profile=%d)", name.c_str(),
+           active_.scope.c_str(), config_.targets.size(), (int)has_profile);
+      api_->setOption(zygisk::FORCE_DENYLIST_UNMOUNT);
+      loaded_ = true;
+    } else {
+      LOGI("sig-only hit %s (scope=%s)", name.c_str(), active_.scope.c_str());
+    }
+    if (active_.spoof_sig) InstallSigHook(api_, env_);
+    if (in_scope && active_.spoof_props && (unstable_ || broad || has_profile)) {
+      apply_properties(active_);
+    }
   }
 
   void postAppSpecialize(const zygisk::AppSpecializeArgs*) override {

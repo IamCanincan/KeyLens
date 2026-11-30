@@ -258,9 +258,9 @@ async function settingsPage(ctx) {
 /* ---------- 关于 ---------- */
 
 async function aboutPage(ctx) {
-  const [env, contract, au, backend, rkp, store] = await Promise.all([
+  const [env, contract, au, backend, rkp, store, ident] = await Promise.all([
     load('env'), load('contract', {}, { noCache: true }), load('audit'), load('backend-info'),
-    load('rkp'), load('store-check'),
+    load('rkp'), load('store-check'), load('identity', {}, { noCache: true }),
   ]);
   const page = el('div', 'kl-page');
   page.appendChild(backHead('关于', '版本、路径与契约', ctx));
@@ -329,13 +329,18 @@ async function aboutPage(ctx) {
   }
 
   if (store.data) {
-    /* 商店签名：形如 PF 的机型被重签时要靠 spoofSignature，这里先告诉用户「要不要」 */
+    /* 商店签名：形如 PF 的机型被重签时要靠 spoofSignature，这里先说「要不要」和「开没开」 */
+    const flags = {};
+    for (const f of (ident.data && ident.data.fields) || []) flags[f.key] = f.value;
+    const sigOn = flags.spoofSignature === 'true';
+    const sigScope = flags.SPOOF_SIG_SCOPE === 'all' ? '所有应用' : '跟随身份作用域';
     const s = card('kl-card-pad');
     s.appendChild(row('Play 商店', store.data.installed ? '已安装' : '没装'));
     if (store.data.installed) {
       s.appendChild(row('签名', store.data.play_signature ? store.data.play_signature + '…' : '未知', { mono: true }));
       s.appendChild(row('原版签名', store.data.genuine ? '是' : '不是'));
-      s.appendChild(row('需要 spoofSignature', store.data.needs_spoof_signature ? '需要（还没实现）' : '不需要'));
+      s.appendChild(row('需要 spoofSignature', store.data.needs_spoof_signature ? '需要' : '不需要'));
+      s.appendChild(row('spoofSignature', sigOn ? '已开（' + sigScope + '）' : '关'));
       s.appendChild(row('GMS', store.data.gms_present ? '有' : '没有'));
     }
     for (const line of store.data.notes || []) s.appendChild(el('p', 'kl-hint', line));

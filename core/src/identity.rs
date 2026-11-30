@@ -24,6 +24,8 @@ pub const ALLOWED: &[&str] = &[
     "spoofProps",
     "spoofVendingBuild",
     "spoofVendingSdk",
+    "spoofSignature",
+    "SPOOF_SIG_SCOPE",
     "IDENTITY_SCOPE",
 ];
 
@@ -43,6 +45,8 @@ pub const SHOWN: &[&str] = &[
     "spoofProps",
     "spoofVendingBuild",
     "spoofVendingSdk",
+    "spoofSignature",
+    "SPOOF_SIG_SCOPE",
     "IDENTITY_SCOPE",
 ];
 
@@ -180,6 +184,13 @@ pub fn save(paths: &Paths, raw_b64: &str) -> Result<J> {
         if !matches!(s.as_str(), "play" | "targets" | "all") {
             return Err(Error::Usage(
                 "IDENTITY_SCOPE 只能是 play / targets / all".into(),
+            ));
+        }
+    }
+    if let Some((_, s)) = submitted.iter().find(|(k, _)| k == "SPOOF_SIG_SCOPE") {
+        if !matches!(s.as_str(), "play" | "all") {
+            return Err(Error::Usage(
+                "SPOOF_SIG_SCOPE 只能是 play / all".into(),
             ));
         }
     }
@@ -444,5 +455,18 @@ mod tests {
         }
         assert!(ALLOWED.contains(&"FINGERPRINT"));
         assert!(!ALLOWED.contains(&"SERIAL"));
+    }
+
+    /// WebUI 只认 `identity` 命令的 fields；两个新键得同时出现在 ALLOWED 与 SHOWN 里，
+    /// 否则界面能写进去却读不回来（或反过来写就被拒）。
+    #[test]
+    fn sig_spoof_keys_are_writable_and_shown() {
+        for k in ["spoofSignature", "SPOOF_SIG_SCOPE"] {
+            assert!(ALLOWED.contains(&k), "{k} 不在 ALLOWED");
+            assert!(SHOWN.contains(&k), "{k} 不在 SHOWN");
+        }
+        for k in SHOWN {
+            assert!(ALLOWED.contains(&k), "SHOWN 里的 {k} 不可写");
+        }
     }
 }

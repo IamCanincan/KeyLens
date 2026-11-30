@@ -21,6 +21,8 @@ const SPOOFS = [
   ['spoofBuild', '指纹伪装', '把 ro.build.* 换成上面的指纹'],
   ['spoofProps', '属性伪装', '替换 vbmeta / 调试状态等 17 个启动属性'],
   ['spoofVendingBuild', '商店指纹', '只对 Play 商店换指纹'],
+  // 第四项是「旧文件里没这个键时的默认」：商店签名会改回包内容，默认不擅自打开。
+  ['spoofSignature', '商店签名', '把应用查到的 Play 商店签名换成 Google 原版（改回包）', false],
 ];
 
 const draft = { loaded: false, values: {}, spoofs: {}, label: '' };
@@ -42,7 +44,10 @@ function seedDraft(data) {
   draft.values = {};
   for (const [k] of TEXT_KEYS) draft.values[k] = map[k] !== undefined ? map[k] : '';
   draft.spoofs = {};
-  for (const [k] of SPOOFS) draft.spoofs[k] = String(map[k] !== undefined ? map[k] : 'true') === 'true';
+  for (const [k, , , dflt] of SPOOFS) {
+    const raw = map[k] !== undefined ? map[k] : (dflt === false ? 'false' : 'true');
+    draft.spoofs[k] = String(raw) === 'true';
+  }
   draft.label = (data && data.model) || '';
   draft.loaded = true;
 }
@@ -172,6 +177,32 @@ export async function render(ctx) {
   scBox.appendChild(scRow);
   scBox.appendChild(el('p', 'kl-hint', '作用域改的是配置，立刻对新启动的应用生效；身份层代码本身要重启手机才换。'));
   page.appendChild(section('身份层作用域', scBox));
+
+  /* 商店签名范围：只装 binder hook 改写 PackageInfo 回包，不做机型/属性伪装 */
+  const sgBox = card('kl-card-pad');
+  const sgRow = el('div', 'kl-row kl-row-wrap');
+  const sgField = (id.data.fields || []).find((f) => f.key === 'SPOOF_SIG_SCOPE');
+  const sgValue = (sgField && sgField.value) || 'play';
+  const SIG_SCOPES = [
+    ['play', '跟随身份作用域', '只有商店与 DroidGuard 进程看到改写后的签名（默认）'],
+    ['all', '所有应用', '每个应用进程都装 binder hook，只改回包，不带机型伪装'],
+  ];
+  for (const [key, label, hint] of SIG_SCOPES) {
+    const b = btn(label, {
+      variant: key === sgValue ? 'filled' : 'text',
+      onClick: async () => {
+        const r = await write('identity-save', { data: b64('SPOOF_SIG_SCOPE=' + key) });
+        if (!r.ok) return toast(r.error || '切换失败');
+        toast('签名伪装范围已设为 ' + key + '（新启动的应用生效）');
+        ctx.refresh();
+      },
+    });
+    b.title = hint;
+    sgRow.appendChild(b);
+  }
+  sgBox.appendChild(sgRow);
+  sgBox.appendChild(el('p', 'kl-hint', '只对上面的「商店签名」开着时有效；32 位应用进程装不了这个 hook。'));
+  page.appendChild(section('商店签名范围', sgBox));
 
   /* 按应用的身份：profiles/<包名>.prop，覆盖全局身份的个别键。 */
   const profs = await load('profile-list', {}, { noCache: true });

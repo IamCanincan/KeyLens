@@ -153,10 +153,10 @@ node tools/pi-play.mjs --wait 40                                             # �
 3. **可选项**：多模块 GOT；
    注入提前到 keystore2 启动前（现在入口 A 只是兜底——keystore2 启动时就把 HAL 取进缓存，
    证据见 `docs/v5/RELAY-PLAN.md` 的 M0 结论）；真机 UI 手点一遍（脚本只验文本）。
-4. **spoofSignature 的覆盖面**：现在只改 in-scope 进程（商店与 DroidGuard）看到的商店签名
-   （见 §11.1 的已知限制）。要让任意应用都看到官方证书，得把 hook 扩到所有应用进程
-   （`IDENTITY_SCOPE=all` 或新开关），代价是每个进程都 inline hook binder，稳定性和
-   性能都要重新验。
+4. **spoofSignature 的覆盖面**：默认只改 in-scope 进程（商店与 DroidGuard）看到的商店签名。
+   已经加了 `SPOOF_SIG_SCOPE=all`（只铺 binder hook、不做机型伪装，见 §11.1），还没在
+   真机上长时间验证「所有应用都装 hook」的稳定性与开销；32 位进程仍然装不上（要补
+   armeabi-v7a 的 zygisk 构建）。
 
 `doctor` 的 selftest 成功结果已按开机和输入文件状态缓存。首次体检运行自检。自检程序、keybox 或相关状态变更后重新检查。2026-11-29 在 XQ-DQ72 上用临时 ARM64 二进制和独立 `KEYLENS_HOME` 测了 10 组。整条 `doctor` 命令的中位耗时从冷缓存 142.2 ms 降至热缓存 105.0 ms（约 26%）。每组冷、热输出逐字节一致，热读未重写缓存。临时副本测试已清理，手机在测试前后保持同一开机会话。
 
@@ -257,14 +257,25 @@ sig-spoof: genuine com.android.vending certs=4 kept=4 round-trip=1
 机器上同一条日志会变成 `certs=4 replaced=2`（假证书换成官方 current+legacy 对）。
 日志 tag：`KeyLensIdentity`。
 
-已知限制（按设计）：hook 只装在 in-scope 进程（默认 Play 商店与 DroidGuard），所以
-**只有这些进程**看到的商店签名被改写；其它应用进程查商店签名仍看到真值。要让所有应用
-都看到假值，得把 `IDENTITY_SCOPE` 设成 `all`（每个进程都会 inline hook binder，
-代价与风险都要重新验）。in-scope 判定按完整进程名比较，`com.android.vending:background`
-这类子进程会 skip——Build 伪装只服务主进程是刻意的，别顺手放宽。
+已知限制（按设计）：默认 hook 只装在 in-scope 进程（Play 商店与 DroidGuard），其它应用
+进程查商店签名仍看到真值。要让所有应用都看到改写后的签名，把 `SPOOF_SIG_SCOPE` 设成
+`all`（`identity-save` 写一行 `SPOOF_SIG_SCOPE=all`，WebUI 身份页也有开关）：这样每个
+64 位应用进程都只装 binder hook，Build / 属性 / 名单卸载一概不碰，不会把机型伪装带进
+别的应用；代价是每个进程启动多一次 companion 读配置 + 一次 inline hook。仍有两个死角：
 
-开关：identity.prop 的 `spoofSignature=true`。改身份层必须重启手机（zygote 启动时加载
-zygisk/arm64-v8a.so）；核心与 libkeylens.so 可热换。
+- 32 位应用进程不装（模块只有 arm64-v8a 的 zygisk so，没有 armeabi-v7a 版本）；
+- `com.android.vending:background` 这类子进程仍 skip——Build/SDK 伪装只服务主进程是
+  刻意的，别顺手放宽。要用重得多的老办法把机型也铺开，才动 `IDENTITY_SCOPE=all`。
+
+本机实测（2026-11-30）：`SPOOF_SIG_SCOPE=all` 下启动 `com.android.settings` 得到
+`sig-only hit com.android.settings (scope=play)` + `sig-hook installed (… parcel=1)`，
+且没有 `Build spoofed` 行；改回 `play` 后同一应用变成 `skip com.android.settings`。
+商店路径没变（`scope hit` + `sig-spoof: genuine … kept=4`）。
+
+开关：`spoofSignature=true`（总开关，WebUI 身份页 / `identity-save` 都能写），配
+`SPOOF_SIG_SCOPE=play|all`（play 只跟身份作用域，all 铺到每个 64 位进程）。改身份层
+**代码**必须重启手机（zygote 启动时加载 zygisk/arm64-v8a.so）；只改这两个键不用重启，
+新启动的进程就按新配置走。
 
 验证顺序（下次改这块照做）：先看 `sig-hook installed … parcel=1`，再看一条
 `sig-spoof: …` 日志，最后 `node tools/pi-play.mjs --wait 40` 三绿回归。
