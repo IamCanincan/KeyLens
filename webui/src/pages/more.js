@@ -4,20 +4,21 @@
 
 import { load, write } from '../api.js';
 import * as theme from '../theme.js';
-import { simple, setSimple } from '../mode.js';
 import {
-  el, card, section, row, badge, btn, icon, iconBtn, toast, field, switchRow, disclosure,
+  el, card, section, row, badge, btn, icon, iconBtn, toast, field, disclosure,
   fmtBytes, fmtTime, empty, pageHead, spinner, confirmDialog,
 } from '../ui.js';
 
-/* simple: false 的入口只在完整模式出现（备份、设置这种一年动一次的）。 */
+/* 入口按「多久动一次」排：身份与日志是常看的，备份/设置一年动一次放后面。
+ * identity 不是一个子页，而是独立页，所以用 go 直接指定路由。 */
 const ENTRIES = [
-  { sub: 'doctor', label: '体检', desc: '出问题时再看；平时首页会自动查', icon: 'check', simple: false },
-  { sub: 'logs', label: '日志', desc: '模块运行日志', icon: 'logs', simple: true },
-  { sub: 'update', label: '更新', desc: '检查渠道与安装新版本', icon: 'update', simple: true },
-  { sub: 'about', label: '关于', desc: '版本、路径、契约', icon: 'info', simple: true },
-  { sub: 'backups', label: '备份', desc: '名单 / 身份 / 开关的快照', icon: 'backup', simple: false },
-  { sub: 'settings', label: '设置', desc: '主题、属性伪装、环境自查', icon: 'settings', simple: false },
+  { sub: 'identity', go: 'identity', label: '身份', desc: '机型伪装、作用域、商店签名、按应用覆盖', icon: 'identity' },
+  { sub: 'doctor', label: '体检', desc: '出问题时再看；平时首页会自动查', icon: 'check' },
+  { sub: 'logs', label: '日志', desc: '模块运行日志', icon: 'logs' },
+  { sub: 'update', label: '更新', desc: '检查渠道与安装新版本', icon: 'update' },
+  { sub: 'backups', label: '备份', desc: '名单 / 身份 / 开关的快照', icon: 'backup' },
+  { sub: 'settings', label: '设置', desc: '主题、属性伪装、环境自查', icon: 'settings' },
+  { sub: 'about', label: '关于', desc: '版本、路径、契约', icon: 'info' },
 ];
 
 function backHead(title, subtitle, ctx) {
@@ -402,16 +403,9 @@ export async function render(ctx) {
     }
   }
   const page = el('div', 'kl-page');
-  page.appendChild(pageHead('更多', '体检、备份与运行设置'));
-  const modeBox = card('kl-card-pad');
-  modeBox.appendChild(switchRow('完整模式', !simple(), (on) => {
-    setSimple(!on);
-    toast(on ? '已切到完整模式' : '已切到简单模式');
-  }, '关掉后只留日常几步；身份、备份、设置等高级入口收起来'));
-  page.appendChild(section('显示', modeBox));
+  page.appendChild(pageHead('更多', '身份、体检、备份与运行设置'));
   const list = card('kl-card-pad kl-entries');
   for (const e of ENTRIES) {
-    if (!e.simple && simple()) continue;
     const item = el('button', 'kl-entry');
     item.type = 'button';
     const ic = el('span', 'kl-entry-icon');
@@ -422,7 +416,7 @@ export async function render(ctx) {
     t.appendChild(el('span', 'kl-entry-desc', e.desc));
     item.appendChild(t);
     item.appendChild(icon('chevron'));
-    item.addEventListener('click', () => ctx.go('more/' + e.sub));
+    item.addEventListener('click', () => ctx.go(e.go || 'more/' + e.sub));
     list.appendChild(item);
   }
   page.appendChild(list);

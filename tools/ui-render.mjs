@@ -181,32 +181,37 @@ await tick(20);
   }
 }
 
-/* 简单模式：默认只露四页，更多里没有备份/设置；切到完整模式再回来 */
-const mode = await import('../webui/src/mode.js');
+/* 单一界面：底栏恒为四页，身份从「更多」进；证据页的细节收在折叠里。 */
 const navItems = () => globalThis.document.querySelectorAll('.kl-nav-item');
 const entryLabels = () => globalThis.document.querySelectorAll('.kl-entry-label').map((n) => n.textContent || '');
 {
   await app.show('home');
   await tick(20);
-  check('简单模式 · 底栏 4 项', navItems().length === 4, navItems().length + ' 项');
-  check('简单模式 · 首页有上手清单', viewText().includes('开始用'), viewText().slice(0, 30));
+  check('底栏 · 恒为四页', navItems().length === 4, navItems().length + ' 项');
+  check('首页 · 有上手清单', viewText().includes('开始用') || viewText().includes('都设置好了'), viewText().slice(0, 30));
+
   await app.show('more');
   await tick(20);
-  check('简单模式 · 更多不含备份入口', !entryLabels().includes('备份'), entryLabels().join('/'));
-  check('简单模式 · 更多不含体检入口', !entryLabels().includes('体检'), entryLabels().join('/'));
+  const labels = entryLabels();
+  check('更多 · 含身份入口', labels.includes('身份'), labels.join('/'));
+  check('更多 · 含体检与备份', labels.includes('体检') && labels.includes('备份'), labels.join('/'));
+  check('更多 · 没有模式开关', globalThis.document.querySelectorAll('.kl-switch-row').length === 0);
 
-  mode.setSimple(false);
-  app.refreshShell();
+  await app.show('identity');
   await tick(20);
-  check('完整模式 · 底栏 5 项', navItems().length === 5, navItems().length + ' 项');
-  await app.show('more');
-  await tick(20);
-  check('完整模式 · 备份入口回来', entryLabels().includes('备份'), entryLabels().join('/'));
+  check('身份页 · 从更多可进', viewText().includes('身份伪装'), viewText().slice(0, 20));
 
-  mode.setSimple(true);
-  app.refreshShell();
+  await app.show('evidence');
   await tick(20);
-  check('切回简单模式 · 底栏 4 项', navItems().length === 4, navItems().length + ' 项');
+  const foldHeads = globalThis.document.querySelectorAll('.kl-fold-head');
+  const detailHead = [...foldHeads].find((h) => (h.textContent || '').includes('更多细节'));
+  check('证据 · 细节默认收在折叠里', !!detailHead);
+  check('证据 · 首屏不直接铺出按应用 keybox', !viewText().includes('按应用 keybox'));
+  if (detailHead) {
+    detailHead.click();
+    const ok = await until(() => viewText().includes('按应用 keybox'), 2000);
+    check('证据 · 折叠展开后有按应用 keybox', ok, viewText().slice(0, 30));
+  }
 }
 
 /* 体检明细默认折叠：点开后才逐项列出 */

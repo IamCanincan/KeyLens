@@ -5,7 +5,6 @@
 import { checkContract, state, hasBridge } from './api.js';
 import { el, icon, btn, spinner, errorBox, toast } from './ui.js';
 import * as theme from './theme.js';
-import { simple } from './mode.js';
 
 import * as home from './pages/home.js';
 import * as targets from './pages/targets.js';
@@ -13,20 +12,15 @@ import * as identity from './pages/identity.js';
 import * as evidence from './pages/evidence.js';
 import * as more from './pages/more.js';
 
-/* simple: true 的页在「简单模式」也出现在底栏；false 的页只有完整模式才露出来。
- * 路由表仍然是全部页——从首页的引导按钮依旧能跳进被藏起来的页。 */
+/* 底栏只放四页：首页 / 名单 / 证据 / 更多。身份页仍然可路由（更多 → 身份），
+ * 只是不占一个底栏格子——底栏五个以上就开始挤了。 */
 const TABS = [
-  { id: 'home', label: '首页', icon: 'home', page: home, simple: true },
-  { id: 'targets', label: '名单', icon: 'list', page: targets, simple: true },
-  { id: 'identity', label: '身份', icon: 'identity', page: identity, simple: false },
-  { id: 'evidence', label: '证据', icon: 'shield', page: evidence, simple: true },
-  { id: 'more', label: '更多', icon: 'more', page: more, simple: true },
+  { id: 'home', label: '首页', icon: 'home', page: home, nav: true },
+  { id: 'targets', label: '名单', icon: 'list', page: targets, nav: true },
+  { id: 'identity', label: '身份', icon: 'identity', page: identity, nav: false },
+  { id: 'evidence', label: '证据', icon: 'shield', page: evidence, nav: true },
+  { id: 'more', label: '更多', icon: 'more', page: more, nav: true },
 ];
-
-function navTabs() {
-  const s = simple();
-  return TABS.filter((t) => t.simple || !s);
-}
 
 const TAB_BY_ID = Object.fromEntries(TABS.map((t) => [t.id, t]));
 
@@ -142,7 +136,8 @@ function buildShell() {
   const nav = el('nav', 'kl-nav');
   nav.setAttribute('aria-label', '主导航');
   const buttons = {};
-  for (const tab of navTabs()) {
+  for (const tab of TABS) {
+    if (tab.nav === false) continue;
     const b = el('button', 'kl-nav-item');
     b.type = 'button';
     b.setAttribute('aria-label', tab.label);
@@ -164,17 +159,6 @@ function buildShell() {
   shell.nav = nav;
   shell.banner = banner;
   shell.navButtons = buttons;
-}
-
-/* 模式切换后重建外壳（底栏少一项/多一项），再按当前路由重画页面。
- * 导出是给没有 window 事件的环境（桌面预览、渲染自检）直接调的。 */
-export function refreshShell() {
-  buildShell();
-  apply(current, true);
-}
-
-function rebuild() {
-  refreshShell();
 }
 
 function setActiveTab(tab) {
@@ -269,7 +253,6 @@ export async function boot() {
     if (shell.barSub) shell.barSub.textContent = 'v' + (contract.version || '5') + ' · ' + n + ' 条命令';
   }
   window.addEventListener('hashchange', () => route());
-  window.addEventListener('kl-mode', () => rebuild());
   await route();
 }
 

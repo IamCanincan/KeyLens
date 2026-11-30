@@ -974,55 +974,53 @@ page.appendChild(disclosure('高级：作用域、签名范围、自动更新', 
 - 再往下合就会把「状态」和「动作」揉进同一条命令（比如把 `doctor` 也塞 `mode=`），
   只会让契约更难读，所以停在这里。
 
-## 21 简单模式：默认只露日常几步
+## 21 界面：一套布局，没有「简单 / 完整」两档
 
-### 21.1 为什么
+### 21.1 为什么改掉模式开关
 
-命令从 57 条收到 51 条之后，界面上的「面」还是太大：身份、证据细节、备份、设置
-一屏排开，第一次打开的人不知道先点哪里。这一节改的不是功能，是**默认可见面**：
+曾经做过「简单模式 / 完整模式」两套：默认收起身份页、体检、备份与设置，再用一个开关放出来。
+真机用下来结论是反的——**没有人会为了少看两个入口去拨一个开关**，而只要给了开关，就得维护
+两条路径（底栏 4/5 项、页面两套分支、自检两套断言）。用户原话：「就不应分简单模式和完全模式，
+任何人都会更偏爱简洁美观的界面」。
 
-- 新用户默认进「简单模式」：底栏只有 `首页 / 名单 / 证据 / 更多` 四页，
-  首页顶部是一张「开始用」清单（放 keybox → 选应用），每步带完成标记；
-  体检不是一步——首页本来就在自动查，只有真出异常时才多冒一行「体检发现 N 项异常」。
-- 「更多」页顶部有「完整模式」开关；打开后身份页回到底栏，体检、备份与设置也重新出现。
-- 页面内部再按模式收一层：简单模式下「证据」页隐藏按应用 keybox、启动度量、
-  出证记录，只留当前链状态、keybox 池与三个主按钮；首页隐藏启动度量卡片。
-- 体检页默认只列「需要处理」「可以留意」两类；全部明细折进一个折叠，平时那一页是空的。
+所以这一版把「两档」改成「一套 + 折叠」：
 
-什么也没删：`identity`、`backups`、`settings` 这些命令和页面都还在，只是默认不露。
-被藏起来的页仍然可以路由（首页的「去导入」「去选」按钮就能跳进去），只是底栏不显示。
+- 底栏恒为四页：`首页 / 名单 / 证据 / 更多`；身份页不占底栏，从「更多 → 身份」进，页内有返回。
+- 首页恒有「开始用」清单（放 keybox → 选应用，做完变「都设置好了」）；`doctor.bad > 0` 时多一行异常提示。
+- 「证据」页首屏只留当前链、keybox 池与三个主按钮；按应用 keybox、启动度量、出证记录收进
+  「更多细节」折叠；「更多 keybox 操作」仍是折叠。
+- 「更多」页直接列 身份 / 体检 / 日志 / 更新 / 备份 / 设置 / 关于，没有模式开关。
+- 体检页仍只列「需要处理」「可以留意」，全表折进「全部 N 项明细」。
+
+什么也没删：所有命令、页面、深层设置都在，只是默认折叠或不占底栏。
 
 ### 21.2 实现
 
 | 文件 | 改动 |
 | --- | --- |
-| `webui/src/mode.js`（新） | `simple()` / `setSimple(on)`，存 `localStorage['kl-simple']`；改完 `dispatchEvent(new CustomEvent('kl-mode'))`。读不到存储（隐私模式、影子 DOM）按简单处理 |
-| `webui/src/app.js` | `TABS` 每项加 `simple` 标记；`navTabs()` 过滤；`buildShell()` 只按 `navTabs()` 建底栏；新增 `rebuild()`；`boot()` 监听 `kl-mode` 事件 |
-| `webui/src/pages/more.js` | 顶部「显示 → 完整模式」开关（`switchRow`）；`ENTRIES` 里备份/设置标 `simple: false`，简单模式跳过 |
-| `webui/src/pages/evidence.js` | 按应用 keybox / 启动度量 / 出证记录三段包在 `if (!simple())` 里 |
-| `webui/src/pages/home.js` | `nextSteps()` 换成 `onboarding()`：两步（放 keybox、选应用）带 `✓` 完成态与跳转；`doctor.bad > 0` 时才多一行「体检发现 N 项异常」；简单模式常驻，完整模式只在没做完时出现；启动度量卡片也只在完整模式显示 |
-| `webui/src/pages/more.js` | 体检页只列 `bad` / `warn` 两类，全部明细放进 `disclosure()`；体检入口标 `simple: false`，简单模式不出现（排障时从首页那行或完整模式进） |
-| `webui/src/style.css` | `.kl-step` / `.kl-step-no` / `.kl-step-done` |
+| 原 `webui/src/` 下的 mode.js | **删除**（连同 `simple()` / `setSimple()` / `localStorage['kl-simple']` / `kl-mode` 事件） |
+| `webui/src/app.js` | `TABS` 用 `nav: true/false` 决定是否进底栏（identity 为 false）；删掉 `navTabs()`、`refreshShell()`、`rebuild()` 与 `kl-mode` 监听 |
+| `webui/src/pages/more.js` | 删「显示 → 完整模式」开关；`ENTRIES` 去掉 `simple` 标记，新增「身份」入口（`go: 'identity'`） |
+| `webui/src/pages/evidence.js` | 按应用 keybox / 启动度量 / 出证记录改为 `disclosure('更多细节', …)`；首屏不再判断模式 |
+| `webui/src/pages/home.js` | 删 `simple()` 分支：清单常驻；启动度量改为 `disclosure('启动度量来源', …)` |
+| `webui/src/pages/identity.js` | 页头加「返回 → 更多」（它不再是底栏页） |
 
-`mode.js` 用 `globalThis` 取 `localStorage` 与事件目标，`ui-render.mjs` 在没有存储的
-环境里跑也能拿到默认值（simple = true），不需要 mock。
+每个页面只有一条渲染路径，`ui-render.mjs` 里也不再需要「切模式再重建外壳」的断言。
 
 ### 21.3 验证
 
-- `node tools/ui-render.mjs` → 41 项通过（新增 7 项：简单模式底栏 4 项、首页有上手清单、
-  更多不含备份/体检入口、完整模式底栏 5 项、备份入口回来、切回简单模式、体检明细折叠可展开）；
-  `app.js` 为此导出 `refreshShell()`，给没有 window 事件的环境直接调；
-- `node tools/webui-build.mjs` → `module/webroot/index.html` 116132 字节；
-- `node tools/doc-check.mjs` → 146 处引用通过；
-- `cargo test --offline`（core）→ 94 passed；
-- 真机：装机后底栏 4 项；打开「更多 → 显示 → 完整模式」后底栏变 5 项、身份页出现；
-  关掉后回到 4 项；`localStorage` 里 `kl-simple` 随开关变 `1`/`0`。
+- `node tools/ui-render.mjs` → 43 项通过（新增：底栏恒四页、首页有上手清单、更多含身份入口、
+  更多含体检与备份、更多没有模式开关、身份页从更多可进、证据细节默认收起、展开后有按应用 keybox）；
+- `node tools/webui-build.mjs` → `module/webroot/index.html` 116391 字节；
+- `node tools/doc-check.mjs` → 见本轮提交前的自检结果；
+- `cargo test --offline`（core）→ 95 passed（本轮未改 core）；
+- 真机：装机后底栏 4 项且页面上没有模式开关；「更多 → 身份」可进可回；「证据 → 更多细节」默认收起。
 
 ### 21.4 没做的
 
-- 没有做「首次启动引导页」（现在靠首页那张两步卡，点到哪步算哪步）；
-- 简单模式下仍然保留「证据」页的 keybox 池列表——它是换箱的唯一入口，收起来反而不好找；
-- 语言/字号这类可访问性设置没跟着模式走（设置页在完整模式里）。
+- 没有做「首次启动引导页」（靠首页那张两步卡，点到哪步算哪步）；
+- 「证据」页仍然保留 keybox 池列表——它是换箱的唯一入口，收起来反而不好找；
+- 语言/字号这类可访问性设置仍在设置页，没有提到首屏。
 
 ### 21.5 体检为什么还留着
 
@@ -1031,7 +1029,7 @@ page.appendChild(disclosure('高级：作用域、签名范围、自动更新', 
 
 - 它不要求用户做：首页每次加载都会自动跑一遍，只把 `bad` 的结论转成一行提示；
 - 界面默认只列要处理的：`bad` / `warn` 各一段，23 项全表折进「全部 N 项明细」；
-- 简单模式的「更多」里不放它：只有真出问题时，首页那行或完整模式才通向这一页；
+- 「更多」里它在第二位，不是首屏焦点：只有真出问题时，首页那行或它自己才被点开；
 - 核心里的 `doctor` 命令保留：`tools/verify-device.ps1`、`boot late` 的日志和真机排障都靠它，
   删掉是把支援能力也一起删了。
 

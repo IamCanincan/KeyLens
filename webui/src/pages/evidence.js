@@ -3,7 +3,6 @@
  */
 
 import { load, write, b64 } from '../api.js';
-import { simple } from '../mode.js';
 import {
   el, card, section, row, chip, badge, btn, icon, iconBtn, toast, field, sheet, closeDialog,
   fmtDays, fmtTime, fmtBytes, empty, table, pageHead, disclosure,
@@ -340,7 +339,8 @@ export async function render(ctx) {
     onClick: () => sheet(Object.assign({ title: '按应用绑定 keybox' }, bindSheet(ctx, names))),
   }));
   bindBox.appendChild(bindActs);
-  if (!simple()) page.appendChild(section('按应用 keybox', bindBox));
+  /* 这三段是「出问题才看」的细节，统一收进一个折叠，首屏只留当前链与三个主按钮。 */
+  const details = [section('按应用 keybox', bindBox)];
 
   // 首屏只留三件事：拿到新 keybox、换一份、查吊销。其余一年用一次，收进折叠。
   const acts = el('div', 'kl-actions kl-actions-wrap');
@@ -420,7 +420,7 @@ export async function render(ctx) {
     bh.appendChild(row('模式', boot.data.mode || '—'));
     bh.appendChild(row('摘要', String(boot.data.current || '').slice(0, 40) + '…', { mono: true }));
     bh.appendChild(row('比对', boot.data.status || '—'));
-    if (!simple()) page.appendChild(section('启动度量', bh));
+    details.push(section('启动度量', bh));
   }
 
   /* 出证日志 */
@@ -434,7 +434,13 @@ export async function render(ctx) {
     const box = card('kl-card-pad');
     box.appendChild(table(['时间', '应用', '动作', '链'], rows));
     box.appendChild(el('p', 'kl-hint', '共 ' + (logr.data.count || 0) + ' 条，显示最近 ' + rows.length + ' 条'));
-    if (!simple()) page.appendChild(section('出证记录', box));
+    details.push(section('出证记录', box));
+  }
+
+  if (details.length > 1) {
+    page.appendChild(disclosure('更多细节', () => details, { hint: '按应用绑定、启动度量、最近的出证记录' }));
+  } else {
+    page.appendChild(details[0]);
   }
 
   return page;

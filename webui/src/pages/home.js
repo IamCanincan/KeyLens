@@ -1,8 +1,7 @@
 /* 首页：一眼看清「注入、名单、keybox、证词、体检」四件事。 */
 
 import { load, write } from '../api.js';
-import { simple } from '../mode.js';
-import { el, card, section, row, stat, chip, btn, icon, toast, fmtDays } from '../ui.js';
+import { el, card, section, row, stat, chip, btn, icon, toast, fmtDays, disclosure } from '../ui.js';
 
 function stateOf(status) {
   const ks = (status && status.keystore) || {};
@@ -33,7 +32,7 @@ function hero(status) {
   return box;
 }
 
-/* 上手三步：简单模式常驻（新用户照着点就行），完整模式下只在没做完时提醒。 */
+/* 上手两步：常驻首屏（新用户照着点就行），做完后变成「都设置好了」。 */
 function onboarding(status, doctor, ctx) {
   const kb = (status && status.keybox) || {};
   const tg = (status && status.targets) || {};
@@ -70,7 +69,6 @@ function onboarding(status, doctor, ctx) {
     });
   }
   const left = steps.filter((s2) => !s2.done).length;
-  if (!simple() && !left) return null;
 
   const box = card('kl-card-pad kl-steps');
   for (let i = 0; i < steps.length; i += 1) {
@@ -84,7 +82,7 @@ function onboarding(status, doctor, ctx) {
     line.appendChild(btn(s2.label, { variant: s2.done ? 'text' : 'tonal', onClick: () => ctx.go(s2.tab) }));
     box.appendChild(line);
   }
-  return section(simple() ? (left ? '开始用（还剩 ' + left + ' 步）' : '都设置好了') : '还没做完的', box);
+  return section(left ? '开始用（还剩 ' + left + ' 步）' : '都设置好了', box);
 }
 
 function metrics(status, doctor) {
@@ -228,11 +226,14 @@ export async function render(ctx) {
   page.appendChild(section('关键指标', metrics(status, doctor)));
   page.appendChild(section('三绿就绪', readyCard(pi.data, ctx)));
 
-  if (boot.data && !simple()) {
-    const bh = card('kl-card-pad');
-    bh.appendChild(row('启动度量来源', boot.data.source === 'cache' ? '显式配置' : boot.data.source === 'keybox' ? 'keybox 叶证书' : '安装种子'));
-    bh.appendChild(row('当前摘要', String(boot.data.current || '').slice(0, 24) + '…', { mono: true }));
-    page.appendChild(section('启动度量', bh));
+  if (boot.data) {
+    /* 启动度量是「出问题时才看」的信息，收进折叠，首屏不占地方。 */
+    page.appendChild(disclosure('启动度量来源', () => {
+      const bh = card('kl-card-pad');
+      bh.appendChild(row('来源', boot.data.source === 'cache' ? '显式配置' : boot.data.source === 'keybox' ? 'keybox 叶证书' : '安装种子'));
+      bh.appendChild(row('当前摘要', String(boot.data.current || '').slice(0, 24) + '…', { mono: true }));
+      return bh;
+    }, { hint: boot.data.source === 'cache' ? '显式配置' : boot.data.source === 'keybox' ? 'keybox 叶证书' : '安装种子' }));
   }
 
   page.appendChild(section('快捷操作', quickActions(ctx)));
