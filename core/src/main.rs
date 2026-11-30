@@ -15,6 +15,7 @@ mod identity;
 mod json;
 mod keybox;
 mod keys;
+mod net;
 mod paths;
 mod pi;
 mod profiles;

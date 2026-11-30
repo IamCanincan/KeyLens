@@ -10,7 +10,6 @@ use crate::paths::Paths;
 use crate::state;
 use std::fs;
 use std::path::Path;
-use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const URL: &str = "https://android.googleapis.com/attestation/status";
@@ -79,8 +78,8 @@ fn cache_is_fresh(p: &Path, now: i64) -> bool {
 pub fn fetch(paths: &Paths) -> bool {
     let p = paths.file("revoke_cache");
     let tmp = p.with_extension("tmp");
-    let ok = Command::new("curl")
-        .args(["-fsSL", "--connect-timeout", "5", "--max-time", "20", "-o"])
+    let ok = crate::net::command()
+        .args(["--max-time", "20", "-o"])
         .arg(&tmp)
         .arg(URL)
         .status()
@@ -122,6 +121,7 @@ pub fn run(paths: &Paths, force: bool) -> Result<J> {
     let active = crate::keybox::active_name_public(paths);
     let mut revoked = Vec::new();
     let mut checked = 0usize;
+    let mut active_revoked = false;
     if !keys.is_empty() {
         let mut rest = Vec::new();
         let mut dirty = false;
@@ -140,7 +140,8 @@ pub fn run(paths: &Paths, force: bool) -> Result<J> {
                 continue;
             }
             if active.as_deref() == Some(e.name.as_str()) {
-                // 生效中的那份不挪；交给选箱在下次 boot late 换掉。
+                // 生效中的那份不挪：先留着当「当前箱」，下面立刻换箱；换不掉才等下次 boot late。
+                active_revoked = true;
                 revoked.push(format!("{}(active)", e.name));
                 rest.push(e);
                 continue;
@@ -163,6 +164,17 @@ pub fn run(paths: &Paths, force: bool) -> Result<J> {
         }
     }
 
+    // 生效中的箱子已被吊销：别等下一次 boot late（最长 6 小时），池里有备用的就现在换。
+    // 换箱会重启 GMS/Vending，下一次出证就用新链；没有备用就把话说清楚。
+    let mut rotated: Option<String> = None;
+    let mut rotate_error: Option<String> = None;
+    if active_revoked {
+        match crate::keybox::rotate_to_best(paths) {
+            Ok(name) => rotated = name,
+            Err(e) => rotate_error = Some(e.code().to_string()),
+        }
+    }
+
     let mut j = J::obj();
     j.str("network", network).uint("checked", checked as u64).uint("list", keys.len() as u64);
     j.arr_with("revoked", |a| {
@@ -170,16 +182,24 @@ pub fn run(paths: &Paths, force: bool) -> Result<J> {
             a.push_str(n);
         }
     });
-    j.str(
-        "summary",
-        if revoked.is_empty() {
-            "池里没有命中吊销的证书"
-        } else if revoked.iter().any(|n| n.ends_with("(active)")) {
-            "有命中吊销的证书且正在生效，下次 boot late 会换箱"
-        } else {
-            "命中吊销的箱子已隔离到 keyboxes/revoked/"
-        },
-    );
+    if let Some(name) = &rotated {
+        j.str("rotated", name);
+    }
+    if let Some(code) = &rotate_error {
+        j.str("rotate_error", code);
+    }
+    let summary = if rotated.is_some() {
+        "生效中的箱子已吊销，已立刻换到备用箱（GMS/商店已重启）"
+    } else if active_revoked && rotate_error.is_some() {
+        "生效中的箱子已吊销，换箱失败，去放一份新 keybox"
+    } else if active_revoked {
+        "生效中的箱子已吊销，池里没有可换的箱子，去放一份新 keybox"
+    } else if revoked.is_empty() {
+        "池里没有命中吊销的证书"
+    } else {
+        "命中吊销的箱子已隔离到 keyboxes/revoked/"
+    };
+    j.str("summary", summary);
     Ok(j)
 }
 

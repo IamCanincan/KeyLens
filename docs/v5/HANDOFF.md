@@ -59,7 +59,7 @@ docs/v5/     ARCH.md（决策与现状）、PI-DEBUG.md（三绿根因）、DUCK
 - **命令契约**：`keylens-core <命令> k=v …`，输出单个 JSON：
   成功 `{"ok":true,"api":5,"version":"5.0.0","data":{…}}`；
   失败 `{"ok":false,…,"error":{"code":"E_…","message":"…"}}`。
-  退出码 0 成功 / 1 运行时 / 2 参数 / 3 未知或未实现。共 **53 条命令**，注册表在
+  退出码 0 成功 / 1 运行时 / 2 参数 / 3 未知或未实现。共 **55 条命令**，注册表在
   `core/src/registry.rs`（`contract` 命令输出全表，界面按它做契约对拍）。
 - **开机**：`post-fs-data.sh` → `core boot early`（种子、属性）；`service.sh` 等
   `sys.boot_completed` → `core boot late`（HAL/IDENT/选箱/名单/同步库/注入），再起
@@ -157,7 +157,9 @@ node tools/pi-play.mjs --wait 40                                             # �
 
 1. **keybox 供应（唯一硬风险）**：池里唯一 Google 根那份叶证书 **2026-12-04 到期**，
    `pi.successors=0`（没有更晚的 Google 根可接替）。到期当天 STRONG 会掉，需要用户放
-   1–2 份长期有效的 keybox。
+   1–2 份长期有效的 keybox。**自动拉取的链路已经通了**（2026-11-30）：`keybox-sources`
+   读写来源清单 + 管家每 6 小时 `keybox-fetch` 逐条拉、验链后入池，WebUI「自动拉取来源…」
+   可编辑；缺的只是「填什么链接」——和身份清单一样属于外部资源（见 §13）。
 2. **发布链闭环**：根目录 `update.json` 是已发布版本的更新入口，目前指向 v3.0.7。构建只生成 `dist/update.candidate.json` 候选清单。正式发布时先上传并核对 ZIP，再更新根目录清单。
 3. **可选项**：注入提前到 keystore2 启动前——**评估后不做**：RELAY-PLAN M0 实测入口 B 已覆盖全部
    现有调用（零 `relay miss`），入口 A 只在 HAL 迟连/重连时起作用，preload 不会改变任何可观测行为，
@@ -167,8 +169,8 @@ node tools/pi-play.mjs --wait 40                                             # �
    `android.system.keystore2-V6-ndk.so`、`rkp-V3-ndk.so` 等）。
 4. **spoofSignature 的覆盖面**：默认只改 in-scope 进程（商店与 DroidGuard）看到的商店签名。
    已经加了 `SPOOF_SIG_SCOPE=all`（只铺 binder hook、不做机型伪装，见 §11.1），还没在
-   真机上长时间验证「所有应用都装 hook」的稳定性与开销；32 位进程仍然装不上（要补
-   armeabi-v7a 的 zygisk 构建）。
+   真机上长时间验证「所有应用都装 hook」的稳定性与开销。**32 位已决定放弃**（与 NeoZygisk
+   同样的取舍，只做 64 位；见 §9），不再补 armeabi-v7a 的 zygisk 构建。
 5. **身份自动更新已落地（2026-11-30）**：`identity-refresh` + `IDENTITY_REFRESH_URL` /
    `IDENTITY_REFRESH_DAYS` + 管家每 6 小时检查 + WebUI「身份自动更新」卡片，真机跑通
    联网/缓存/过期缓存/校验四条路径（见 §12）。还差的是「清单从哪来」——和 keybox 一样是
@@ -186,6 +188,11 @@ node tools/pi-play.mjs --wait 40                                             # �
 - **RKP 伪装**：信任根在芯片出厂钥匙，用户空间造不出；真 TEE 用 RKP 只会写出真实状态
   （orange / 未锁 / Sony），与需要的 green/locked 相反。`rkp` 命令只用于证明「它在跑但
   帮不上忙」。
+- **32 位支持（armeabi-v7a zygisk + ARM32 inline hook）**：2026-11-30 决定放弃，与
+  NeoZygisk 同样的取舍——只做 arm64-v8a。理由：32 位进程只剩极老的商店/检测器，笔尖要
+  另写一套 ARM32 指令搬迁与 trampoline（现成那份是 AArch64 的 5 条指令 + `bti`/`ldr x16`
+  模板，不能直接复用），回归面翻倍；而认证链本身与位数无关，掉队的是 spoofSignature 这
+  一层，32 位进程查到的商店签名就是真值（本身也没被重签）。
 
 ## 10. 常用真机命令
 
@@ -403,4 +410,144 @@ dry_run: source=net entries=3 eligible=2 fingerprint=…tokay… security_patch=
   （现在一个 URL 一份缓存）。
 - 多设备/多 ROM 回归：目前只在这一台 XQ-DQ72 / Android 17 上跑过，换机器要重验
   `release` 过滤与代号匹配这两条。
-- 32 位进程仍不参与任何身份层伪装（zygisk 只有 arm64-v8a），见 §8.4。
+- 32 位进程仍不参与任何身份层伪装（zygisk 只有 arm64-v8a）——**已决定放弃 32 位**，
+  见 §9 的否决记录。
+
+## 13. keybox 自动获取与轮换（2026-11-30）
+
+### 13.1 要解决的问题
+
+PIF / TrickyStore 那类方案把 keybox 当云端资源，坏了自动换；KeyLens 原来只能手放
+`keyboxes/*.xml`。`keybox-fetch` 早就存在（读 `keybox.sources` 逐条 curl、验链后入池），
+但**没有任何命令或界面能写 `keybox.sources`**——WebUI 点「拉取候选」只会提示「没有配置」。
+这一节补的是这个缺口，链路的其余部分（验链、入池、轮换、过期归档）原本就在。
+
+### 13.2 命令与配置
+
+```sh
+keylens-core keybox-sources                 # 读：configured/file/count/sources/path
+keylens-core keybox-sources data=<b64 正文>  # 写：整份替换；空正文 = 清空
+keylens-core keybox-fetch                   # 按清单逐条拉，第一条通过校验的入库
+keylens-core keybox-fetch url=<http(s)>     # 临时指定一条，不读清单
+```
+
+- 正文格式：一行一个 `http(s)` 链接，空行与 `#` 注释忽略；去重；最多 32 条；单行 ≤512 字节；
+  非 http(s) 直接报 `E_USAGE`（带行号）。落盘统一带注释头，0600。
+- WebUI：keybox 卡新增「自动拉取来源…」（textarea 预填当前清单 + 保存）。
+- 管家：`module/service.sh` 每 6 小时 `keybox-prune` → `keybox-fetch` → `keybox-revoke-check`
+  → `boot late`；`boot late` 里 `proactive_rotate`（到期前 24h 自动换池里更晚的一份）。
+- 验链门禁（`keybox::fetch_sources` → `x509::analyze_xml`）：证书 ≥2 张、叶→根连续、
+  根是 Google Key Attestation CA、叶未过期；同一份内容按 sha 复用池里旧条目，不产生重复。
+
+### 13.3 真机验证（XQ-DQ72，2026-11-30）
+
+```sh
+# 读（初始为空）
+keybox-sources → {"configured":false,"file":false,"count":0,"sources":[],"path":"/data/adb/keylens/keybox.sources"}
+# 写两条假链接
+keybox-sources data=<b64> → {"configured":true,"count":2,"sources":["https://example.invalid/kb-a.xml","http://example.invalid/kb-b.xml"],"saved":true}
+ls -l → -rw------- root root … keybox.sources（142 字节）
+# 本地起服务 + adb reverse 喂真实 keybox 与坏 XML
+keybox-fetch → {"imported":true,"tried":["http://127.0.0.1:8791/keybox.xml"],"rejected":[],
+                "keybox":{"file":"integritybox.xml","certs":4,"google_root":true,"linked":true,"ordered":true}}
+keybox-fetch（只放坏 XML）→ {"imported":false,"rejected":["http://127.0.0.1:8791/bogus.xml: 证书少于 2 张"]}
+```
+
+- 池文件数不变：重复内容按 sha 复用 `integritybox.xml`，没有写出第二份。
+- 测完把 `keybox.sources` 删掉、`adb reverse --remove-all`。
+
+### 13.4 文件
+
+- `core/src/keybox.rs`：`parse_sources` / `show_sources` / `save_sources`（+4 个单测）。
+- `core/src/cmd/keybox.rs` + `core/src/registry.rs`：命令分发与登记（命令数 55）。
+- `webui/src/pages/evidence.js`：「自动拉取来源…」编辑器。
+
+### 13.5 还差的
+
+- **候选链接从哪来**仍是外部资源：模块只负责拉和验，不内置、不代管社区 keybox 源。
+- 「多来源各自缓存 + 按来源分别重试」没做（现在一条通过就停，失败只记 URL + 原因）。
+
+
+## 14. 兼容自检与「吊销就换箱」（2026-11-30）
+
+### 14.1 compat：换设备 / 换 ROM 前先跑
+
+模块只在 **XQ-DQ72 + Android 17** 上完整验证过。`compat` 把「哪些环境假设被验证过」逐条量出来，
+让新机器上的失败能定位到具体一层，而不是笼统的「三绿没了」：
+
+| 项 | 判据 | 不满足时 |
+| --- | --- | --- |
+| 架构 | `ro.product.cpu.abilist`（或 `ro.product.cpu.abi`）含 `arm64-v8a` | bad：模块只做 64 位（32 位已决定不做，见 §9） |
+| 系统版本 | `ro.build.version.sdk` ≥ 31 | warn：Android 12 以下没有稳定的 AIDL keystore2 + KeyMint HAL v5，未验证 |
+| keystore2 | 进程存在，且 maps 里有 `.kl-keylens.so` | 进程不在 → bad：这个 ROM 不是 AIDL keystore2 |
+| KeyMint HAL | `.kl-hook-state` 的 `hal_version` / `supported` | 无版本号 → warn（重启让 hook 重写）；门禁拒绝 → bad |
+| SELinux | `/sys/fs/selinux/enforce == 1` | permissive → warn（「私有目录 + 不写专属属性」这层掩护意义打折） |
+| 身份层文件 | `zygisk/arm64-v8a.so` 存在且非空 | bad：身份层（spoofBuild / spoofSignature）靠它 |
+| keybox | 当前生效箱的链根是 Google | 根不是 Google → bad：STRONG 一定不过 |
+| 身份 | 伪装 `MODEL` vs 真机厂商（只展示） | 伪装机型与真机不同是设计，不算错 |
+
+输出：`checks / bad / warn / ready / note` + `rows[]`（每行 `name/status/detail/hint`）。
+`ready = bad == 0`。首页「兼容自检」按钮直接给结论。
+
+真机（2026-11-30）：
+
+```text
+$ keylens-core compat
+{"checks":8,"bad":0,"warn":0,"ready":true,
+ "rows":[{"name":"架构","status":"ok","detail":"arm64-v8a · 有 arm64-v8a"},
+         {"name":"系统版本","status":"ok","detail":"SDK 37"},
+         {"name":"keystore2","status":"ok","detail":"pid 18867 · 已注入"},
+         {"name":"KeyMint HAL","status":"ok","detail":"v2 · 门禁通过"},
+         {"name":"SELinux","status":"ok","detail":"enforcing"},
+         {"name":"身份层文件","status":"ok","detail":"zygisk/arm64-v8a.so 400952 字节"},
+         {"name":"keybox","status":"ok","detail":"integritybox.xml · 4 张 · Google 根"},
+         {"name":"身份","status":"ok","detail":"伪装 Pixel 10 · 真机 Sony"}]}
+```
+
+### 14.2 吊销就换箱
+
+原来 `keybox-revoke-check` 遇到「正在生效的那份被吊销」只把它挪进 `revoked/`，换箱要等下一次
+boot late。现在当场换：
+
+- `core/src/keybox.rs` 新增 `fn pick_best(paths) -> Option<String>`（未过期、非当前生效、
+  Google 根优先、到期更晚优先；纯选择，不落盘）与 `pub fn rotate_to_best(paths) -> Result<Option<String>>`；
+  `pub fn next` 改成 `pick_best` + `use_name`。
+- `core/src/revoke.rs`：循环里记 `active_revoked`，之后 `rotate_to_best`，输出新增 `rotated` /
+  `rotate_error`；summary 五档——换了备用箱 / 换箱失败去放新 keybox / 池里没有可换的 / 已隔离 /
+  没命中吊销。换箱走 `use_name` 那套（同步给 keystore2、重启 GMS/Vending）。
+
+### 14.3 联网统一带重试（真机踩到的坑）
+
+设备上没有 HTTP 库，联网一律调系统 curl。真机实测 `keybox-revoke-check` 会回
+`network:"cache-fallback"`，stderr 是：
+
+```text
+curl: (35) TLS connect error: error:00000000:invalid library (0):OPENSSL_internal:invalid library (0)
+```
+
+但同一分钟内手工 `curl -o /dev/null` 又是 `200`——`/system/bin/curl` 是
+`curl 8.16.0-DEV (Android) libcurl/8.16.0-DEV BoringSSL`，DNS 解析到 `198.18.0.140`（假 IP 段），
+所以是代理 / 假 IP 那一层在抖，不是设备或 BUNDLE 问题。
+
+一次失败就退回过期缓存，用户看到的就是「没联网」。现在五个调用点（吊销名单、`keybox-fetch`、
+`keybox-import url`、指纹清单、更新通道）统一走 `core/src/net.rs` 的 `net::command()`：
+
+```text
+-fsSL --connect-timeout 5 --retry 2 --retry-delay 1 --retry-all-errors
+```
+
+带重试后同样的抖动里 `keybox-revoke-check force=1` 回 `network:"fetched"`（stderr 里仍能看到
+第一次握手的 35，curl 自己重试成功）。
+
+### 14.4 文件
+
+- `core/src/net.rs`（新文件，1 个单测：重试参数在）、`core/src/cmd/diag.rs`（`compat`）、
+  `core/src/keybox.rs`（`pick_best` / `rotate_to_best`）、`core/src/revoke.rs`、
+  `core/src/cmd/mod.rs` + `core/src/registry.rs`（命令数 55）、
+  `webui/src/pages/home.js`（「兼容自检」按钮）、`webui/src/api.js`（compat 30s 超时）。
+
+### 14.5 还差的
+
+- 多设备 / 多 ROM 真机回归还是要第二台机器：`compat` 只保证「能定位到哪一层不满足」，
+  不保证新机器上三绿。
+- `compat` 里的 KeyMint HAL 版本来自 hook 写的状态文件；冷启动第一次 hook 之前跑，只能看到 warn。

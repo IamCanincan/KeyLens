@@ -66,11 +66,13 @@ pub const COMMANDS: &[Cmd] = &[
     Cmd { name: "keybox-verify", group: "keybox", summary: "体检一份 keybox 的证书链（根是否 Google）", args: &[arg("name", false, "池内名字，缺省为当前生效")], writes: &[], page: "keybox" },
     Cmd { name: "keybox-prune", group: "keybox", summary: "把池里已过期的条目挪进 expired/", args: &[], writes: &["pool_dir"], page: "keybox" },
     Cmd { name: "keybox-fetch", group: "keybox", summary: "从 keybox.sources（或 url=）拉候选，验过 Google 链才入库", args: &[arg("url", false, "单个候选链接，缺省读 keybox.sources")], writes: &["pool_dir"], page: "keybox" },
+    Cmd { name: "keybox-sources", group: "keybox", summary: "读写自动拉取的来源清单（一行一个 http(s)）", args: &[arg("data", false, "b64 的清单正文；省略=只读")], writes: &["keybox_sources"], page: "keybox" },
     Cmd { name: "keybox-revoke-check", group: "keybox", summary: "对照 Google 吊销名单隔离已作废的 keybox", args: &[arg("force", false, "忽略缓存重新拉名单")], writes: &["pool_dir", "revoke_cache"], page: "keybox" },
 
     Cmd { name: "attest-log", group: "attest", summary: "出证审计（最近 N 条）", args: &[arg("limit", false, "默认 50")], writes: &[], page: "logs" },
     Cmd { name: "boot-hash", group: "attest", summary: "verified boot key/hash 来源与取值", args: &[], writes: &[], page: "attest" },
     Cmd { name: "doctor", group: "diag", summary: "体检（21 项，含 bad/warn 计数）", args: &[], writes: &[], page: "doctor" },
+    Cmd { name: "compat", group: "diag", summary: "换设备/ROM 前的兼容自检：架构、SDK、keystore2、HAL、SELinux、keybox", args: &[], writes: &[], page: "doctor" },
     Cmd { name: "store-check", group: "diag", summary: "商店签名/provider 现状（判断要不要 spoofSignature/spoofProvider）", args: &[], writes: &[], page: "about" },
     Cmd { name: "pi", group: "diag", summary: "三绿就绪自检：链/到期/吊销/TA/名单", args: &[], writes: &[], page: "doctor" },
     Cmd { name: "rkp", group: "diag", summary: "RKP 现状：平台实例/版本/是否被我们拦截", args: &[], writes: &[], page: "doctor" },
@@ -111,7 +113,7 @@ mod tests {
             assert!(seen.insert(c.name), "重复命令 {}", c.name);
             assert!(!c.summary.is_empty());
         }
-        assert_eq!(COMMANDS.len(), 53, "命令数变了就同步这行（WebUI/文档按它核对）");
+        assert_eq!(COMMANDS.len(), 55, "命令数变了就同步这行（WebUI/文档按它核对）");
     }
 
     #[test]

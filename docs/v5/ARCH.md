@@ -68,11 +68,16 @@ schema/contract.json ──▶ 已取消：注册表手写在 core/src/registry.
   WebUI 启动时校验 `api` 并据此渲染；缺字段即报错，不再靠 `KV_REQUIRED` 手写表。
 - 参数只允许 `k=v` 形式（位置参数只保留 `contract`、`doctor` 这类无参命令），值里含空格的用 JSON 字符串。
 
-命令清单以 `keylens-core contract` 为准（注册表手写在 `core/src/registry.rs`），分八组：状态/诊断（status、env、doctor、log、attest-log）、
+命令清单以 `keylens-core contract` 为准（注册表手写在 `core/src/registry.rs`），分八组：状态/诊断（status、env、doctor、compat、log、attest-log）、
 名单（targets、target-meta、apps、icons、restore-apps、remove-apps）、身份（identity、identity-save、
 identity-scope、identity-refresh、props、props-apply、props-on、props-off）、keybox（keybox-pool、keybox-save、keybox-read、keybox-use、
-keybox-next、keybox-delete、boot-hash）、备份（backups、backup-create、backup-restore、backup-delete）、
+keybox-fetch、keybox-sources、keybox-next、keybox-delete、boot-hash）、备份（backups、backup-create、backup-restore、backup-delete）、
 自更新（update-fetch、update-install）、杂项（clear-log、autosync-on、autosync-off、backend-info）。
+
+联网只有一个出口：`core/src/net.rs` 的 `net::command()`（设备上没有 HTTP 库，一律调系统 curl）。
+它统一带 `--connect-timeout 5 --retry 2 --retry-delay 1 --retry-all-errors`——真机实测到
+`curl: (35) TLS connect error … OPENSSL_internal:invalid library` 是假 IP / 代理层在抖，
+不带重试会被误判成「没联网」，吊销名单与 keybox 拉取就退回过期缓存。
 
 ## 5. 状态与路径
 
@@ -333,7 +338,7 @@ v5 判定顺序（`route.cpp`，纯函数，主机可单测）：
 | 三绿就绪自检 | 完成 | `keylens-core pi` 把「链到 Google 根 / 叶证书剩几天 / 是否命中吊销 / TA 是否接管 / 名单有没有 GMS·Vending / 池里有没有更晚的 Google 根」汇成一行 JSON；`verify-device.ps1` 第 25 项硬断言，WebUI 首页「三绿就绪」卡片带一键复检 |
 | P2 原生深水区 | 进行中 | 已完成：认证绑定密钥 fail-closed、keybox 池去重/过期锁/摘要修错、看门狗自愈与 keystore2 重启重注入实测、证词 ROT 跟 keybox 走、多模块 GOT（2026-11-30）。「注入提前到 keystore2 启动前」按 RELAY-PLAN M0 结论不做（入口 B 已覆盖全部调用、零 miss）。待做：真机 UI 手点。`chars_` 只是进程内缓存，未命中会从 TA 重算，**不算缺口** |
 | P3 前端重写 | 完成 | MD3 五主页面 + 六二级页；`webui-build --check` 进 CI 与 `build.sh` |
-| 自动维护 | 完成 | 管家每 6 小时 `keybox-prune` + `keybox-revoke-check` + `boot late`；换箱后重启 GMS/Vending；过期满箱归档到 `keyboxes/expired/`（0700）、吊销命中归档到 `keyboxes/revoked/`（0700）。只要池里有一份长期有效的 Google 根 keybox，三绿到期自动接上 |
+| 自动维护 | 完成 | 管家每 6 小时 `keybox-prune` + `keybox-fetch`（按 `keybox.sources` 拉候选）+ `keybox-revoke-check` + `boot late`；来源清单用 `keybox-sources` 读写，WebUI 有编辑器；换箱后重启 GMS/Vending；过期满箱归档到 `keyboxes/expired/`（0700）、吊销命中归档到 `keyboxes/revoked/`（0700）。只要池里有一份长期有效的 Google 根 keybox，三绿到期自动接上 |
 | 环境隐藏 | 完成 | `keylens-core audit` 自查磁盘/属性痕迹，零问题；`verify-device.ps1` 31 项含该断言。真机上抓出并修掉 `expired/` 0777、`.lock` 0666、`backups/` 0777 |
 
 真机实测（2026-11-28，XQ-DQ72 / Android 17）：

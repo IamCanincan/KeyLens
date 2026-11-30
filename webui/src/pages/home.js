@@ -118,6 +118,20 @@ function quickActions(ctx) {
       else toast(r.data.available ? '有新版本 ' + r.data.version : '已是最新（' + (r.data.version || '未知') + '）', r.data.available ? 'ok' : 'info');
     },
   }));
+  wrap.appendChild(btn('兼容自检', {
+    icon: 'shield',
+    variant: 'tonal',
+    onClick: async () => {
+      const r = await load('compat', {}, { noCache: true });
+      if (r.error) return toast('自检失败：' + r.error, 'bad');
+      const d = r.data;
+      const badRows = (d.rows || []).filter((x) => x.status === 'bad');
+      const warnRows = (d.rows || []).filter((x) => x.status === 'warn');
+      if (badRows.length) toast('这台机器有 ' + badRows.length + ' 项不适合：' + badRows[0].name + ' — ' + badRows[0].detail, 'bad');
+      else if (warnRows.length) toast('能跑，但 ' + warnRows.length + ' 项要注意：' + warnRows[0].name + ' — ' + warnRows[0].detail, 'warn');
+      else toast('兼容自检通过：' + d.checks + ' 项全部适合这台机器（' + (d.note || '') + '）', 'ok');
+    },
+  }));
   return wrap;
 }
 

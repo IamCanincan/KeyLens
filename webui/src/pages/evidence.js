@@ -177,6 +177,42 @@ function importSheet(ctx) {
   };
 }
 
+/* 自动拉取来源：keybox.sources 一行一个链接，管家每 6 小时按它拉一次 */
+function sourcesSheet(ctx, current) {
+  const wrap = el('div');
+  const data = field({
+    label: '候选链接（一行一个）',
+    multiline: true,
+    rows: 6,
+    mono: true,
+    placeholder: 'https://…/keybox.xml',
+    hint: '只收 http(s)，最多 32 条，# 开头是注释。管家每 6 小时按这个清单拉一次，候选会先验链（≥2 张、叶→根、Google 根、未过期）再入池。',
+  });
+  const ta = data.querySelector('textarea');
+  if (ta) ta.value = current || '';
+  wrap.appendChild(data);
+  return {
+    content: wrap,
+    actions: [
+      btn('取消', { variant: 'text', onClick: closeDialog }),
+      btn('保存', {
+        variant: 'filled',
+        onClick: async () => {
+          const v = (ta || {}).value || '';
+          const r = await write('keybox-sources', { data: b64(v) });
+          if (!r.ok) {
+            toast('保存失败：' + r.error, 'bad');
+            return;
+          }
+          closeDialog();
+          toast(r.data.count ? '已保存 ' + r.data.count + ' 个来源' : '已清空来源清单', 'ok');
+          ctx.refresh();
+        },
+      }),
+    ],
+  };
+}
+
 /* 按应用绑定 keybox：给检测类应用单独用一份箱子 */
 function bindRow(b, ctx) {
   const r = el('div', 'kl-kb-row');
@@ -339,6 +375,15 @@ export async function render(ctx) {
       ctx.refresh();
     },
   }));
+  acts.appendChild(btn('自动拉取来源…', {
+    icon: 'download',
+    variant: 'tonal',
+    onClick: async () => {
+      const r = await load('keybox-sources', {}, { noCache: true });
+      const cur = (r.data && r.data.sources) || [];
+      sheet(Object.assign({ title: '自动拉取来源' }, sourcesSheet(ctx, cur.join('\n'))));
+    },
+  }));
   acts.appendChild(btn('拉取候选', {
     icon: 'download',
     variant: 'tonal',
@@ -347,7 +392,7 @@ export async function render(ctx) {
       if (!r.ok) toast('拉取失败：' + r.error, 'bad');
       else if (r.data.imported) toast('已入库 ' + (r.data.keybox.file || '新 keybox'), 'ok');
       else if ((r.data.tried || []).length) toast('候选都没通过校验：' + (r.data.rejected || [])[0], 'warn');
-      else toast('没有配置 keybox.sources（可写 url=… 直接指定一个链接）', 'warn');
+      else toast('没有配置来源（点「自动拉取来源…」填，或写 url=… 直接指定一个链接）', 'warn');
       ctx.refresh();
     },
   }));

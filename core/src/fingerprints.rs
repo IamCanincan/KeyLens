@@ -9,7 +9,6 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
-use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::error::{Error, Result};
@@ -357,8 +356,8 @@ pub fn select(
 }
 
 fn curl(url: &str) -> Result<String> {
-    let out = Command::new("curl")
-        .args(["-fsSL", "--connect-timeout", "5", "--max-time", "25", url])
+    let out = crate::net::command()
+        .args(["--max-time", "25", url])
         .output()
         .map_err(|e| Error::BadState(format!("curl 不可用：{e}")))?;
     if !out.status.success() {

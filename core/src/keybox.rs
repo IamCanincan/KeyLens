@@ -413,10 +413,7 @@ pub fn fetch_sources(paths: &Paths, url: Option<&str>) -> Result<J> {
     for u in &urls {
         tried.push(u.clone());
         let _ = std::fs::remove_file(&tmp);
-        let out = std::process::Command::new("curl")
-            .arg("-fsSL")
-            .arg("--connect-timeout")
-            .arg("5")
+        let out = crate::net::command()
             .arg("--max-time")
             .arg("45")
             .arg("-o")
@@ -473,6 +470,80 @@ pub fn fetch_sources(paths: &Paths, url: Option<&str>) -> Result<J> {
     Ok(d)
 }
 
+/// 候选清单最多几行：够多来源，又不至于让一轮管家拿几十个链接去试。
+const MAX_SOURCES: usize = 32;
+
+/// 解析 `keybox.sources` 的正文：一行一个 http(s) 链接，空行与 `#` 注释忽略。
+/// 纯函数，方便单测（不碰文件系统）。
+pub fn parse_sources(text: &str) -> Result<Vec<String>> {
+    let mut out: Vec<String> = Vec::new();
+    for (i, line) in text.lines().enumerate() {
+        let l = line.trim();
+        if l.is_empty() || l.starts_with('#') {
+            continue;
+        }
+        if !(l.starts_with("http://") || l.starts_with("https://")) {
+            return Err(Error::Usage(format!(
+                "第 {} 行不是 http(s) 链接：{}",
+                i + 1,
+                l.chars().take(80).collect::<String>()
+            )));
+        }
+        if l.len() > 512 {
+            return Err(Error::Usage(format!("第 {} 行太长（>512 字节）", i + 1)));
+        }
+        if !out.iter().any(|u| u == l) {
+            out.push(l.to_string());
+        }
+    }
+    if out.len() > MAX_SOURCES {
+        return Err(Error::Usage(format!(
+            "最多 {MAX_SOURCES} 个来源，当前 {}",
+            out.len()
+        )));
+    }
+    Ok(out)
+}
+
+/// keybox-sources（读）：当前配置的来源清单 + 文件是否可读。
+pub fn show_sources(paths: &Paths) -> J {
+    let file = paths.file("keybox_sources");
+    let (text, exists) = match fs::read_to_string(&file) {
+        Ok(t) => (t, true),
+        Err(_) => (String::new(), false),
+    };
+    let urls = parse_sources(&text).unwrap_or_default();
+    let mut d = J::obj();
+    d.boolean("configured", !urls.is_empty())
+        .boolean("file", exists)
+        .int("count", urls.len() as i64)
+        .arr_str("sources", &urls)
+        .str("path", &file.to_string_lossy());
+    if let Some(bad) = parse_sources(&text).err() {
+        d.str("error", &bad.to_string());
+    }
+    d
+}
+
+/// keybox-sources（写）：`data=<b64 的清单正文>`，整份替换；空正文 = 清空。
+pub fn save_sources(paths: &Paths, raw_b64: &str) -> Result<J> {
+    let decoded = crate::b64::decode(raw_b64)
+        .ok_or_else(|| Error::Usage("payload 不是合法 base64".into()))?;
+    let text = String::from_utf8_lossy(&decoded).replace("\r\n", "\n");
+    let urls = parse_sources(&text)?;
+    let mut body = String::from("# KeyLens keybox 自动拉取来源：一行一个链接，# 开头是注释\n");
+    for u in &urls {
+        body.push_str(u);
+        body.push('\n');
+    }
+    let file = paths.file("keybox_sources");
+    state::write_atomic(&file, body.as_bytes(), "root:root", 0o600, None)
+        .map_err(|e| Error::io("写 keybox.sources", e))?;
+    let mut d = show_sources(paths);
+    d.boolean("saved", true);
+    Ok(d)
+}
+
 fn expired(paths: &Paths, name: &str, now: i64) -> bool {    pool(paths)
         .into_iter()
         .find(|e| e.name == name)
@@ -500,13 +571,12 @@ fn pick_next(cands: Vec<(bool, i64, String)>) -> Option<String> {
     best.map(|(_, _, name)| name)
 }
 
-pub fn next(paths: &Paths) -> Result<J> {
-    let entries = pool(paths);
+/// 选一份「可以换上」的箱子：未过期、不是当前生效的，Google 根优先、到期更晚优先。
+/// 纯选择，不落盘——`next` 与「吊销后立刻换箱」共用它，免得两处排序逻辑跑偏。
+fn pick_best(paths: &Paths) -> Option<String> {
     let now = now_ms() / 1000;
-    // 排序键与开机选箱一致：Google 根优先，其次到期最晚。
-    // 只按到期时间挑会出事：池里放着一份很晚到期的自制根时，手动「换下一份」会把三绿换没。
     let mut cands: Vec<(bool, i64, String)> = Vec::new();
-    for e in &entries {
+    for e in &pool(paths) {
         let Some(after) = e.not_after else { continue };
         let sec = if after > 10_000_000_000 { after / 1000 } else { after };
         if sec <= now || is_active(paths, &e.name) {
@@ -518,13 +588,30 @@ pub fn next(paths: &Paths) -> Result<J> {
             .unwrap_or(false);
         cands.push((google, sec, e.name.clone()));
     }
-    match pick_next(cands) {
+    pick_next(cands)
+}
+
+pub fn next(paths: &Paths) -> Result<J> {
+    // 排序键与开机选箱一致：Google 根优先，其次到期最晚。
+    // 只按到期时间挑会出事：池里放着一份很晚到期的自制根时，手动「换下一份」会把三绿换没。
+    match pick_best(paths) {
         Some(name) => {
             let mut d = use_name(paths, &name, false)?;
             d.str("rotated", &name);
             Ok(d)
         }
         None => Err(Error::NotFound("没有未过期的备用 keybox".into())),
+    }
+}
+
+/// 生效中的箱子被吊销 / 快到期时立刻换掉，返回换上的名字；池里没有可换的返回 None。
+pub fn rotate_to_best(paths: &Paths) -> Result<Option<String>> {
+    match pick_best(paths) {
+        Some(name) => {
+            use_name(paths, &name, false)?;
+            Ok(Some(name))
+        }
+        None => Ok(None),
     }
 }
 
@@ -956,5 +1043,46 @@ mod tests {
             (true, 7_000, "google-later.xml".to_string()),
         ];
         assert_eq!(pick_next(cands).as_deref(), Some("google-later.xml"));
+    }
+
+    #[test]
+    fn sources_keep_links_and_drop_noise() {
+        let text = "# 来源\n\nhttps://a.example/kb.xml\n  http://b.example/kb.xml  \n# https://c.example\n";
+        let urls = parse_sources(text).unwrap();
+        assert_eq!(urls, vec!["https://a.example/kb.xml", "http://b.example/kb.xml"]);
+    }
+
+    #[test]
+    fn sources_dedupe_same_link() {
+        let text = "https://a.example/kb.xml\nhttps://a.example/kb.xml\n";
+        assert_eq!(parse_sources(text).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn sources_reject_bad_scheme_and_too_many() {
+        assert!(matches!(parse_sources("ftp://a/kb.xml"), Err(Error::Usage(_))));
+        assert!(matches!(parse_sources("a.example/kb.xml"), Err(Error::Usage(_))));
+        let many: String = (0..40).map(|i| format!("https://a.example/{i}.xml\n")).collect();
+        assert!(matches!(parse_sources(&many), Err(Error::Usage(_))));
+    }
+
+    #[test]
+    fn sources_round_trip_through_disk() {
+        let p = paths("kb-sources");
+        let body = "https://a.example/kb.xml\nhttp://b.example/kb.xml\n";
+        save_sources(&p, &crate::b64::encode(body.as_bytes())).unwrap();
+        let on_disk = fs::read_to_string(p.file("keybox_sources")).unwrap();
+        assert!(on_disk.starts_with("# "), "落盘要带统一注释头");
+        assert_eq!(
+            parse_sources(&on_disk).unwrap(),
+            vec!["https://a.example/kb.xml", "http://b.example/kb.xml"]
+        );
+        let shown = show_sources(&p).finish();
+        assert!(shown.contains("\"configured\":true"), "读回来要能报告已配置");
+        // 清空：正文只剩注释行，解析为空。
+        save_sources(&p, &crate::b64::encode(b"")).unwrap();
+        let empty = fs::read_to_string(p.file("keybox_sources")).unwrap();
+        assert!(parse_sources(&empty).unwrap().is_empty());
+        assert!(show_sources(&p).finish().contains("\"configured\":false"));
     }
 }

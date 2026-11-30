@@ -27,10 +27,7 @@ pub fn run(name: &str, args: &Args, paths: &Paths) -> Result<J> {
             if let Some(url) = args.get("url") {
                 let tmp = paths.home.join(".keybox.download");
                 let _ = std::fs::remove_file(&tmp);
-                let out = std::process::Command::new("curl")
-                    .arg("-fsSL")
-                    .arg("--connect-timeout")
-                    .arg("5")
+                let out = crate::net::command()
                     .arg("--max-time")
                     .arg("45")
                     .arg("-o")
@@ -60,6 +57,10 @@ pub fn run(name: &str, args: &Args, paths: &Paths) -> Result<J> {
         "keybox-use" => keybox::use_name(paths, args.req("name")?, args.flag("force")),
         "keybox-verify" => keybox::verify(paths, args.get("name")),
         "keybox-fetch" => keybox::fetch_sources(paths, args.get("url")),
+        "keybox-sources" => match args.get("data") {
+            Some(data) => keybox::save_sources(paths, data),
+            None => Ok(keybox::show_sources(paths)),
+        },
         "keybox-next" => keybox::next(paths),
         "keybox-delete" => keybox::delete(paths, args.req("name")?),
         "keybox-prune" => Ok(keybox::prune_json(paths)),

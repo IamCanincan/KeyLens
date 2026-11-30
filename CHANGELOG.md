@@ -4,6 +4,35 @@
 
 ### 5.0.0 - 2026-11-28
 
+#### 2026-11-30 兼容自检（compat）与「吊销就换箱」
+
+- 新命令 `compat`：换设备 / 换 ROM 前先跑，8 项逐条给结论——架构（必须含 arm64-v8a）、
+  系统版本（SDK ≥31）、keystore2 进程与注入、KeyMint HAL 版本门禁、SELinux 模式、
+  身份层文件、当前 keybox 是否 Google 根、伪装机型 vs 真机。输出 `bad/warn/ready/note` + `rows[]`，
+  首页「兼容自检」按钮直接给结论（WebUI 走 30s 超时）。
+- `keybox-revoke-check` 命中「正在生效的那份已吊销」时**当场换箱**：新增
+  `keybox::rotate_to_best`（`pick_best` 选未过期、非当前、Google 根优先、到期更晚的），
+  结果里新增 `rotated` / `rotate_error`，summary 分「换了备用箱 / 换箱失败去放新 keybox /
+  池里没有可换的 / 已隔离 / 没命中吊销」。
+- 联网统一走 `core/src/net.rs` 的 `net::command()`：五个 curl 调用点（吊销名单、keybox 拉取、
+  keybox-import url、指纹清单、更新通道）都带 `--retry 2 --retry-delay 1 --retry-all-errors`。
+  起因是真机实测到 `curl: (35) TLS connect error … OPENSSL_internal:invalid library`：
+  同一分钟内一次失败、下一次 200，是假 IP / 代理层在抖；不带重试就会误判成「没联网」退回缓存。
+  真机复核：带重试后同样的抖动里 `keybox-revoke-check force=1` 回 `network:"fetched"`。
+- 真机（XQ-DQ72）`compat` → `{"checks":8,"bad":0,"warn":0,"ready":true}`；细节见 HANDOFF §14。
+
+#### 2026-11-30 keybox 自动拉取来源（keybox-sources）
+
+- 新命令 `keybox-sources [data=<b64>]`：读 / 写 `keybox.sources`（一行一个 `http(s)` 链接，
+  空行与 `#` 注释忽略，去重、最多 32 条、单行 ≤512 字节，0600 落盘）。之前 `keybox-fetch`
+  读这份清单，但没有任何命令或界面能写它。
+- WebUI keybox 卡加「自动拉取来源…」编辑器；管家每 6 小时 `keybox-prune → keybox-fetch →
+  keybox-revoke-check → boot late` 全链路自动跑，验链门禁不变（≥2 张、叶→根、Google 根、未过期）。
+- 真机（XQ-DQ72）用 `adb reverse` + 本地静态服务验证：读空清单、写两条、落盘 0600、
+  拉真实 keybox 复用池内条目（不产生重复）、坏 XML 被拒（「证书少于 2 张」）。见 HANDOFF §13。
+- 决定**放弃 32 位支持**（与 NeoZygisk 同款取舍，只做 arm64-v8a）：不再计划 armeabi-v7a
+  zygisk 与 ARM32 inline hook。
+
 #### 2026-11-30 身份自动更新（identity-refresh）
 
 - 新命令 `identity-refresh [url=] [force=1] [dry_run=1]`：从 `IDENTITY_REFRESH_URL` 拉指纹清单
@@ -27,7 +56,8 @@
   识别不靠事务码，靠 `[int32 status][int32 presence][string8 packageName]` + 证书 TLV 长度，
   `getPackageInfo` 的几个变体都覆盖；改写前要求回包没有 binder/fd 对象，写完回读复核。
 - 新增 `SPOOF_SIG_SCOPE=play|all`：`play`（默认）只跟身份作用域，`all` 给每个 64 位应用进程
-  装 hook——只改回包，不做 Build/属性伪装，不会把机型带进别的应用。32 位进程仍装不上。
+  装 hook——只改回包，不做 Build/属性伪装，不会把机型带进别的应用。32 位不参与（模块只做
+  arm64-v8a，已决定不做 32 位）。
 - 新文件：`native/keylens-identity/{sig_spoof.h,sig_spoof.cpp,sig_spoof_test.cpp,play_cert.h}`、
   `tools/{check-sig-spoof.sh,play-cert.py}`；`identity-save` 允许写 `spoofSignature` 与
   `SPOOF_SIG_SCOPE`，WebUI 身份页有开关与范围选择，关于页显示当前状态。

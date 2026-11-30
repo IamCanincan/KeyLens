@@ -6,19 +6,19 @@
 //!
 //! 网络访问统一走 `curl`（没有时明确报错而不是静默失败）。代理由用户环境决定，这里不写死。
 
-use std::process::Command;
 
 use crate::cmd::Args;
 use crate::error::{Error, Result};
 use crate::json::J;
 use crate::paths::Paths;
+use std::process::Command;
 use crate::state;
 
 const API: &str = "https://api.github.com/repos/IamCanincan/KeyLens/releases/latest";
 
 fn curl(url: &str, out: Option<&std::path::Path>) -> Result<Vec<u8>> {
-    let mut cmd = Command::new("curl");
-    cmd.arg("-fsSL").arg("--max-time").arg("60").arg(url);
+    let mut cmd = crate::net::command();
+    cmd.arg("--max-time").arg("60").arg(url);
     if let Some(p) = out {
         cmd.arg("-o").arg(p);
     }
