@@ -972,9 +972,28 @@ class KlDevice : public BnKeyMintDevice {
 
   ndk::ScopedAStatus setAdditionalAttestationInfo(
       const std::vector<KeyParameter>& info) override {
-    if (!real_) return ErrorStatus(3);
-    ForwardingGuard g;
-    return real_->setAdditionalAttestationInfo(info);
+    // 框架只用这个接口下发 MODULE_HASH（Android 15+）。软件 TA 不存的话，凡是走
+    // 我们这条链的证词都会是 INFO_NOT_AVAILABLE；真 TEE 那边照旧转发，失败不影响
+    // 我们自己出链（真 TEE 不认识 MODULE_HASH 时会回 UNSUPPORTED_TAG）。
+    ta_ = ta_for_call();
+    bool stored = false;
+    if (ta_ != nullptr) {
+      FfiParams ffi;
+      ToFfi(info, &ffi);
+      const int rc = kl_km_set_additional_attestation_info(ta_, ffi.raw.data(), ffi.raw.size());
+      if (rc == 0) {
+        stored = true;
+        LOGI("setAdditionalAttestationInfo: stored in software TA (%zu params)", info.size());
+      } else {
+        LOGW("setAdditionalAttestationInfo: software TA rejected (%d)", rc);
+      }
+    }
+    if (real_ != nullptr) {
+      ForwardingGuard g;
+      auto s = real_->setAdditionalAttestationInfo(info);
+      if (stored || ta_ == nullptr) return s;
+    }
+    return stored ? ndk::ScopedAStatus::ok() : ErrorStatus(3);
   }
 
  private:

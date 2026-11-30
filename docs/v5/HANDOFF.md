@@ -186,7 +186,9 @@ node tools/pi-play.mjs --wait 40                                             # �
      得向上找父包）。
    - ④ bootkey / boothash / module hash：现在来自安装种子派生，不是真实系统度量（OMK 有 auto/random/显式）。
    - ⑤ 多用户 / 工作资料：targets 按包名、uid 单用户，没覆盖。
-   - ⑥ 根隐藏 / 反检测：只到 `FORCE_DENYLIST_UNMOUNT`，没有 Shamiko 级的挂载/模块/zygisk 痕迹隐藏。
+   - ⑥ 根隐藏 / 反检测：只到 `FORCE_DENYLIST_UNMOUNT`，没有 Shamiko 级的挂载/模块/zygisk 痕迹隐藏；
+  模块侧能做的是「自己不留痕」，`audit` 现在已覆盖模块目录/keystore 文件权限、属性泄漏、注入库越界、
+  `TracerPid`、未 unlink 的映射五项（见 §18.3），真机 274 项检查全绿。
    - ⑦ `spoofVendingFinger` / `spoofVendingSdk`：未逐项验证（`docs/OMK-PIF-GAP.md` 仍标 P1）。
 
 `doctor` 的 selftest 成功结果已按开机和输入文件状态缓存。首次体检运行自检。自检程序、keybox 或相关状态变更后重新检查。2026-11-29 在 XQ-DQ72 上用临时 ARM64 二进制和独立 `KEYLENS_HOME` 测了 10 组。整条 `doctor` 命令的中位耗时从冷缓存 142.2 ms 降至热缓存 105.0 ms（约 26%）。每组冷、热输出逐字节一致，热读未重写缓存。临时副本测试已清理，手机在测试前后保持同一开机会话。
@@ -770,9 +772,27 @@ keylens 字样」。本轮补两项：
 
 - `injected_procs`：扫 `/proc/*/maps` 里映射 `.kl-keylens` 的进程，非 keystore 域（uid≠0
   且进程名不以 `keystore` 开头）就记一条 issue——用来发现 GOT 补丁铺得过宽；
-- `selinux_enforcing`：permissive 下任何隐藏都失效，单独给一条 note。
+- `selinux_enforcing`：permissive 下任何隐藏都失效，单独给一条 note；
+- `tracer_pid`（第二轮补）：读 `/proc/<keystore2>/status` 的 `TracerPid:`，非 0 就记
+  issue。注入器 detach 之后这里必须是 0，否则读 `/proc` 的检测器能直接看到「系统进程
+  正在被 ptrace」（Duck Detector 的 Zygisk 卡片就是这条）；
+- 未 unlink 的映射（第二轮补）：`/proc/<pid>/maps` 里凡是 `.kl-keylens` 又不带
+  `(deleted)` 的行都记 issue——库注入后要立刻 `unlink`，路径名不该留在 maps 里。
 
-真机输出：`{"ok":true,"checked":272,"issues":[],"injected_procs":1,"selinux_enforcing":true}`。
+真机输出：`{"ok":true,"checked":274,"issues":[],"injected_procs":1,"tracer_pid":0,"selinux_enforcing":true}`。
+
+另外把框架下发的补充证词信息接进软件 TA：`KlDevice::setAdditionalAttestationInfo`
+原来只转发真设备，现在先把参数存进软件 TA（`kl_km_set_additional_attestation_info`
+→ `PerformOpReq::SetAdditionalAttestationInfo`）、再转发真设备；真 TEE 不认识
+`MODULE_HASH` 时也不会把我们的链弄坏。这一项是 Duck Detector「Module hash:
+Unavailable (INFO_NOT_AVAILABLE)」的对策，但本机还没观察到框架真的下发（`logcat -s
+KeyLensKeyMint` 里没有 `setAdditionalAttestationInfo: stored`），所以记为「已接线、
+待框架触发」。
+
+顺带发现一个待查点：`logcat` 里有 `import: TA failed rc=3, forwarding to real TEE`
+——`importKey` 失败时会 fail-open 回真 TEE，带证词的导入密钥因此可能拿到真机链。
+这条是既有设计（怕把应用弄坏），下一轮要评估是否只在「没要证词」时才回落。
+
 
 **没有做** Shamiko 级的挂载/命名空间隐藏，理由：本模块不往应用命名空间挂任何东西
 （identity 走 Zygisk、认证链走 keystore2 内的 HAL 代理），应用侧能看到的残留只有

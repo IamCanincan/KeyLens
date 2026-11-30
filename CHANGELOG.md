@@ -1,3 +1,20 @@
+# 更新日志 (CHANGELOG)
+
+---
+
+#### 2026-11-30 反检测审计补两项：ptrace 与未 unlink 的映射
+
+- `audit` 新增两条真机可读的痕迹检查：`tracer_pid`（keystore2 的 `TracerPid` 必须是 0，
+  注入器 detach 后残留 ptrace 会被检测器直接看见）与「注入库仍有未 unlink 的映射路径」
+  （`/proc/<pid>/maps` 里 `.kl-keylens` 行必须带 `(deleted)`）。本机输出
+  `{"ok":true,"checked":274,"issues":[],"injected_procs":1,"tracer_pid":0,"selinux_enforcing":true}`。
+- 软件 TA 接住框架下发的补充证词信息：`KlDevice::setAdditionalAttestationInfo` 先把参数
+  存进 TA（新增 `kl_km_set_additional_attestation_info` → `PerformOpReq::
+  SetAdditionalAttestationInfo`），再转发真设备，真 TEE 不认识 `MODULE_HASH` 也不影响
+  我们出链。目前没观察到框架真的下发，记为「已接线、待触发」。
+- 记录待查点：`importKey` 失败会 fail-open 回真 TEE（日志 `import: TA failed rc=3,
+  forwarding to real TEE`），带证词的导入密钥可能因此拿到真机链，下一轮评估收紧。
+
 #### 2026-11-30 多用户、FBE 密钥与反检测审计
 
 - 修 `generateKey` / `importKey`：参数带 `Tag::STORAGE_KEY` 的请求（vold 建的 FBE
@@ -10,9 +27,6 @@
 - 新增身份开关 `spoofVendingFinger`：只换商店进程的 `Build.FINGERPRINT`；真机日志
   `Vending FINGERPRINT spoofed`，与 `spoofVendingSdk` 的 `Vending SDK_INT spoofed to 32`
   一起验过；PI 仍 3/3。
-# 更新日志 (CHANGELOG)
-
----
 
 ### 5.0.0 - 2026-11-28
 

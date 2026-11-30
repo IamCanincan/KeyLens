@@ -57,3 +57,26 @@
 2. **`persist.sys.usb.config` / adb root**：只在调试时需要，正常工作状态下关掉 adb 即可，
    模块不该去改它（改了反而妨碍调试）。
 3. **zygisk_vector 的挂载暴露**：不属于本模块，动它风险高。
+
+## 2026-11-30 复测（同一台机器、同一个检测器版本）
+
+装模块状态下重跑一次，卡片级结果：
+
+| 卡片 | 结论 | 与 11-28 的差别 |
+|---|---|---|
+| 挂载 | DANGER（1 个关键挂载信号） | 不变，仍是 zygisk_vector 的 dex2oat 挂载 |
+| SELinux | DANGER（Enforcing with recognized privileged contexts） | 不变，adb root / KSU context |
+| TEE | DANGER（Attestation 结果一致；本地探针仍需复核） | 不变，RKP 厂商不一致 |
+| Zygisk | DANGER（System ptrace evidence detected） | 新增提示，但 keystore2 的 `TracerPid=0`、注入库映射只剩 `(deleted)`，见 `keylens-core audit` 的新增两项 |
+| ADB 运行时 | WARNING | 不变，调试本身造成 |
+
+模块侧本轮做的事：
+
+* `audit` 增加 `tracer_pid` 与「未 unlink 的映射路径」两条检查，真机全绿
+  （`checked=274 / issues=[] / tracer_pid=0`）。
+* `KlDevice::setAdditionalAttestationInfo` 现在会把框架下发的 `MODULE_HASH` 存进软件 TA
+  （新增 `kl_km_set_additional_attestation_info`）。本机还没观察到框架真的下发，所以
+  `Module hash: Unavailable` 暂时不会消失；等它出现 `setAdditionalAttestationInfo:
+  stored in software TA` 日志后，再复测这一条。
+* 结论没变：Mount / SELinux / TEE / Zygisk 四项都不是本模块引入的，模块自身痕迹只剩
+  `/data/adb/keylens`（0700/0600）与注入后的 `(deleted)` 映射。

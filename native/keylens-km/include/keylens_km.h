@@ -89,6 +89,8 @@ int kl_km_get_key_characteristics(void* handle, const uint8_t* key_blob, size_t 
 int kl_km_upgrade_key(void* handle, const uint8_t* key_blob, size_t key_len,
                       const KlParam* params, size_t n, KlBytesFn out_cb, void* ctx);
 int kl_km_add_rng_entropy(void* handle, const uint8_t* data, size_t len);
+/* 存下框架下发的补充证词信息（目前只有 MODULE_HASH），返回 0 表示已存进软件 TA。 */
+int kl_km_set_additional_attestation_info(void* handle, const KlParam* params, size_t n);
 
 #ifdef __cplusplus
 }

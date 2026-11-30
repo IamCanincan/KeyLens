@@ -157,6 +157,40 @@ pub fn run(paths: &Paths, _args: &Args) -> Result<J> {
     // permissive 下任何隐藏都失效，单独提示（不算「痕迹」，但审计要说话）。
     let permissive = !crate::sys::selinux_enforcing().unwrap_or(true);
 
+    // 注入完成后 inject 进程要 detach：keystore2 的 TracerPid 必须回到 0，否则任何
+    // 读 /proc 的检测器都能看到「系统进程正被 ptrace」。
+    let mut tracer_pid: Option<i64> = None;
+    if let Some(pid) = crate::sys::find_process("keystore2") {
+        checked += 1;
+        let status = fs::read_to_string(format!("/proc/{pid}/status")).unwrap_or_default();
+        if let Some(line) = status.lines().find(|l| l.starts_with("TracerPid:")) {
+            let v = line["TracerPid:".len()..].trim().parse::<i64>().unwrap_or(-1);
+            tracer_pid = Some(v);
+            if v != 0 {
+                issues.push((format!("keystore2 pid {pid}"), format!("TracerPid={v}（ptrace 未 detach）")));
+            }
+        }
+    }
+
+    // 注入库注入后应当立刻 unlink：maps 里只该出现「(deleted)」的匿名化路径，不该有
+    // 真实文件名（那会让检测器直接看到 xxx.so 的路径）。
+    let mut live_paths: Vec<String> = Vec::new();
+    for (pid, _, _) in &injected {
+        if let Ok(text) = fs::read_to_string(format!("/proc/{pid}/maps")) {
+            for line in text.lines() {
+                if !line.contains(".kl-keylens") {
+                    continue;
+                }
+                if !line.contains("(deleted)") {
+                    live_paths.push(format!("pid {pid}: {}", line.trim()));
+                }
+            }
+        }
+    }
+    for l in &live_paths {
+        issues.push((l.clone(), "注入库仍有未 unlink 的映射路径".into()));
+    }
+
     let ok = issues.is_empty();
     let mut j = J::obj();
     j.boolean("ok", ok).uint("checked", checked as u64);
@@ -176,6 +210,9 @@ pub fn run(paths: &Paths, _args: &Args) -> Result<J> {
         }
     });
     j.uint("injected_procs", injected.len() as u64);
+    if let Some(v) = tracer_pid {
+        j.int("tracer_pid", v);
+    }
     j.boolean("selinux_enforcing", !permissive);
     if permissive {
         j.str("selinux_note", "SELinux 是 permissive，任何隐藏都会失效");

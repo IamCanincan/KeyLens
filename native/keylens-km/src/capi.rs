@@ -17,8 +17,8 @@ use kmr_wire::keymint::{
 use kmr_wire::secureclock::{TimeStampToken, Timestamp};
 use kmr_wire::types::{
     AbortRequest, AddRngEntropyRequest, BeginRequest, DeleteKeyRequest, FinishRequest,
-    GenerateKeyRequest, GetKeyCharacteristicsRequest, ImportKeyRequest, UpdateAadRequest,
-    UpdateRequest, UpgradeKeyRequest,
+    GenerateKeyRequest, GetKeyCharacteristicsRequest, ImportKeyRequest,
+    SetAdditionalAttestationInfoRequest, UpdateAadRequest, UpdateRequest, UpgradeKeyRequest,
 };
 use kmr_wire::AsCborValue;
 
@@ -480,6 +480,31 @@ pub unsafe extern "C" fn kl_km_generate_key(
             emit_creation(r.ret, keyblob_cb, cert_cb, param_cb, ctx);
             KL_OK
         }
+        Ok(_) => KL_ERR_INTERNAL,
+        Err(_) => KL_ERR_TA,
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn kl_km_set_additional_attestation_info(
+    handle: *mut c_void,
+    params: *const KlParam,
+    n: usize,
+) -> i32 {
+    if handle.is_null() {
+        return KL_ERR_INTERNAL;
+    }
+    let ps = match params_from_ffi(params, n) {
+        Ok(v) => v,
+        Err(_) => return KL_ERR_PARAM,
+    };
+    let _g = lock();
+    let ta = &mut (*(handle as *mut KlTa));
+    let req = kmr_wire::PerformOpReq::SetAdditionalAttestationInfo(
+        SetAdditionalAttestationInfoRequest { info: ps },
+    );
+    match process(&mut ta.ta, req) {
+        Ok(kmr_wire::PerformOpRsp::SetAdditionalAttestationInfo(_)) => KL_OK,
         Ok(_) => KL_ERR_INTERNAL,
         Err(_) => KL_ERR_TA,
     }
