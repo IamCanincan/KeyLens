@@ -22,7 +22,7 @@
 | P0 | 认证与生命周期未闭环：`begin()` 对软件 keyblob 调用 FFI 时未传 `authToken`；`deviceLocked()`、`earlyBootEnded()`、`deleteAllKeys()` 等仍转发真实设备。`generateKey()` 对部分认证密钥回真 TEE，只能覆盖部分路径。 | 逐项明确软件 TA 与真实设备的状态归属，再验证认证密钥、锁屏/解锁、操作中途重载、删密钥、keystore2 重启后的行为。 |
 | P1 | 旧 keybox 绑定密钥：目前有「旧链」提醒，但没有 OMK 文档中的按旧 keybox 身份回收客户端密钥策略。 | 先增加可预览的关联诊断；删除/作废涉及应用已有数据，不能直接默认执行。 |
 | P1 | 启动度量来源：KeyLens 的 `bootkey` / `boothash` / module hash 主要从安装种子派生；OMK 配置提供 auto/random/显式值，并描述了从系统来源解析的顺序。 | 标明每项值的来源与采集失败原因；补真实设备采集与证词/属性一致性验收。 |
-| P1 | PIF 高级控制不齐：KeyLens 有 `spoofBuild`、`spoofProps`、`spoofVendingBuild`；PIFork 另有 `spoofProvider`、`spoofSignature`、`spoofVendingFinger`、`spoofVendingSdk`。后两者与当前整组 vending Build 开关并不等价。 | 按具体兼容问题选择需要的功能，分别验证 DroidGuard/Play Store；不要把这些开关全部默认启用。 |
+| P1 | PIF 高级控制不齐：KeyLens 有 `spoofBuild`、`spoofProps`、`spoofVendingBuild`；PIFork 另有 `spoofProvider`、`spoofSignature`、`spoofVendingFinger`、`spoofVendingSdk`。后两者与当前整组 vending Build 开关并不等价。 | `spoofSignature` 已实现并上机验证（在 `BpBinder::transact` 上 inline hook，改写 PackageInfo 回包里的证书，见 `docs/v5/HANDOFF.md` §11.1）；`spoofProvider` 按设计不做——PIF 的做法是让 DroidGuard 拿不到证书链，与本模块用真 keybox 链过 STRONG 的路线冲突（§11.2）。`spoofVendingFinger`/`spoofVendingSdk` 仍需按具体兼容问题逐项验证，不要默认启用。 |
 | P1 | 发布链仍混合 v3/v4：CI 已覆盖 `native/**` 并验证 v4 WebUI 构建和脚本语法。v4 ZIP 已在本地打包，CI 仍缺少原生交叉编译和 ZIP 产物；`update.json` 仍指向 v3.0.7。 | 将 v4 原生构建、WebUI、测试与打包接入同一发布闸门，再更新发布通道。 |
 
 ## 本轮已修

@@ -39,7 +39,9 @@ module/      运行时树：module.prop、post-fs-data.sh、service.sh、webui.s
              selftest）、lib/libkeylens.so、webroot/index.html（构建产物）
 core/        Rust 唯一命令实现（bin = keylens-core），零依赖
 native/      TA 与注入层：keylens-km/（Rust TA）、keymint_hook.cpp、keymint_local.cpp、
-             inject.cpp、keylens-watch.cpp、keylens-identity/、third_party/keymint/（AOSP 参考 TA）
+             inject.cpp、keylens-watch.cpp、keylens-identity/（identity.cpp、
+             sig_spoof.{h,cpp}、sig_spoof_test.cpp、play_cert.h）、
+             third_party/keymint/（AOSP 参考 TA）
 webui/       MD3 界面源码（app/api/ui/screens…），构建成单文件 index.html
 schema/      paths.json：所有运行时路径的唯一来源
 tools/       构建/装机/验收脚本（见 §6）
@@ -111,6 +113,8 @@ node tools/pi-play.mjs --wait 40                                             # �
 | `tools/check-robust.sh` | 18 项坏输入健壮性自检（构建里跑） |
 | `tools/check-revoke.sh` | 吊销自动化自检（构建里跑） |
 | `tools/check-km-tests.sh` | TA 交叉编译单测（需设备 libcrypto） |
+| `tools/check-sig-spoof.sh` | spoofSignature 的主机单测（9 个用例，不用设备） |
+| `tools/play-cert.py` | 从原版 base.apk 的签名块生成 `native/keylens-identity/play_cert.h` |
 | `tools/webui-build.mjs` | 界面打包成单文件，`--check` 供 CI 断言不过期 |
 | `tools/ui-render.mjs` | 35 项界面渲染自检（影子 DOM，无浏览器） |
 | `tools/gen.mjs` | schema → Rust / C 头生成，`--check` 校验 |
@@ -149,6 +153,10 @@ node tools/pi-play.mjs --wait 40                                             # �
 3. **可选项**：多模块 GOT；
    注入提前到 keystore2 启动前（现在入口 A 只是兜底——keystore2 启动时就把 HAL 取进缓存，
    证据见 `docs/v5/RELAY-PLAN.md` 的 M0 结论）；真机 UI 手点一遍（脚本只验文本）。
+4. **spoofSignature 的覆盖面**：现在只改 in-scope 进程（商店与 DroidGuard）看到的商店签名
+   （见 §11.1 的已知限制）。要让任意应用都看到官方证书，得把 hook 扩到所有应用进程
+   （`IDENTITY_SCOPE=all` 或新开关），代价是每个进程都 inline hook binder，稳定性和
+   性能都要重新验。
 
 `doctor` 的 selftest 成功结果已按开机和输入文件状态缓存。首次体检运行自检。自检程序、keybox 或相关状态变更后重新检查。2026-11-29 在 XQ-DQ72 上用临时 ARM64 二进制和独立 `KEYLENS_HOME` 测了 10 组。整条 `doctor` 命令的中位耗时从冷缓存 142.2 ms 降至热缓存 105.0 ms（约 26%）。每组冷、热输出逐字节一致，热读未重写缓存。临时副本测试已清理，手机在测试前后保持同一开机会话。
 
@@ -176,30 +184,104 @@ adb shell tail -20 /data/adb/keylens/keylens.log
 adb shell cat /data/misc/keystore/.kl-hook-state
 ```
 
-## 未完成：spoofSignature / spoofProvider（2026-11-30 收口）
+## 11. spoofSignature：已实现并上机验证；spoofProvider：论证后不做（2026-11-30）
 
-目标：应用查询「Play 商店签名 / integrity provider 是否存在」时仍看到 Google 原版，
-覆盖「商店被重签」「provider 被删」这类通用环境（不只本机）。
+### 11.1 spoofSignature
 
-已探明：
+目标：应用查「Play 商店签名」时拿到 Google 原版证书。商店被重签（第三方商店、改过的
+Play）时回落到官方证书；原版商店上一个字节都不改。
 
-- store-check（第 52 条命令）能判定本机是否需要伪装：读 dumpsys package com.android.vending 的
-  signatures=[98deb0ca...]，与 Google 原版前缀比对；本机 genuine=true / needs_spoof_signature=false。
-- 拦截落点：android.os.BinderProxy.transact 的 JNI 符号在 libandroid_runtime.so 里不可导出（dlsym 失败）；
-  可用的是 libbinder.so 的 _ZN7android8BpBinder8transactEjRKNS_6ParcelEPS1_j（导出，约 1072 字节）。
-- 它走 vtable、被 blr 调用，PLT hook 抓不到，只能 inline hook。已实现（native/keyelens-identity 目录下的
-  identity.cpp 的 InlineHook）：bti c / ldr x16,#8 / br x16 / <trampoline>，trampoline 搬 5 条原指令后跳回 target+20。
-- 真机已验证（2026-11-30 08:50）：日志 sig-hook installed (BpBinder::transact)，随后出现
-  sig-hook: code=4 / 1599489347 / 29 / 44 / 59，确认能看见应用侧 IPackageManager 事务。
+拦截落点：应用查 PackageManager（`IPackageManager.getPackageInfo` /
+`getPackageInfoVersioned` / `getPackageInfoFlags`）最终都走
+`android::BpBinder::transact`。`android.os.BinderProxy.transact` 的 JNI 符号在
+libandroid_runtime.so 里导不出来；libbinder.so 的
+`_ZN7android8BpBinder8transactEjRKNS_6ParcelEPS1_j` 是导出的。它走 vtable、被 blr 调用，
+PLT hook 抓不到，只能 inline hook：`bti c / ldr x16,#8 / br x16` 覆盖开头 20 字节，
+原 5 条指令搬进 trampoline，末尾 `ldr x16,#8; br x16; <target+20>` 跳回
+（native/keylens-identity/identity.cpp 的 InlineHook）。
 
-还缺：
+回包改写：`reply` 由 IPCThreadState 的 `mIn` 缓冲支撑，必须在 orig 返回之后动。
+Parcel 的 `data()` / `dataSize()` / `objectsCount()` / `setData()` /
+`setDataPosition()` 全部从 libbinder.so dlsym（本机 libbinder 用
+`llvm-readelf --dyn-syms` 确认是 GLOBAL DEFAULT）。改写走 `Parcel::setData`：
+`restartWrite` 先 `freeData()` 再分配自有堆缓冲，然后 memcpy、设 mDataSize、置
+mFdsKnown=false；前提是回包没有 fd/binder 对象（`objectsCount()==0` 把关，
+PackageInfo 满足）。写完 `setDataPosition(0)` 并回读 memcmp 复核。
 
-1. 引入 binder C++ 头（binder/Parcel.h 最小依赖，或取 AOSP frameworks/native/libs/binder/include 子集），
-   让 hook 能对 Parcel* 调 data()/dataSize()/setDataSize()。
-2. 按事务码识别 getPackageInfo / getPackageInfoVersioned 的回包，定位 Signature[]（byte[]/DER）替换成 Google 原版；
-   同时处理 spoofProvider 的包存在性。
-3. 验证顺序：先打印回包大小，再定位签名偏移，再改写，最后跑 pi-play 三绿回归。
-4. 身份层每次改动都要重启手机（zygote 启动时加载 zygisk/arm64-v8a.so）；核心与 libkeylens.so 可热换。
+不靠事务码：回包开头是 `[int32 status=0][int32 presence=1][string8 packageName]`，
+只要 packageName == `com.android.vending` 就当它是 PackageInfo 回包。这样一次覆盖
+getPackageInfo / getPackageInfoVersioned / getPackageInfoFlags，也覆盖
+`PackageInfo.signatures` 与 `SigningInfo.apkContentsSigners` /
+`signingCertificateHistory`（都是 `int32 长度 + DER + 补 0 到 4 字节` 的 byte-array）。
 
-开关：identity.prop 的 spoofSignature（当前设备置 true，仅打印前 8 条探测日志，无功能副作用）；
-spoofProvider 尚未接线。
+证书定位：不解析整个 PackageInfo（字段太多、各版本还会变），只在 4 字节对齐的偏移上找
+「前 4 字节长度 == DER 自己的 TLV 长度（`30 82 hi lo` → `4+((hi<<8)|lo)`）且对齐填充
+全 0」的 byte-array 块。
+
+官方证书：current（v3 signer，1484 字节）与 legacy（v2 signer，轮换前证书，1095 字节）
+都当真实证书原样保留，其它来源的证书替换成 current。注意 `dumpsys package` 的
+`signatures=[98deb0ca]` 是 `Hex(Arrays.hashCode(DER))`，不是 SHA-256 前缀。证书取自
+本机原版 base.apk 的签名块，由 `tools/play-cert.py` 生成
+`native/keylens-identity/play_cert.h`。
+
+文件：
+
+- `native/keylens-identity/sig_spoof.{h,cpp}`：定位/替换逻辑，纯 C++、不接 Android 头。
+- `native/keylens-identity/sig_spoof_test.cpp` + `tools/check-sig-spoof.sh`：主机单测
+  （9 个用例：真证书不动、假证书替换、legacy 保留、signingInfo 历史、非商店包、
+  异常/短缓冲不越界、非证书 byte-array、幂等）。`sh tools/check-sig-spoof.sh` 输出
+  `sig_spoof: all checks passed (current 1484 bytes, legacy 1095 bytes)`。
+- `native/keylens-identity/play_cert.h`：官方证书常量（生成文件，别手改）。
+- `native/keylens-identity/identity.cpp`：InstallSigHook / SigTransact / PatchReply。
+
+安全阀：dataSize < 16 或 > 8MB 直接跳过；每张证书都有边界检查；解析失败只记日志不改写；
+`setData` 之后回读不一致就只记 `verified=0`（不改第二次）。inline hook 落笔前还会扫
+target 开头 5 条指令，碰到 PC 相对指令（adr/adrp、b/bl、b.cond、cbz/cbnz、tbz/tbnz、
+ldr/ldrsw 字面量）就拒装，记 `sig-hook: prologue has PC-relative insn at +N, refusing`：
+这类指令搬进 trampoline 后相对基准就变了，宁可没有 spoofSignature 也不让商店/守护进程
+崩在 binder 上。本机 A17 的 `BpBinder::transact` prologue 不含这类指令，拒装分支只在
+主机侧读过代码、没在真机上走到过。
+
+真机验证（XQ-DQ72，2026-11-30 09:25，重启后 zygisk 载入新 so）：
+
+```
+scope hit com.android.vending (scope=play targets=0 profile=0)
+sig-hook installed (BpBinder::transact, parcel=1)
+Build spoofed for Play Store
+sig-spoof: genuine com.android.vending certs=4 kept=4 round-trip=1
+```
+
+`certs=4` = signatures 里的 current+legacy 与 signingInfo 历史里的 current+legacy；
+`kept=4` 说明原版商店路径没改任何字节；`round-trip=1` 说明 setData 之后调用方还能
+正常读。本机 `needs_spoof_signature=false`，替换分支只有主机单测覆盖；换到商店被重签的
+机器上同一条日志会变成 `certs=4 replaced=2`（假证书换成官方 current+legacy 对）。
+日志 tag：`KeyLensIdentity`。
+
+已知限制（按设计）：hook 只装在 in-scope 进程（默认 Play 商店与 DroidGuard），所以
+**只有这些进程**看到的商店签名被改写；其它应用进程查商店签名仍看到真值。要让所有应用
+都看到假值，得把 `IDENTITY_SCOPE` 设成 `all`（每个进程都会 inline hook binder，
+代价与风险都要重新验）。in-scope 判定按完整进程名比较，`com.android.vending:background`
+这类子进程会 skip——Build 伪装只服务主进程是刻意的，别顺手放宽。
+
+开关：identity.prop 的 `spoofSignature=true`。改身份层必须重启手机（zygote 启动时加载
+zygisk/arm64-v8a.so）；核心与 libkeylens.so 可热换。
+
+验证顺序（下次改这块照做）：先看 `sig-hook installed … parcel=1`，再看一条
+`sig-spoof: …` 日志，最后 `node tools/pi-play.mjs --wait 40` 三绿回归。
+
+### 11.2 spoofProvider：不做（结论 + 理由）
+
+PIF 的 spoofProvider 不是「在 PackageManager 里伪造 provider 包存在性」：
+
+- `EntryPoint.spoofProvider()` 用 `Security.insertProviderAt` 把 `AndroidKeyStore` JCA
+  Provider 换成 CustomProvider，KeyStore service 指向 CustomKeyStoreSpi；
+- `CustomKeyStoreSpi.engineGetCertificateChain` 遍历当前线程栈，只要某个 frame 的类名
+  小写包含 `droidguard` 就抛 `UnsupportedOperationException` —— 让 DroidGuard 拿不到
+  证书链，用「attestation 失败」换旧版 DEVICE 判定（USNF 老机制）。
+
+这与 KeyLens 的路线直接冲突：本模块靠真 keybox 签完整链过 STRONG，把链藏起来等于自己
+拆掉自己的证明。另外真机（原版商店、三绿）上 `store-check` 的
+`integrity_provider_seen=false`，GMS 里根本没有名字带 integrity 的 provider，
+「provider 被删」不是可检测的真实差异项——`core/src/cmd/store.rs` 里那几项只是启发式
+诊断。故不实现 PIF 式 spoofProvider；`docs/OMK-PIF-GAP.md` 的缺口记录保留，标注为
+「按设计不做，理由见 HANDOFF §11.2」。

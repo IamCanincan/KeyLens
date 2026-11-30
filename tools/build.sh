@@ -34,6 +34,8 @@ CORE="core/target/$TARGET/release/keylens-core"
 if [ -z "${KL_SKIP_TESTS:-}" ]; then
     echo "== core 单测（含界面契约对拍）"
     cargo test --manifest-path core/Cargo.toml --quiet
+    echo "== sig_spoof 主机单测"
+    sh tools/check-sig-spoof.sh || { echo "build: sig_spoof 单测失败" >&2; exit 1; }
 fi
 
 echo "== WebUI"

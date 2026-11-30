@@ -31,6 +31,8 @@
 #include <utility>
 #include <vector>
 
+#include "play_cert.h"
+#include "sig_spoof.h"
 #include "zygisk.hpp"
 
 #define LOG_TAG "KeyLensIdentity"
@@ -730,6 +732,22 @@ void apply_properties(const Config& cfg) {
        affected.size());
 }
 
+// libbinder 里 Parcel 的访问器，全部是导出符号（llvm-readelf --dyn-syms 验过）。
+// setDataPosition 在有的版本上是 const、有的不是，两个名字都试。
+// 放在类外面：放在类里时 clang 会因为在类内定义默认成员初始化器而报
+// "default member initializer needed within definition of enclosing class"。
+struct ParcelApi {
+  const uint8_t* (*data)(const void*) = nullptr;
+  size_t (*data_size)(const void*) = nullptr;
+  size_t (*objects_count)(const void*) = nullptr;
+  int32_t (*set_data)(void*, const uint8_t*, size_t) = nullptr;
+  void (*set_position)(void*, size_t) = nullptr;
+
+  bool ok() const {
+    return data && data_size && objects_count && set_data && set_position;
+  }
+};
+
 class KeyLensIdentity : public zygisk::ModuleBase {
  public:
   void onLoad(zygisk::Api* api, JNIEnv* env) override {
@@ -743,29 +761,105 @@ class KeyLensIdentity : public zygisk::ModuleBase {
   // vtable、被 blr 调用，zygisk 的 PLT hook 抓不到，只能在函数开头打补丁：
   //   bti c / ldr x16,#8 / br x16 / <trampoline>
   // 原开头 20 字节搬进 trampoline，补 `ldr x16,#8; br x16; <target+20>` 跳回。
+  //
+  // 拦到 transact 之后、原函数返回之后再看回包：如果是 com.android.vending 的
+  // PackageInfo，就把里面的签名证书换成 Play 商店的官方证书（逻辑在
+  // sig_spoof.cpp，有主机单元测试）。改写走 Parcel::setData，等于把
+  // IPCThreadState 的 mIn 缓冲换成我们自己的堆缓冲，所以必须在 orig 返回后做。
 #define KL_BTI_C 0xD503245Fu
 #define KL_LDR_X16_8 0x58000050u
 #define KL_BR_X16 0xD61F0200u
 
-  static inline Config g_sig_cfg;
   static inline bool g_sig_hooked = false;
-  static inline int g_sig_seen = 0;
+  static inline int g_sig_patched = 0;
+  static inline bool g_sig_verified = false;
+  static inline ParcelApi g_parcel;
   static inline int (*g_sig_orig)(void*, uint32_t, const void*, void*,
                                   uint32_t) = nullptr;
 
   static int SigTransact(void* thiz, uint32_t code, const void* data,
                          void* reply, uint32_t flags) {
-    if (g_sig_cfg.get("spoofSignature") == "true" && g_sig_seen < 8) {
-      ++g_sig_seen;
-      LOGI("sig-hook: code=%u", code);
+    const int rc = g_sig_orig(thiz, code, data, reply, flags);
+    if (rc == 0 && reply != nullptr && g_parcel.ok()) PatchReply(reply);
+    return rc;
+  }
+
+  // 回包里没有 fd/binder 对象时才敢整块替换：对象表里存的是数据区偏移，长度变了
+  // 就会错位。PackageInfo 只有基本类型与字符串，正常都满足这一条。
+  static void PatchReply(void* reply) {
+    if (g_parcel.objects_count(reply) != 0) return;
+    const size_t size = g_parcel.data_size(reply);
+    if (size < 16 || size > (8u << 20)) return;
+    const uint8_t* buf = g_parcel.data(reply);
+    if (buf == nullptr) return;
+
+    static const keylens::GenuineCerts genuine = {
+        keylens::kPlayStoreSigner, keylens::kPlayStoreSignerLen,
+        keylens::kPlayStoreLegacySigner, keylens::kPlayStoreLegacySignerLen};
+    std::vector<uint8_t> patched;
+    keylens::SigSpoofStats stats;
+    if (!keylens::PatchPackageInfoCerts(buf, size, genuine, &patched, &stats)) {
+      // 不是商店的 PackageInfo、没有证书、或者本来就是官方证书（绝大多数回包）。
+      if (stats.matched && stats.certs_seen > 0 && !g_sig_verified) {
+        // 本机是原版商店：内容本来就不用改，但拿同样的字节走一遍 setData 往返，
+        // 证明这块缓冲改写之后调用方还能正常读（自检只做一次）。
+        g_sig_verified = true;
+        std::vector<uint8_t> same(buf, buf + size);
+        if (g_parcel.set_data(reply, same.data(), same.size()) == 0) {
+          g_parcel.set_position(reply, 0);
+          const uint8_t* check = g_parcel.data(reply);
+          const size_t check_size = g_parcel.data_size(reply);
+          const bool ok = check != nullptr && check_size == same.size() &&
+                          memcmp(check, same.data(), same.size()) == 0;
+          LOGI("sig-spoof: genuine %s certs=%d kept=%d round-trip=%d",
+               stats.package.c_str(), stats.certs_seen, stats.certs_kept, (int)ok);
+        } else {
+          LOGW("sig-spoof: setData round-trip failed");
+        }
+      }
+      return;
     }
-    return g_sig_orig(thiz, code, data, reply, flags);
+
+    if (g_parcel.set_data(reply, patched.data(), patched.size()) != 0) {
+      LOGW("sig-spoof: setData failed (%zu bytes)", patched.size());
+      return;
+    }
+    g_parcel.set_position(reply, 0);
+    const uint8_t* check = g_parcel.data(reply);
+    const size_t check_size = g_parcel.data_size(reply);
+    const bool ok = check != nullptr && check_size == patched.size() &&
+                    memcmp(check, patched.data(), patched.size()) == 0;
+    ++g_sig_patched;
+    LOGI("sig-spoof: %s certs=%d replaced=%d %zu->%zu verified=%d",
+         stats.package.c_str(), stats.certs_seen, stats.certs_replaced,
+         stats.in_size, stats.out_size, (int)ok);
+  }
+
+  // 搬指令时最怕 PC 相对指令：它的基准是「原来的地址」，搬走就算错。这里认
+  // adr/adrp、b/bl、b.cond、cbz/cbnz、tbz/tbnz、ldr/ldrsw 字面量这几类。
+  static bool IsPcRelative(uint32_t insn) {
+    if ((insn & 0x1F000000u) == 0x10000000u) return true;  // adr / adrp
+    if ((insn & 0x7C000000u) == 0x14000000u) return true;  // b / bl
+    if ((insn & 0xFF000010u) == 0x54000000u) return true;  // b.cond
+    if ((insn & 0x7E000000u) == 0x34000000u) return true;  // cbz / cbnz
+    if ((insn & 0x7E000000u) == 0x36000000u) return true;  // tbz / tbnz
+    if ((insn & 0x3B000000u) == 0x18000000u) return true;  // ldr (literal)
+    if ((insn & 0x3B000000u) == 0x98000000u) return true;  // ldrsw (literal)
+    return false;
   }
 
   // 把 target 开头 20 字节搬到一块可执行页，然后用 20 字节补丁跳到 replace。
   static bool InlineHook(void* target, void* replace, void** tramp) {
     const long page = sysconf(_SC_PAGESIZE);
     if (page <= 0) return false;
+    const uint32_t* pro = reinterpret_cast<const uint32_t*>(target);
+    for (int i = 0; i < 5; ++i) {
+      if (IsPcRelative(pro[i])) {
+        // 装不上就明说：宁可没有 spoofSignature，也不要商店进程崩在 binder 上。
+        LOGW("sig-hook: prologue has PC-relative insn at +%d, refusing", i * 4);
+        return false;
+      }
+    }
     uint8_t* page_start =
         reinterpret_cast<uint8_t*>(reinterpret_cast<uintptr_t>(target) &
                                    ~static_cast<uintptr_t>(page - 1));
@@ -800,6 +894,30 @@ class KeyLensIdentity : public zygisk::ModuleBase {
     return true;
   }
 
+  static void* Sym(void* lib, const char* name, const char* alternate = nullptr) {
+    void* sym = dlsym(lib, name);
+    if (sym == nullptr && alternate != nullptr) sym = dlsym(lib, alternate);
+    return sym;
+  }
+
+  static void ResolveParcelApi(void* lib) {
+    if (g_parcel.ok()) return;
+    g_parcel.data = reinterpret_cast<decltype(g_parcel.data)>(
+        Sym(lib, "_ZNK7android6Parcel4dataEv"));
+    g_parcel.data_size = reinterpret_cast<decltype(g_parcel.data_size)>(
+        Sym(lib, "_ZNK7android6Parcel8dataSizeEv"));
+    g_parcel.objects_count = reinterpret_cast<decltype(g_parcel.objects_count)>(
+        Sym(lib, "_ZNK7android6Parcel12objectsCountEv"));
+    g_parcel.set_data = reinterpret_cast<decltype(g_parcel.set_data)>(
+        Sym(lib, "_ZN7android6Parcel7setDataEPKhm"));
+    g_parcel.set_position = reinterpret_cast<decltype(g_parcel.set_position)>(
+        Sym(lib, "_ZNK7android6Parcel15setDataPositionEm",
+            "_ZN7android6Parcel15setDataPositionEm"));
+    if (!g_parcel.ok()) {
+      LOGW("sig-hook: Parcel accessors missing, spoofSignature disabled");
+    }
+  }
+
   static bool InstallSigHook(zygisk::Api* /*api*/, JNIEnv* /*env*/) {
     if (g_sig_hooked) return true;
     void* lib = dlopen("libbinder.so", RTLD_NOW);
@@ -810,6 +928,7 @@ class KeyLensIdentity : public zygisk::ModuleBase {
       LOGW("sig-hook: BpBinder::transact not found");
       return false;
     }
+    ResolveParcelApi(lib);
     void* tramp = nullptr;
     if (!InlineHook(target, reinterpret_cast<void*>(&SigTransact), &tramp)) {
       LOGW("sig-hook: inline hook failed");
@@ -817,7 +936,7 @@ class KeyLensIdentity : public zygisk::ModuleBase {
     }
     g_sig_orig = reinterpret_cast<decltype(g_sig_orig)>(tramp);
     g_sig_hooked = true;
-    LOGI("sig-hook installed (BpBinder::transact)");
+    LOGI("sig-hook installed (BpBinder::transact, parcel=%d)", (int)g_parcel.ok());
     return true;
   }
 
@@ -851,7 +970,6 @@ class KeyLensIdentity : public zygisk::ModuleBase {
     const std::string pkg = name.substr(0, name.find(':'));
     const bool has_profile = config_.profiles.count(pkg) > 0;
     active_ = config_.for_package(pkg);
-    g_sig_cfg = active_;
     profiled_ = has_profile;
     const bool named =
         config_.targets.count(name) > 0 || config_.targets.count(pkg) > 0;
