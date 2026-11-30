@@ -2,6 +2,17 @@
 
 ---
 
+#### 2026-11-30 KeyMint 侧 host 单测离线可跑
+
+- 开发机出网受限（`hex` 依赖来自 crates.io、系统缺 `pkg-config`/`libssl-dev`），
+  `kmr-ta` / `kmr-common` / `kmr-wire` 的单测一直跑不起来。
+- 新增 `tools/host-tests.sh`：把 `native/third_party/keymint` 复制到 `/tmp`，
+  在 `[patch.crates-io]` 里接一个最小 `hex` 替身（脚本内生成，不落仓库），
+  再 `cargo test --offline`。当前 **28 + 21 + 7 = 56 项全过**，不碰工作区文件。
+- `native/keylens-km` 的测试仍需要系统 OpenSSL 头文件，暂未纳入；那层是 FFI 薄壳。
+
+---
+
 #### 2026-11-30 PKCS#8 EC 导入：应用导入的密钥也留在软件 TA
 
 - 修 `kmr-common` 的 PKCS#8 EC 导入：内层 SEC1 `ECPrivateKey` 通常不带曲线参数（参数在

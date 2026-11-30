@@ -123,6 +123,7 @@ node tools/pi-play.mjs --wait 40                                             # �
 | `tools/check-revoke.sh` | 吊销自动化自检（构建里跑） |
 | `tools/check-km-tests.sh` | TA 交叉编译单测（需设备 libcrypto） |
 | `tools/check-sig-spoof.sh` | spoofSignature 的主机单测（9 个用例，不用设备） |
+| `tools/host-tests.sh` | KeyMint 侧 host 单测，离线可跑（自动补 `hex` 替身，56 项） |
 | `tools/play-cert.py` | 从原版 base.apk 的签名块生成 `native/keylens-identity/play_cert.h` |
 | `tools/webui-build.mjs` | 界面打包成单文件，`--check` 供 CI 断言不过期 |
 | `tools/ui-render.mjs` | 35 项界面渲染自检（影子 DOM，无浏览器） |
@@ -678,8 +679,8 @@ keylens-core auth-token mode=strict
 - 普通密钥不受影响：`keystore_cli_v2 generate/list/delete` 正常。
 - **没验到的**：真正的认证绑定密钥（带 `USER_SECURE_ID`）走软件 TA 的端到端路径。
   `keystore_cli_v2` 不接受 auth 相关参数（`--bogus` 也被忽略），仓库里没有能在真机上造
-  这类密钥的客户端；`kmr-ta` 的单测在 WSL 里因为要联网下 `hex`、`keylens-km` 的 host
-  测试因为缺 `pkg-config`/openssl，本轮都跑不起来。
+  这类密钥的客户端。`kmr-ta` 侧的单测现在可以离线跑（`sh tools/host-tests.sh`，56 项），
+  但仍然造不出一把「带 `USER_SECURE_ID` 且 MAC 有效」的密钥——那需要真 TEE 的 HMAC 密钥。
 
 ### 16.5 还差的
 
@@ -881,7 +882,9 @@ SEC1，若 `parameters` 缺失，就从 PKCS#8 的 `AlgorithmIdentifier` 取曲�
 
 ### 19.5 还差的
 
-- `kmr-common` / `keylens-km` 的 host 单测仍然跑不起来（`cargo test -p kmr-common` 要
-  联网下载 `hex`，`keylens-km` 要 `openssl-sys` 的 `pkg-config`），所以这一项的验证
-  完全靠真机 selftest 与日志。
+- `native/keylens-km` 的 host 单测还要系统 OpenSSL 头（`pkg-config` + `libssl-dev`），
+  本机没装上；它是 FFI 薄壳，主体逻辑由下面三个 crate 覆盖。
+- `kmr-ta` / `kmr-common` / `kmr-wire` 的 host 单测**已经能离线跑**：
+  `sh tools/host-tests.sh` 会在 `/tmp` 里复制一份工作区、补一个最小的 `hex` 替身
+  （crates.io 不可达），当前 **28 + 21 + 7 = 56 项全过**。脚本不碰仓库文件，可重复跑。
 - 只验证了 P-256；P-384 / P-521 / Ed25519 的导入路径没单独跑。
