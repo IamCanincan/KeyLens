@@ -13,8 +13,12 @@
   无返回键）、`settings.js`（外观 + 启动属性伪装 + 关于，原「更多 → 设置 / 关于」合并）、
   `doctor.js`（体检，返回回功能）。
 - **图标**：`ui.js` 新增 `apps`（四宫格）给「功能」用。
-- 测试同步：`ui-render.mjs` 用例改成 features / logs / settings / doctor，底栏断言四项；
-  `ui-layout-check.mjs` 的路由表换成八个新路由。`ui-render` 40 项通过。
+- **一个功能一个入口**：主页只留状态（结论、关键指标、三绿、需要留意），删掉「快捷操作」
+  （重新体检 / 复检 keybox）与「入口」清单；原来那三行上手步骤改成只读进度行
+  （`.kl-step-static`），文案指向「功能 → …」，不再当第二个入口。
+- 测试同步：`ui-render.mjs` 用例改成 features / logs / settings / doctor，底栏断言四项，
+  并新增「首页不再给功能入口」两条；`ui-layout-check.mjs` 的路由表换成八个新路由。
+  `ui-render` 42 项通过。
 
 #### 2026-11-30 照 OhMyKeymint 补两项语义：PKCS#8 curve 校验、早启状态重放
 

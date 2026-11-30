@@ -188,7 +188,9 @@ const entryLabels = () => globalThis.document.querySelectorAll('.kl-entry-label'
   await tick(20);
   const labels = navLabels();
   check('底栏 · 四项是主页/功能/日志/设置', navItems().length === 4 && labels.join('/').includes('主页') && labels.join('/').includes('功能') && labels.join('/').includes('日志') && labels.join('/').includes('设置'), labels.join('/'));
-  check('首页 · 有上手清单', viewText().includes('开始用') || viewText().includes('都设置好了'), viewText().slice(0, 30));
+  check('首页 · 有上手进度', /还差 \d+ 步|都设置好了/.test(viewText()), viewText().slice(0, 30));
+  check('首页 · 不再给功能入口', !viewText().includes('快捷操作') && !viewText().includes('身份伪装'), viewText().slice(0, 40));
+  check('首页 · 功能入口只有功能页有', globalThis.document.getElementById('kl-view').querySelectorAll('.kl-entry-label').length === 0);
 
   await app.show('features');
   await tick(20);

@@ -967,6 +967,11 @@ a {
   color: var(--md-sys-color-on-success-container);
 }
 
+/* 只报状态、不可点的那种步骤行（首页的上手进度）：不能有手型光标 */
+.kl-step-static {
+  cursor: default;
+}
+
 .kl-step-text {
   flex: 1;
   min-width: 0;

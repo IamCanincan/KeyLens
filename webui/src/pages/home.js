@@ -1,7 +1,7 @@
 /* 首页：先给一句话结论（有没有在跑、三绿通没通），再给该做的两三步与数字。 */
 
 import { load } from '../api.js';
-import { el, card, section, row, stat, chip, btn, icon, toast, fmtDays, hero, menuRow, groupRows, iconBtn } from '../ui.js';
+import { el, card, section, row, stat, chip, btn, icon, toast, fmtDays, hero } from '../ui.js';
 
 function stateOf(status) {
   const ks = (status && status.keystore) || {};
@@ -38,8 +38,9 @@ function topHero(status, pi) {
   return hero({ pill: s.pill, tone, title, meta, version: 'v' + ver });
 }
 
-/* 上手两步：常驻首屏（新用户照着点就行），做完后变成「都设置好了」。 */
-function onboarding(status, doctor, ctx) {
+/* 上手进度：只报「还差什么」，不做跳转——每个功能只有「功能」页那一个入口，
+ * 这里再放按钮就变成第二个入口了。 */
+function setupStatus(status, doctor) {
   const kb = (status && status.keybox) || {};
   const tg = (status && status.targets) || {};
   const steps = [
@@ -47,19 +48,15 @@ function onboarding(status, doctor, ctx) {
       title: '放一份 keybox',
       done: !!kb.selected && !!kb.strong_ready,
       desc: !kb.selected
-        ? '没有它只能靠真 TEE 出证，拿不到 STRONG'
+        ? '没有它只能靠真 TEE 出证，拿不到 STRONG；在「功能 → keybox 与出证」里放'
         : kb.strong_ready
           ? (kb.certs || '?') + ' 张证书 · ' + fmtDays(kb.days_left)
           : '根不是 Google 或链不完整，换一份',
-      tab: 'evidence',
-      label: kb.selected ? '查看' : '去导入',
     },
     {
       title: '选要伪装的应用',
       done: Number(tg.count || 0) > 0,
-      desc: Number(tg.count || 0) > 0 ? '已选 ' + tg.count + ' 个' : '默认含 GMS、Play 商店与 GSF，确认一下就好',
-      tab: 'targets',
-      label: '去选',
+      desc: Number(tg.count || 0) > 0 ? '已选 ' + tg.count + ' 个' : '默认含 GMS、Play 商店与 GSF；在「功能 → 目标名单」里确认',
     },
   ];
   // 体检不占步骤：平时首页自动查，只有真出问题时才冒一行出来。
@@ -67,27 +64,22 @@ function onboarding(status, doctor, ctx) {
     steps.push({
       title: '体检发现 ' + doctor.bad + ' 项异常',
       done: false,
-      desc: '点开看是哪一项，按提示处理',
-      tab: 'doctor',
-      label: '去看看',
+      desc: '在「功能 → 体检」里逐项看',
     });
   }
   const left = steps.filter((s2) => !s2.done).length;
   const box = el('div', 'kl-steps');
   for (let i = 0; i < steps.length; i += 1) {
     const s2 = steps[i];
-    const line = el('button', 'kl-step' + (s2.done ? ' kl-step-done' : ''));
-    line.type = 'button';
+    const line = el('div', 'kl-step kl-step-static' + (s2.done ? ' kl-step-done' : ''));
     line.appendChild(el('span', 'kl-step-no', s2.done ? '✓' : String(i + 1)));
     const text = el('div', 'kl-step-text');
     text.appendChild(el('span', 'kl-step-label', s2.title));
     text.appendChild(el('span', 'kl-step-hint', s2.desc));
     line.appendChild(text);
-    line.appendChild(icon('chevron'));
-    line.addEventListener('click', () => ctx.go(s2.tab));
     box.appendChild(line);
   }
-  return section(left ? '开始用（还剩 ' + left + ' 步）' : '都设置好了', box);
+  return section(left ? '还差 ' + left + ' 步' : '都设置好了', box);
 }
 
 function metrics(status, doctor) {
@@ -147,30 +139,6 @@ function readyCard(pi, ctx) {
   return box;
 }
 
-function quickActions(ctx) {
-  const wrap = el('div', 'kl-actions');
-  wrap.appendChild(btn('重新体检', {
-    icon: 'check',
-    variant: 'tonal',
-    onClick: async () => {
-      const r = await load('doctor', {}, { noCache: true });
-      toast(r.error ? '体检失败：' + r.error : '体检完成：' + (r.data.bad === 0 ? '没有异常' : r.data.bad + ' 项异常'), r.error ? 'bad' : 'ok');
-      ctx.refresh();
-    },
-  }));
-  wrap.appendChild(btn('复检 keybox', {
-    icon: 'shield',
-    variant: 'tonal',
-    onClick: async () => {
-      const r = await load('keybox-verify', {}, { noCache: true });
-      if (r.error) toast('复检失败：' + r.error, 'bad');
-      else toast(r.data.strong_ready ? '链完整，根是 ' + (r.data.root_cn || 'Google') : '链不合格：' + (r.data.certs || 0) + ' 张', r.data.strong_ready ? 'ok' : 'bad');
-      ctx.refresh();
-    },
-  }));
-  return wrap;
-}
-
 function problems(status, doctor) {
   const items = [];
   for (const e of (status && status.errors) || []) items.push({ tone: 'bad', text: String(e) });
@@ -189,15 +157,6 @@ function problems(status, doctor) {
   return box;
 }
 
-/* 首页只留最短路径：更细的管理面在「功能」页。 */
-function shortcuts(ctx) {
-  return groupRows(
-    menuRow({ icon: 'identity', label: '身份伪装', desc: '机型、指纹、商店签名', onClick: () => ctx.go('identity') }),
-    menuRow({ icon: 'shield', label: 'keybox 与按应用绑定', desc: '证书链、剩余天数、绑定', onClick: () => ctx.go('evidence') }),
-    menuRow({ icon: 'list', label: '目标名单', desc: '哪些应用走软件 TA', onClick: () => ctx.go('targets') }),
-  );
-}
-
 export async function render(ctx) {
   const [st, dr, pi] = await Promise.all([
     load('status', {}, { noCache: true }),
@@ -212,14 +171,12 @@ export async function render(ctx) {
   const page = el('div', 'kl-page');
 
   page.appendChild(topHero(status, pi.data));
-  page.appendChild(onboarding(status, doctor, ctx));
+  page.appendChild(setupStatus(status, doctor));
   page.appendChild(section('关键指标', metrics(status, doctor)));
   page.appendChild(section('三绿就绪', readyCard(pi.data, ctx)));
-  page.appendChild(section('快捷操作', quickActions(ctx)));
 
   const probs = problems(status, doctor);
   if (probs) page.appendChild(section('需要留意', probs));
-  page.appendChild(section('入口', shortcuts(ctx)));
 
   const foot = el('p', 'kl-foot');
   foot.textContent = '模块 v' + (status.version_code || '') + ' · 日志 ' + (status.log_file || '—');

@@ -1325,53 +1325,58 @@ super_key / maintenance / metrics 一整层，5 万行级），不是像我们�
 ### 27.1 为什么改
 
 上一版底栏是「首页 / 名单 / 证据 / 更多」——三个格子给的都是具体管理面，第四个「更多」里
-又塞了身份、体检、日志、设置、关于五个入口。用户的原话是「改为主页 功能 日志 设置 四个」：
+又塞了身份、体检、日志、设置、关于五个入口。用户的要求是「改为主页 功能 日志 设置 四个」：
 把「管理面」和「系统面」分开，底栏只保留四类动作，具体管理面收进「功能」。
 
 ### 27.2 布局
 
-- 底栏（
-av: true）：home 主页、eatures 功能、logs 日志、settings 设置；
-- 二级页（
-av: false，仍可路由）：	argets 名单、identity 身份、evidence keybox 与出证、
+- 底栏（nav: true）：home 主页、features 功能、logs 日志、settings 设置；
+- 二级页（nav: false，仍可路由）：targets 名单、identity 身份、evidence keybox 与出证、
   doctor 体检；全部从「功能」进，页头左侧返回键回「功能」；
 - 「关于」不再是独立页，并进「设置」的最后一段（少一次跳转）；
-- 「更多」这个概念整个删掉，webui/src/pages/more.js 也随之删除。
+- 「更多」这个概念整个删掉，原来的 more.js 也随之删除。
+
+### 27.2.1 一个功能只能有一个入口
+
+用户的下一句要求是「每个功能都应只有一个入口」，所以主页改成只做状态展示、不做跳转：
+
+- 删掉主页的「快捷操作」（重新体检、复检 keybox）——体检与 keybox 复检分别只属于
+  「功能 → 体检」「功能 → keybox 与出证」；
+- 删掉主页底部的「入口」清单（身份伪装 / keybox / 目标名单），它和「功能」页重复；
+- 首页原来的「上手两步」改成只报进度的只读行（kl-step-static，无手型光标、不可点），
+  文案写明「在『功能 → …』里做」，不再作为第二个入口；
+- 主页保留「重新自检」：它调的 pi 只出现在主页，其它页没有对应动作。
 
 ### 27.3 文件
 
 | 文件 | 改动 |
 | --- | --- |
-| webui/src/pages/features.js | **新增**：四个入口（目标名单 / keybox 与出证 / 身份伪装 / 体检） |
-| webui/src/pages/logs.js | **新增**：从原来的「更多 → 日志」搬出来，作为一级页，无返回键 |
-| webui/src/pages/settings.js | **新增**：外观 + 启动属性伪装 + 关于（原「更多 → 设置 / 关于」合并） |
-| webui/src/pages/doctor.js | **新增**：从原来的「更多 → 体检」搬出来，返回键回「功能」 |
-| 原 webui/src/pages/more.js | **删除**（入口列表与二级页分发都不再需要） |
-| webui/src/app.js | TABS 改成四项 
-av: true + 四项 
-av: false；删掉 SUB_TITLE（二级页不再有独立标题） |
-| webui/src/ui.js | 图标表新增 pps（四宫格），给「功能」用 |
-| webui/src/pages/targets.js / evidence.js | 页头加返回键（回「功能」），标题从空改成「目标名单」/「keybox 与出证」 |
-| webui/src/pages/identity.js | 返回键目标 more → eatures |
-| webui/src/pages/home.js | 体检步骤的路由 more/doctor → doctor；「还有 N 项」的提示改成「见『功能 → 体检』」 |
-| 	ools/ui-render.mjs | 用例改成 eatures / logs / settings / doctor，底栏断言改成四项且含「主页/功能/日志/设置」 |
-| 	ools/ui-layout-check.mjs | ROUTES 换成八个新路由 |
+| webui/src/pages/features.js | 新增：四个入口（目标名单 / keybox 与出证 / 身份伪装 / 体检） |
+| webui/src/pages/logs.js | 新增：从原来的「更多 → 日志」搬出来，作为一级页，无返回键 |
+| webui/src/pages/settings.js | 新增：外观 + 启动属性伪装 + 关于（原「更多 → 设置 / 关于」合并） |
+| webui/src/pages/doctor.js | 新增：从原来的「更多 → 体检」搬出来，返回键回「功能」 |
+| 原 webui/src/pages/more.js | 删除（入口列表与二级页分发都不再需要） |
+| webui/src/pages/home.js | 删 quickActions 与 shortcuts；onboarding 变成只读的 setupStatus |
+| webui/src/app.js | TABS 改成四项 nav: true + 四项 nav: false；删掉 SUB_TITLE |
+| webui/src/ui.js | 图标表新增 apps（四宫格），给「功能」用 |
+| webui/src/style.css | 新增 .kl-step-static（只读步骤行不要手型光标） |
+| webui/src/pages/targets.js、evidence.js | 页头加返回键（回「功能」），标题改成「目标名单」/「keybox 与出证」 |
+| webui/src/pages/identity.js | 返回键目标 more → features |
+| tools/ui-render.mjs | 用例改成 features / logs / settings / doctor；底栏断言四项；新增「首页不再给功能入口」两条 |
+| tools/ui-layout-check.mjs | ROUTES 换成八个新路由 |
 
 ### 27.4 验证
 
-- 
-ode tools/ui-render.mjs → **40 项通过**（底栏四项文案、功能页四入口、身份/证据/设置可达、
+- node tools/ui-render.mjs → 42 项通过（底栏四项文案、功能页四入口、首页无入口、身份/证据/设置可达、
   体检折叠仍可展开、名单页写命令往返）；
-- 
-ode tools/ui-style-check.mjs → js 166 类全覆盖（css 189 类，24 个是伪状态/Badge 变体，正常）；
-- 
-ode tools/webui-build.mjs → module/webroot/index.html 113797 字节；
-- 
-ode tools/doc-check.mjs → 见本轮提交前自检；
-- 真机：装机后底栏四项，功能页四个入口逐一点开、返回键回功能页。
+- node tools/ui-style-check.mjs → js 166 类全覆盖（css 189 类，24 个是伪状态/Badge 变体，正常）；
+- node tools/ui-layout-check.mjs → 8 页 × 412/360/320 × 浅深全部通过；
+- node tools/webui-build.mjs → module/webroot/index.html 112461 字节；
+- 全量构建 → dist/KeyLens-v5.0.0.zip；装机热更后 verify-device 见提交说明。
 
 ### 27.5 没做的
 
 - 没有给「功能」页加分组标题（四个入口一屏放得下，加分组反而多一层视觉噪音）；
-- 没有做底栏图标动效之外的过渡动画；
-- 「日志」页保留「清空日志」按钮：它是排障动作，留在页内比收进设置更顺手。
+- 没有做底栏图标之外的过渡动画；
+- 「日志」页保留「清空日志」按钮：它是排障动作，留在页内比收进设置更顺手；
+- 首页仍然展示体检的 bad/warn 行（只读），因为那是「现在好不好」的结论，不是入口。
