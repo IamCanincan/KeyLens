@@ -882,8 +882,15 @@ SEC1，若 `parameters` 缺失，就从 PKCS#8 的 `AlgorithmIdentifier` 取曲�
 
 ### 19.5 还差的
 
-- `native/keylens-km` 的 host 单测还要系统 OpenSSL 头（`pkg-config` + `libssl-dev`），
-  本机没装上；它是 FFI 薄壳，主体逻辑由下面三个 crate 覆盖。
+- `native/keylens-km` 的 host 单测**跑不了，原因比缺头文件更深**：装上 `libssl-dev`
+  + `pkg-config`（openssl 3.5.7）之后，它的路径依赖 `kmr-crypto-boring` 编不过——
+  这个 crate 的非 `soong` 路径是按 BoringSSL 的声明写的，而 `openssl-sys` 绑的是系统
+  OpenSSL，签名对不上（`HMAC_Init_ex` 的 `key_len` 是 `i32` 不是 `usize`，
+  `CMAC_Update` 的指针类型也不同）。要跑就得用仓库里的 BoringSSL 源码编译
+  （`soong` 那条路），属于 Android 构建环境，不在 host 测试范围。
+- 因此那层的覆盖靠两件事：`tools/host-tests.sh` 的 56 项（kmr-ta/common/wire，
+  它们是 keylens-km 的全部逻辑依赖）+ `tools/check-km-tests.sh`（交叉编译 `keylens-km`
+  测试到 arm64，只保证编得过，真机不能跑）。
 - `kmr-ta` / `kmr-common` / `kmr-wire` 的 host 单测**已经能离线跑**：
   `sh tools/host-tests.sh` 会在 `/tmp` 里复制一份工作区、补一个最小的 `hex` 替身
   （crates.io 不可达），当前 **28 + 21 + 7 = 56 项全过**。脚本不碰仓库文件，可重复跑。

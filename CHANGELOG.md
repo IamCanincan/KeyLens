@@ -9,7 +9,9 @@
 - 新增 `tools/host-tests.sh`：把 `native/third_party/keymint` 复制到 `/tmp`，
   在 `[patch.crates-io]` 里接一个最小 `hex` 替身（脚本内生成，不落仓库），
   再 `cargo test --offline`。当前 **28 + 21 + 7 = 56 项全过**，不碰工作区文件。
-- `native/keylens-km` 的测试仍需要系统 OpenSSL 头文件，暂未纳入；那层是 FFI 薄壳。
+- `native/keylens-km` 的 host 测试仍跑不了，但原因不是缺头文件：装上 `libssl-dev` 后，
+  它的依赖 `kmr-crypto-boring` 按 BoringSSL 声明写、`openssl-sys` 绑的是系统 OpenSSL，
+  签名对不上（`HMAC_Init_ex` 的 `key_len` 等）。那层靠 56 项 host 测试 + 交叉编译检查覆盖。
 
 ---
 
