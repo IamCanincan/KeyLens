@@ -70,7 +70,7 @@ schema/contract.json ──▶ 已取消：注册表手写在 core/src/registry.
 
 命令清单以 `keylens-core contract` 为准（注册表手写在 `core/src/registry.rs`），分八组：状态/诊断（status、env、doctor、log、attest-log）、
 名单（targets、target-meta、apps、icons、restore-apps、remove-apps）、身份（identity、identity-save、
-props、props-apply、props-on、props-off）、keybox（keybox-pool、keybox-save、keybox-read、keybox-use、
+identity-scope、identity-refresh、props、props-apply、props-on、props-off）、keybox（keybox-pool、keybox-save、keybox-read、keybox-use、
 keybox-next、keybox-delete、boot-hash）、备份（backups、backup-create、backup-restore、backup-delete）、
 自更新（update-fetch、update-install）、杂项（clear-log、autosync-on、autosync-off、backend-info）。
 
@@ -78,7 +78,8 @@ keybox-next、keybox-delete、boot-hash）、备份（backups、backup-create、
 
 唯一真源 `schema/paths.json`，生成三份常量。运行时目录不变（保持与 v4 设备状态兼容）：
 
-- `/data/adb/keylens/`：`targets`、`ever`、`identity.prop`、`props.json`、`keyboxes/{manifest.tsv,selected,*.xml}`、
+- `/data/adb/keylens/`：`targets`、`ever`、`identity.prop`、`identity.cache`（identity-refresh 的清单缓存）、
+  `props.json`、`keyboxes/{manifest.tsv,selected,*.xml}`、
   `backups/`、`autosync_off`、`keylens.log`、`env.cache`、`boot.cache`、`.lock`。
 - `/data/misc/keystore/`（`keystore:keystore 0600`，label `keystore_data_file`）：`.kl-seed`、
   `.kl-keybox.xml`、`.kl-hal-info`、`.kl-attest-ids`、`.kl-target-uids`、`.kl-status`、`.kl-attest.log`、

@@ -44,6 +44,7 @@ pub const COMMANDS: &[Cmd] = &[
     Cmd { name: "identity", group: "identity", summary: "当前伪装身份（brand/device/…）", args: &[], writes: &[], page: "identity" },
     Cmd { name: "identity-save", group: "identity", summary: "保存身份并应用到证词与属性", args: &[arg("data", false, "b64 的 KEY=VALUE；也可直接 FINGERPRINT=… MODEL=…")], writes: &["identity", "hal_info", "attest_ids"], page: "identity" },
     Cmd { name: "identity-scope", group: "identity", summary: "身份层作用域：play 只服务 Play / targets 拦截名单 / all 所有应用", args: &[arg("scope", true, "play|targets|all")], writes: &["identity"], page: "identity" },
+    Cmd { name: "identity-refresh", group: "identity", summary: "从指纹源拉候选并更新身份（补丁最新优先，失败退回缓存）", args: &[arg("url", false, "单个来源，缺省读 IDENTITY_REFRESH_URL"), arg("force", false, "忽略缓存立刻拉"), arg("dry_run", false, "1 = 只选不写")], writes: &["identity", "hal_info", "attest_ids", "identity_cache"], page: "identity" },
     Cmd { name: "profile-list", group: "identity", summary: "按包名的身份配置列表", args: &[], writes: &[], page: "identity" },
     Cmd { name: "profile-show", group: "identity", summary: "看某个应用的身份配置", args: &[arg("pkg", true, "包名")], writes: &[], page: "identity" },
     Cmd { name: "profile-save", group: "identity", summary: "给某个应用单独一套身份（覆盖全局 identity.prop）", args: &[arg("pkg", true, "包名"), arg("data", false, "b64 的 KEY=VALUE；也可直接 MODEL=…")], writes: &["profiles_dir"], page: "identity" },
@@ -110,7 +111,7 @@ mod tests {
             assert!(seen.insert(c.name), "重复命令 {}", c.name);
             assert!(!c.summary.is_empty());
         }
-        assert_eq!(COMMANDS.len(), 52, "???? 49 ?");
+        assert_eq!(COMMANDS.len(), 53, "命令数变了就同步这行（WebUI/文档按它核对）");
     }
 
     #[test]

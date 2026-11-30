@@ -4,6 +4,22 @@
 
 ### 5.0.0 - 2026-11-28
 
+#### 2026-11-30 身份自动更新（identity-refresh）
+
+- 新命令 `identity-refresh [url=] [force=1] [dry_run=1]`：从 `IDENTITY_REFRESH_URL` 拉指纹清单
+  （PIF 风格 JSON 或 `KEY=VALUE` 清单），按「补丁最新 → 同设备 → 字典序」挑一条，只写
+  `FINGERPRINT / MANUFACTURER / MODEL / SECURITY_PATCH / OS_VERSION / OS_PATCH / VENDOR_PATCH /
+  BOOT_PATCH / DEVICE_INITIAL_SDK_INT`，写入仍走 `identity-save` 那套校验与 GMS 重启。
+- 新配置键 `IDENTITY_REFRESH_URL`（空 = 关闭）与 `IDENTITY_REFRESH_DAYS`（0–365，默认 7）：
+  天数内只用 `identity.cache` 不联网；拉取失败退回旧缓存并标 `stale`；管家每 6 小时跑一轮，
+  没配 URL 时直接跳过。
+- 校验：指纹 6 段且自洽、版本段等于当前系统大版本、补丁不晚于今天（UTC）、代号版只认同代号。
+- 新文件 `core/src/fingerprints.rs`（解析 / 校验 / 选择 / 缓存，9 个单测）、仓库根
+  `fingerprints.json` 种子清单、`schema/paths.json` 的 `identity_cache`；WebUI 身份页加
+  「身份自动更新」卡片（地址 / 天数 / 保存来源 / 试跑一次 / 立即更新）。
+- 真机（XQ-DQ72）用 `adb reverse` + 本地静态服务跑通联网、缓存、过期缓存、坏 URL、坏天数
+  五条路径；测完身份已复原（Pixel 10 / 补丁 2026-11-05）。细节见 HANDOFF §12。
+
 #### 2026-11-30 商店签名伪装（spoofSignature）
 
 - 身份层新增 `spoofSignature`：在 in-scope 进程里 inline hook `android::BpBinder::transact`，

@@ -9,6 +9,7 @@ mod b64;
 mod boot;
 mod cmd;
 mod error;
+mod fingerprints;
 mod gen;
 mod identity;
 mod json;

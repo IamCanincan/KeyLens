@@ -26,6 +26,8 @@ pub const ALLOWED: &[&str] = &[
     "spoofVendingSdk",
     "spoofSignature",
     "SPOOF_SIG_SCOPE",
+    "IDENTITY_REFRESH_URL",
+    "IDENTITY_REFRESH_DAYS",
     "IDENTITY_SCOPE",
 ];
 
@@ -47,6 +49,8 @@ pub const SHOWN: &[&str] = &[
     "spoofVendingSdk",
     "spoofSignature",
     "SPOOF_SIG_SCOPE",
+    "IDENTITY_REFRESH_URL",
+    "IDENTITY_REFRESH_DAYS",
     "IDENTITY_SCOPE",
 ];
 
@@ -121,6 +125,11 @@ pub fn run(paths: &Paths) -> Result<J> {    let pairs = fields(paths);
             arr.push_raw(&o.finish());
         }
     });
+    let refresh = crate::fingerprints::status(paths);
+    d.str("refresh_url", &refresh.url)
+        .int("refresh_days", refresh.days)
+        .opt_int("refresh_cache_age_hours", refresh.cache_age_hours)
+        .uint("refresh_entries", refresh.entries as u64);
     Ok(d)
 }
 
@@ -192,6 +201,25 @@ pub fn save(paths: &Paths, raw_b64: &str) -> Result<J> {
             return Err(Error::Usage(
                 "SPOOF_SIG_SCOPE 只能是 play / all".into(),
             ));
+        }
+    }
+    if let Some((_, s)) = submitted.iter().find(|(k, _)| k == "IDENTITY_REFRESH_URL") {
+        let s = s.trim();
+        if !s.is_empty() && !s.starts_with("https://") && !s.starts_with("http://") {
+            return Err(Error::Usage(
+                "IDENTITY_REFRESH_URL 必须是 http(s) 链接（留空表示不自动更新）".into(),
+            ));
+        }
+    }
+    if let Some((_, s)) = submitted.iter().find(|(k, _)| k == "IDENTITY_REFRESH_DAYS") {
+        let s = s.trim();
+        if !s.is_empty() {
+            let n: i64 = s
+                .parse()
+                .map_err(|_| Error::Usage("IDENTITY_REFRESH_DAYS 需要整数".into()))?;
+            if !(0..=365).contains(&n) {
+                return Err(Error::Usage("IDENTITY_REFRESH_DAYS 只能是 0–365，0 = 只在手动调用时刷新".into()));
+            }
         }
     }
     // 没提交的键沿用旧文件（spoofBuild 之类的开关）——所以只改一个开关也允许，

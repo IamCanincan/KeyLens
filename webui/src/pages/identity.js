@@ -204,6 +204,74 @@ export async function render(ctx) {
   sgBox.appendChild(el('p', 'kl-hint', '只对上面的「商店签名」开着时有效；32 位应用进程装不了这个 hook。'));
   page.appendChild(section('商店签名范围', sgBox));
 
+  /* 身份自动更新：从清单拉候选（PIF 风格 JSON 或 KEY=VALUE），补丁最新优先，失败退回缓存 */
+  const rfBox = card('kl-card-pad');
+  const rfUrl = id.data.refresh_url || '';
+  const rfDays = id.data.refresh_days === undefined || id.data.refresh_days === null ? 7 : id.data.refresh_days;
+  const rfAge = id.data.refresh_cache_age_hours;
+  const rfState = el('div', 'kl-row kl-row-wrap');
+  rfState.appendChild(chip(rfUrl ? '来源已配置' : '来源未配置'));
+  rfState.appendChild(chip(rfAge === null || rfAge === undefined ? '无缓存' : '缓存 ' + rfAge + ' 小时前'));
+  rfState.appendChild(chip((id.data.refresh_entries || 0) + ' 条候选'));
+  rfBox.appendChild(rfState);
+
+  const rfDraft = { url: rfUrl, days: String(rfDays) };
+  rfBox.appendChild(field({
+    label: '指纹清单地址',
+    value: rfDraft.url,
+    mono: true,
+    placeholder: 'https://…/fingerprints.json',
+    hint: '支持 PIF 风格 JSON 或 KEY=VALUE 清单；留空 = 关掉自动更新',
+    onInput: (e) => { rfDraft.url = e.target.value.trim(); },
+  }));
+  rfBox.appendChild(field({
+    label: '缓存天数',
+    type: 'number',
+    inputmode: 'numeric',
+    value: rfDraft.days,
+    hint: '这段时间内不联网，直接用本地缓存；0 = 只在手动点「立即更新」时联网',
+    onInput: (e) => { rfDraft.days = e.target.value.trim(); },
+  }));
+
+  const rfRow = el('div', 'kl-row kl-row-wrap');
+  rfRow.appendChild(btn('保存来源', {
+    variant: 'filled',
+    onClick: async () => {
+      const days = Number(rfDraft.days);
+      if (!Number.isInteger(days) || days < 0 || days > 365) return toast('缓存天数要 0–365', 'bad');
+      if (rfDraft.url && !/^https?:\/\//.test(rfDraft.url)) return toast('地址要以 http(s):// 开头', 'bad');
+      const text = 'IDENTITY_REFRESH_URL=' + rfDraft.url + '\nIDENTITY_REFRESH_DAYS=' + days;
+      const r = await write('identity-save', { data: b64(text) });
+      if (!r.ok) return toast('保存失败：' + r.error, 'bad');
+      toast(rfDraft.url ? '已保存，管家每 6 小时会按这个来源检查一次' : '已关掉自动更新', 'ok');
+      ctx.refresh();
+    },
+  }));
+  rfRow.appendChild(btn('试跑一次', {
+    onClick: async () => {
+      if (!rfDraft.url) return toast('先填地址', 'bad');
+      const r = await write('identity-refresh', { url: rfDraft.url, dry_run: 1 });
+      if (!r.ok) return toast('试跑失败：' + r.error, 'bad');
+      const d = r.data || {};
+      const changed = (d.changed || []).join('、');
+      toast(d.applied ? '会更新：' + changed : (d.reason || '没有可更新的条目') + (changed ? '（' + changed + '）' : ''), 'ok');
+    },
+  }));
+  rfRow.appendChild(btn('立即更新', {
+    onClick: async () => {
+      if (!rfDraft.url) return toast('先填地址', 'bad');
+      const r = await write('identity-refresh', { url: rfDraft.url, force: 1 });
+      if (!r.ok) return toast('更新失败：' + r.error, 'bad');
+      const d = r.data || {};
+      if (!d.applied) return toast(d.reason || '身份已是最新', 'ok');
+      toast('已更新：' + (d.changed || []).join('、'), 'ok');
+      ctx.refresh();
+    },
+  }));
+  rfBox.appendChild(rfRow);
+  rfBox.appendChild(el('p', 'kl-hint', '拉下来的清单会缓存在模块目录，断网时退回上一份；改完身份对之后新启动的应用生效，GMS 与商店会自动重启。'));
+  page.appendChild(section('身份自动更新', rfBox));
+
   /* 按应用的身份：profiles/<包名>.prop，覆盖全局身份的个别键。 */
   const profs = await load('profile-list', {}, { noCache: true });
   const pBox = card('kl-card-pad');

@@ -37,7 +37,8 @@ userdebug / 第三方 ROM 上拿到 **BASIC + DEVICE + STRONG 三绿**。
 module/      运行时树：module.prop、post-fs-data.sh、service.sh、webui.sh、customize.sh、
              uninstall.sh、sepolicy.rule、identity.prop、bin/（keylens-core、inject、watch、
              selftest）、lib/libkeylens.so、webroot/index.html（构建产物）
-core/        Rust 唯一命令实现（bin = keylens-core），零依赖
+core/        Rust 唯一命令实现（bin = keylens-core），零依赖；根目录 fingerprints.json
+             是随包的种子指纹清单（identity-refresh 的离线兜底）
 native/      TA 与注入层：keylens-km/（Rust TA）、keymint_hook.cpp、keymint_local.cpp、
              inject.cpp、keylens-watch.cpp、keylens-identity/（identity.cpp、
              sig_spoof.{h,cpp}、sig_spoof_test.cpp、play_cert.h）、
@@ -58,7 +59,7 @@ docs/v5/     ARCH.md（决策与现状）、PI-DEBUG.md（三绿根因）、DUCK
 - **命令契约**：`keylens-core <命令> k=v …`，输出单个 JSON：
   成功 `{"ok":true,"api":5,"version":"5.0.0","data":{…}}`；
   失败 `{"ok":false,…,"error":{"code":"E_…","message":"…"}}`。
-  退出码 0 成功 / 1 运行时 / 2 参数 / 3 未知或未实现。共 **42 条命令**，注册表在
+  退出码 0 成功 / 1 运行时 / 2 参数 / 3 未知或未实现。共 **53 条命令**，注册表在
   `core/src/registry.rs`（`contract` 命令输出全表，界面按它做契约对拍）。
 - **开机**：`post-fs-data.sh` → `core boot early`（种子、属性）；`service.sh` 等
   `sys.boot_completed` → `core boot late`（HAL/IDENT/选箱/名单/同步库/注入），再起
@@ -79,6 +80,12 @@ docs/v5/     ARCH.md（决策与现状）、PI-DEBUG.md（三绿根因）、DUCK
   的挪进 `keyboxes/revoked/`；换箱后自动重启 GMS/Vending 让它们重建链。
 - **反检测**：模块目录 0700、文件 0600（`state::ensure_dir_private`）；`audit` 命令自查
   `/data/adb` 与 keystore 目录；库注入后 unlink；不写任何 keylens 专属系统属性。
+- **身份自动更新**：`identity-refresh` 从 `IDENTITY_REFRESH_URL` 拉指纹清单（PIF 风格 JSON
+  或 `KEY=VALUE` 清单），按「补丁最新 → 同设备 → 字典序」挑一条，只写
+  `FINGERPRINT / MANUFACTURER / MODEL / SECURITY_PATCH / OS_VERSION / OS_PATCH /
+  VENDOR_PATCH / BOOT_PATCH / DEVICE_INITIAL_SDK_INT` 九个键，然后走 `identity::save`
+  的同一套校验与 GMS 重启。清单缓存在 `identity.cache`（0600），`IDENTITY_REFRESH_DAYS`
+  天内不联网；拉取失败退回旧缓存并标 `stale`。详见 §12。
 
 ## 5. 构建与装机（都在 WSL 里跑）
 
@@ -162,6 +169,10 @@ node tools/pi-play.mjs --wait 40                                             # �
    已经加了 `SPOOF_SIG_SCOPE=all`（只铺 binder hook、不做机型伪装，见 §11.1），还没在
    真机上长时间验证「所有应用都装 hook」的稳定性与开销；32 位进程仍然装不上（要补
    armeabi-v7a 的 zygisk 构建）。
+5. **身份自动更新已落地（2026-11-30）**：`identity-refresh` + `IDENTITY_REFRESH_URL` /
+   `IDENTITY_REFRESH_DAYS` + 管家每 6 小时检查 + WebUI「身份自动更新」卡片，真机跑通
+   联网/缓存/过期缓存/校验四条路径（见 §12）。还差的是「清单从哪来」——和 keybox 一样是
+   外部资源，模块只负责拉和校验。下一步见 §12.4。
 
 `doctor` 的 selftest 成功结果已按开机和输入文件状态缓存。首次体检运行自检。自检程序、keybox 或相关状态变更后重新检查。2026-11-29 在 XQ-DQ72 上用临时 ARM64 二进制和独立 `KEYLENS_HOME` 测了 10 组。整条 `doctor` 命令的中位耗时从冷缓存 142.2 ms 降至热缓存 105.0 ms（约 26%）。每组冷、热输出逐字节一致，热读未重写缓存。临时副本测试已清理，手机在测试前后保持同一开机会话。
 
@@ -306,3 +317,90 @@ PIF 的 spoofProvider 不是「在 PackageManager 里伪造 provider 包存在�
 「provider 被删」不是可检测的真实差异项——`core/src/cmd/store.rs` 里那几项只是启发式
 诊断。故不实现 PIF 式 spoofProvider；`docs/OMK-PIF-GAP.md` 的缺口记录保留，标注为
 「按设计不做，理由见 HANDOFF §11.2」。
+
+## 12. 身份自动更新（identity-refresh，2026-11-30）
+
+### 12.1 要解决的问题
+
+PIF 那类方案的身份数据来自云端清单，机型/补丁会跟着上游更新；KeyLens 原来只能手改
+`identity.prop`，补丁级别会越放越旧，`doctor` 的「补丁时效」项会一直往下掉。这一节是
+把「从清单自动挑一条最新可用的指纹」搬进模块自己。
+
+### 12.2 命令与配置
+
+```sh
+keylens-core identity-refresh                    # 读配置，按缓存天数决定联不联网
+keylens-core identity-refresh url=<http(s)> [force=1] [dry_run=1]
+```
+
+- `url`：本次临时指定来源，不写进配置；缺省读 `IDENTITY_REFRESH_URL`。
+- `force=1`：无视缓存新鲜度，强制联网。
+- `dry_run=1`：只算「会不会改」，不落盘。
+- 输出：`source`（`net` / `cache` / `cache-stale`）、`entries`、`eligible`、`release`、
+  `fingerprint`、`security_patch`、`same_device`、`changed[]`、`applied`、`reason`、
+  `cache_age_secs`；退回旧缓存时多一个 `stale: true`。
+- 配置键（`identity-save` 可写，WebUI 有卡片）：
+  - `IDENTITY_REFRESH_URL`：空 = 关掉自动更新；只收 `http(s)://`。
+  - `IDENTITY_REFRESH_DAYS`：0–365，默认 7；`0` = 只在手动调用时联网，管家只用缓存。
+- 管家：`module/service.sh` 每 6 小时一轮，**只有 prop 里 URL 以 `http` 开头时**才跑
+  `identity-refresh`（避免没配置时每轮都报错）。
+
+### 12.3 选择规则与落地范围
+
+- 清单两种格式都吃：PIF 风格 JSON（`[{…}]` / `{"version":1,"fingerprints":[{…}]}`，
+  递归扫，所以嵌套对象也能收）与 `KEY=VALUE` + 空行分段 + `#` 注释的 prop 块。
+- 每条候选先过 `valid_entry`：`FINGERPRINT` 必须 6 段且内部自洽（另标的 BRAND /
+  PRODUCT / DEVICE 要和指纹一致）；版本段是数字时必须等于当前系统大版本；`SECURITY_PATCH`
+  必须是 `YYYY-MM-DD` 且不晚于今天（UTC）；代号版（`:CANARY/`）只接受与当前身份同一个代号。
+- 选中顺序：补丁最新 → 同设备 → 指纹字典序（稳定）。缺 `OS_VERSION` 时按大版本补
+  `{rel}0000`（17 → `170000`），预览包不补。
+- 只写 `WRITE_KEYS` 九个键（见 §4），不碰 `PROP_OVERRIDES`、不碰 `IDENTITY_SCOPE` /
+  `SPOOF_SIG_SCOPE`；`changed` 为空时 `applied=false, reason=身份已是最新`，不写盘。
+- 写入走 `identity::save`：合并旧键、校验、0600 写盘 + `.prop.bak`、刷新 HAL 信息、
+  重启 GMS unstables 与商店。
+- 缓存：`identity.cache`（0600，首行 `# keylens identity source: <url>` 让来源可追溯）。
+  新鲜度按 mtime 算；`source=cache` 时完全不联网。
+
+### 12.4 真机验证（XQ-DQ72，2026-11-30）
+
+测法：PC 上 `node build/refresh-test/serve.mjs 8791` 起静态服务，`adb reverse tcp:8791
+tcp:8791` 让设备用 `http://127.0.0.1:8791/fingerprints.json` 走真实 curl。清单里放三条：
+本机（Pixel 10、补丁 2026-11-20）、另一台（Pixel 9、补丁 2026-11-25）、未来补丁
+（2026-12-05，应被过滤）。
+
+```
+dry_run: source=net entries=3 eligible=2 fingerprint=…tokay… security_patch=2026-11-25 same_device=false
+         changed=[FINGERPRINT,MODEL,SECURITY_PATCH] applied=false
+第二次  : source=cache cache_age_secs=7（没有第二次 HTTP 请求）
+正式跑  : applied=true note=新启动的应用立即用新身份；GMS 与商店已重启
+          落盘：identity.cache 994B/0600、identity.prop.bak 391B，prop 里 MODEL=Pixel 9
+停掉服务 + force=1: source=cache-stale stale=true same_device=true changed=[] reason=身份已是最新
+坏 url  : E_USAGE 指纹来源必须是 http(s) 链接
+天数 999: E_USAGE IDENTITY_REFRESH_DAYS 只能是 0–365，0 = 只在手动调用时刷新
+配 url 后不带参数跑: source=cache（走配置路径）
+```
+
+测完把身份改回 Pixel 10 / 补丁 2026-11-05、清空 `IDENTITY_REFRESH_URL`、删掉测试缓存与
+`.bak`。踩到的坑：`identity-refresh` 一开始漏在 `core/src/cmd/mod.rs` 的分发表里，命令
+虽然注册了却回 `E_NOT_IMPLEMENTED`——以后新增命令要同时补 registry 与分发。
+
+### 12.5 文件
+
+- `core/src/fingerprints.rs`：解析 / 校验 / 选择 / 缓存 / 取数（含 9 个单测）。
+- `core/src/identity.rs`：两个新键进 ALLOWED/SHOWN，`save()` 校验 URL 与天数，
+  `identity` 输出 `refresh_url/refresh_days/refresh_cache_age_hours/refresh_entries`。
+- `core/src/cmd/identity.rs` + `core/src/cmd/mod.rs`：命令分发。
+- `core/src/registry.rs`：命令登记（`writes` 含 `identity_cache`）。
+- `schema/paths.json`：新增 `identity_cache`（HOME，0600）。
+- `fingerprints.json`（仓库根）：种子清单，`seed_list_stays_usable` 会持续校验它。
+- `module/service.sh`：管家里的条件调用。
+- `webui/src/pages/identity.js`：地址 / 天数 / 保存 / 试跑 / 立即更新。
+
+### 12.6 还没做的
+
+- 清单来源仍是外部资源：模块不内置也不代管云端清单，用户要么自建静态清单，要么用
+  别人维护的。可以和 keybox 的 `keybox.sources` 一样，考虑「多个来源 + 每个来源各自缓存」
+  （现在一个 URL 一份缓存）。
+- 多设备/多 ROM 回归：目前只在这一台 XQ-DQ72 / Android 17 上跑过，换机器要重验
+  `release` 过滤与代号匹配这两条。
+- 32 位进程仍不参与任何身份层伪装（zygisk 只有 arm64-v8a），见 §8.4。

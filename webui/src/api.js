@@ -21,7 +21,7 @@ const MODDIR = (() => {
 export const API_EXPECTED = 5;
 
 const WRITE_TIMEOUT = 60000;
-const SLOW_WRITE = { 'keybox-save': 90000, 'keybox-use': 90000, 'update-fetch': 180000, 'update-install': 180000 };
+const SLOW_WRITE = { 'keybox-save': 90000, 'keybox-use': 90000, 'identity-refresh': 90000, 'update-fetch': 180000, 'update-install': 180000 };
 
 const SLOW_READ = { doctor: 30000, audit: 30000, 'keybox-verify': 30000, 'keybox-revoke-check': 60000 };
 

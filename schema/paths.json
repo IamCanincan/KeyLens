@@ -23,6 +23,7 @@
     { "id": "lock",           "scope": "home", "name": ".lock",              "owner": "root:root", "mode": "0600" },
     { "id": "update_cache",   "scope": "home", "name": "update.cache",       "owner": "root:root", "mode": "0600" },
     { "id": "revoke_cache",   "scope": "home", "name": "revocation.cache",   "owner": "root:root", "mode": "0600" },
+    { "id": "identity_cache", "scope": "home", "name": "identity.cache",    "owner": "root:root", "mode": "0600" },
     { "id": "keybox_sources", "scope": "home", "name": "keybox.sources",    "owner": "root:root", "mode": "0600" },
     { "id": "pool_dir",       "scope": "home", "name": "keyboxes",           "owner": "root:root", "mode": "0700", "kind": "dir" },
     { "id": "backups_dir",    "scope": "home", "name": "backups",            "owner": "root:root", "mode": "0700", "kind": "dir" },

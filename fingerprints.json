@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "note": "KeyLens 身份指纹源（identity-refresh 用）。挑一条与当前系统大版本一致、补丁不晚于今天、且与指纹自身自洽的；补丁最新的优先，同设备其次。新增条目照抄这个形状即可，键名大写。",
+  "fingerprints": [
+    {
+      "MANUFACTURER": "Google",
+      "MODEL": "Pixel 10",
+      "FINGERPRINT": "google/frankel_beta/frankel:CANARY/ZP11.261016.008/16754936:user/release-keys",
+      "SECURITY_PATCH": "2026-11-05",
+      "DEVICE_INITIAL_SDK_INT": "36"
+    }
+  ]
+}

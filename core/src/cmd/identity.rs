@@ -2,6 +2,7 @@
 
 use crate::cmd::Args;
 use crate::error::{Error, Result};
+use crate::fingerprints;
 use crate::identity;
 use crate::json::J;
 use crate::paths::Paths;
@@ -11,6 +12,12 @@ pub fn run(name: &str, args: &Args, paths: &Paths) -> Result<J> {
         "identity" => identity::run(paths),
         "identity-save" => save(args, paths),
         "identity-scope" => scope(args, paths),
+        "identity-refresh" => fingerprints::run(
+            paths,
+            args.get("url"),
+            args.flag("force"),
+            args.flag("dry_run"),
+        ),
         other => unreachable!("identity::run {other}"),
     }
 }

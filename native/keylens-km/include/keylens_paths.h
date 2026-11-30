@@ -24,6 +24,7 @@
 #define KL_FILE_LOCK KL_ROOT_HOME "/.lock"
 #define KL_FILE_UPDATE_CACHE KL_ROOT_HOME "/update.cache"
 #define KL_FILE_REVOKE_CACHE KL_ROOT_HOME "/revocation.cache"
+#define KL_FILE_IDENTITY_CACHE KL_ROOT_HOME "/identity.cache"
 #define KL_FILE_KEYBOX_SOURCES KL_ROOT_HOME "/keybox.sources"
 #define KL_FILE_POOL_DIR KL_ROOT_HOME "/keyboxes"
 #define KL_FILE_BACKUPS_DIR KL_ROOT_HOME "/backups"
