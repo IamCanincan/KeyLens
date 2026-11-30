@@ -175,3 +175,31 @@ adb shell /data/adb/modules/keylens/bin/keylens-core audit
 adb shell tail -20 /data/adb/keylens/keylens.log
 adb shell cat /data/misc/keystore/.kl-hook-state
 ```
+
+## 未完成：spoofSignature / spoofProvider（2026-11-30 收口）
+
+目标：应用查询「Play 商店签名 / integrity provider 是否存在」时仍看到 Google 原版，
+覆盖「商店被重签」「provider 被删」这类通用环境（不只本机）。
+
+已探明：
+
+- store-check（第 52 条命令）能判定本机是否需要伪装：读 dumpsys package com.android.vending 的
+  signatures=[98deb0ca...]，与 Google 原版前缀比对；本机 genuine=true / needs_spoof_signature=false。
+- 拦截落点：android.os.BinderProxy.transact 的 JNI 符号在 libandroid_runtime.so 里不可导出（dlsym 失败）；
+  可用的是 libbinder.so 的 _ZN7android8BpBinder8transactEjRKNS_6ParcelEPS1_j（导出，约 1072 字节）。
+- 它走 vtable、被 blr 调用，PLT hook 抓不到，只能 inline hook。已实现（native/keyelens-identity 目录下的
+  identity.cpp 的 InlineHook）：bti c / ldr x16,#8 / br x16 / <trampoline>，trampoline 搬 5 条原指令后跳回 target+20。
+- 真机已验证（2026-11-30 08:50）：日志 sig-hook installed (BpBinder::transact)，随后出现
+  sig-hook: code=4 / 1599489347 / 29 / 44 / 59，确认能看见应用侧 IPackageManager 事务。
+
+还缺：
+
+1. 引入 binder C++ 头（binder/Parcel.h 最小依赖，或取 AOSP frameworks/native/libs/binder/include 子集），
+   让 hook 能对 Parcel* 调 data()/dataSize()/setDataSize()。
+2. 按事务码识别 getPackageInfo / getPackageInfoVersioned 的回包，定位 Signature[]（byte[]/DER）替换成 Google 原版；
+   同时处理 spoofProvider 的包存在性。
+3. 验证顺序：先打印回包大小，再定位签名偏移，再改写，最后跑 pi-play 三绿回归。
+4. 身份层每次改动都要重启手机（zygote 启动时加载 zygisk/arm64-v8a.so）；核心与 libkeylens.so 可热换。
+
+开关：identity.prop 的 spoofSignature（当前设备置 true，仅打印前 8 条探测日志，无功能副作用）；
+spoofProvider 尚未接线。
