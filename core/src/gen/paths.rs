@@ -49,6 +49,7 @@ pub const FILES: &[FileSpec] = &[
     FileSpec { id: "seed", scope: Scope::Ks, name: ".kl-seed", owner: "keystore:keystore", mode: 0o600, label: Some("keystore_data_file"), dir: false },
     FileSpec { id: "keybox", scope: Scope::Ks, name: ".kl-keybox.xml", owner: "keystore:keystore", mode: 0o600, label: Some("keystore_data_file"), dir: false },
     FileSpec { id: "hal_info", scope: Scope::Ks, name: ".kl-hal-info", owner: "keystore:keystore", mode: 0o600, label: Some("keystore_data_file"), dir: false },
+    FileSpec { id: "auth_mode", scope: Scope::Ks, name: ".kl-auth-mode", owner: "keystore:keystore", mode: 0o600, label: Some("keystore_data_file"), dir: false },
     FileSpec { id: "hook_state", scope: Scope::Ks, name: ".kl-hook-state", owner: "keystore:keystore", mode: 0o600, label: Some("keystore_data_file"), dir: false },
     FileSpec { id: "attest_ids", scope: Scope::Ks, name: ".kl-attest-ids", owner: "keystore:keystore", mode: 0o600, label: Some("keystore_data_file"), dir: false },
     FileSpec { id: "status", scope: Scope::Ks, name: ".kl-status", owner: "keystore:keystore", mode: 0o600, label: Some("keystore_data_file"), dir: false },

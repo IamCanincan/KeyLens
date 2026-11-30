@@ -45,6 +45,7 @@ use kmr_wire::{
 };
 use log::{debug, error, info, trace, warn};
 
+pub mod auth_policy;
 mod cert;
 mod clock;
 pub mod device;

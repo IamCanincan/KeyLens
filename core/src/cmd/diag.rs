@@ -16,6 +16,7 @@ use crate::json::J;
 use crate::paths::Paths;
 use crate::props;
 use crate::sha256;
+use crate::state;
 
 struct Row {
     name: &'static str,
@@ -42,8 +43,55 @@ pub fn run(name: &str, args: &Args, paths: &Paths) -> Result<J> {
         "clear-log" => clear_log(paths),
         "doctor" => doctor(paths),
         "compat" => compat(paths),
+        "auth-token" => auth_token(paths, args),
         other => unreachable!("diag::run {other}"),
     }
+}
+
+/// 读/写 authToken 校验策略。写完之后要重启 keystore2（或重启手机）才生效：
+/// `native/keymint_local.cpp` 只在进程启动时读一次 `.kl-auth-mode`。
+fn auth_token(paths: &Paths, args: &Args) -> Result<J> {
+    const MODES: [&str; 2] = ["strict", "relaxed"];
+    let file = paths.file("auth_mode");
+    let current = fs::read_to_string(&file)
+        .ok()
+        .map(|s| s.trim().to_ascii_lowercase())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "strict".to_string());
+    let current = if MODES.contains(&current.as_str()) { current } else { "strict".to_string() };
+
+    if let Some(want) = args.get("mode") {
+        let want = want.trim().to_ascii_lowercase();
+        if !MODES.contains(&want.as_str()) {
+            return Err(Error::Usage("auth-token 的 mode 只能是 strict / relaxed".to_string()));
+        }
+        state::write_atomic(
+            &file,
+            format!("{want}\n").as_bytes(),
+            "keystore:keystore",
+            0o600,
+            Some("keystore_data_file"),
+        )
+        .map_err(|e| Error::io("写 .kl-auth-mode", e))?;
+        let mut d = J::obj();
+        d.str("mode", &want)
+            .str("previous", &current)
+            .str("takes_effect", "重启 keystore2 或重启手机后生效")
+            .str(
+                "note",
+                "relaxed 跳过 authToken 的 MAC 校验（认证类型 / user id / 时间窗 / challenge 仍然校验），\
+                 认证绑定密钥于是也走软件证明链",
+            );
+        return Ok(d);
+    }
+
+    let takers = if current == "relaxed" { "认证绑定密钥走软件 TA" } else { "认证绑定密钥转发真 TEE" };
+    let mut d = J::obj();
+    d.str("mode", &current)
+        .str("effect", takers)
+        .str("file", &file.to_string_lossy())
+        .str("takes_effect", "改完要重启 keystore2 或重启手机");
+    Ok(d)
 }
 
 fn log_cmd(args: &Args, paths: &Paths) -> Result<J> {

@@ -73,6 +73,7 @@ pub const COMMANDS: &[Cmd] = &[
     Cmd { name: "boot-hash", group: "attest", summary: "verified boot key/hash 来源与取值", args: &[], writes: &[], page: "attest" },
     Cmd { name: "doctor", group: "diag", summary: "体检（21 项，含 bad/warn 计数）", args: &[], writes: &[], page: "doctor" },
     Cmd { name: "compat", group: "diag", summary: "换设备/ROM 前的兼容自检：架构、SDK、keystore2、HAL、SELinux、keybox", args: &[], writes: &[], page: "doctor" },
+  Cmd { name: "auth-token", group: "diag", summary: "authToken 校验策略：strict 转发真 TEE，relaxed 让认证绑定密钥也走软件 TA", args: &[arg("mode", false, "strict / relaxed；不带就只读")], writes: &["auth_mode"], page: "doctor" },
     Cmd { name: "store-check", group: "diag", summary: "商店签名/provider 现状（判断要不要 spoofSignature/spoofProvider）", args: &[], writes: &[], page: "about" },
     Cmd { name: "pi", group: "diag", summary: "三绿就绪自检：链/到期/吊销/TA/名单", args: &[], writes: &[], page: "doctor" },
     Cmd { name: "rkp", group: "diag", summary: "RKP 现状：平台实例/版本/是否被我们拦截", args: &[], writes: &[], page: "doctor" },
@@ -113,7 +114,7 @@ mod tests {
             assert!(seen.insert(c.name), "重复命令 {}", c.name);
             assert!(!c.summary.is_empty());
         }
-        assert_eq!(COMMANDS.len(), 55, "命令数变了就同步这行（WebUI/文档按它核对）");
+        assert_eq!(COMMANDS.len(), 56, "命令数变了就同步这行（WebUI/文档按它核对）");
     }
 
     #[test]

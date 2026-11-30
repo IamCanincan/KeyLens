@@ -98,6 +98,20 @@ pub extern "C" fn kl_km_last_error() -> i32 {
     LAST_TA_ERROR.with(|slot| slot.get())
 }
 
+/// 设置 authToken 校验策略：0 = strict（默认，校验设备 HMAC），非 0 = relaxed（跳过 MAC，
+/// 其余检查照旧）。进程内全局，注入时由 `native/keymint_local.cpp` 按 `auth-token.mode` 调用。
+#[no_mangle]
+pub extern "C" fn kl_km_set_auth_token_relaxed(relaxed: i32) -> i32 {
+    kmr_ta::auth_policy::set_relaxed(relaxed != 0);
+    0
+}
+
+/// 读回当前 authToken 校验策略：0 = strict，1 = relaxed。
+#[no_mangle]
+pub extern "C" fn kl_km_auth_token_relaxed() -> i32 {
+    i32::from(kmr_ta::auth_policy::relaxed())
+}
+
 fn lock() -> std::sync::MutexGuard<'static, ()> {
     TA_LOCK.lock().unwrap_or_else(|e| e.into_inner())
 }
@@ -874,5 +888,13 @@ mod tests {
         assert_eq!(t.challenge, -3);
         assert_eq!(t.timestamp.milliseconds, 1_700_000_000_123);
         assert_eq!(t.mac, mac);
+    }
+
+    #[test]
+    fn auth_token_policy_round_trips_through_the_abi() {
+        assert_eq!(kl_km_set_auth_token_relaxed(1), 0);
+        assert_eq!(kl_km_auth_token_relaxed(), 1);
+        assert_eq!(kl_km_set_auth_token_relaxed(0), 0);
+        assert_eq!(kl_km_auth_token_relaxed(), 0);
     }
 }

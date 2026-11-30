@@ -51,6 +51,10 @@ int kl_km_mint_chain(void* handle, const uint8_t* spki, size_t spki_len,
                      uint8_t** out, size_t* out_len);
 void kl_km_free_bytes(uint8_t* p, size_t len);
 int kl_km_last_error(void);
+/* authToken 校验策略：0 = strict（校验设备 HMAC，默认），非 0 = relaxed（跳过 MAC，
+   认证类型 / user id / 时间窗 / challenge 仍然校验）。进程内全局。 */
+int kl_km_set_auth_token_relaxed(int relaxed);
+int kl_km_auth_token_relaxed(void);
 int64_t kl_km_not_after(void* handle);
 int32_t kl_km_attest_version(void* handle);
 int32_t kl_km_attest_ids(void* handle);

@@ -32,6 +32,7 @@
 #define KL_FILE_SEED KL_ROOT_KS "/.kl-seed"
 #define KL_FILE_KEYBOX KL_ROOT_KS "/.kl-keybox.xml"
 #define KL_FILE_HAL_INFO KL_ROOT_KS "/.kl-hal-info"
+#define KL_FILE_AUTH_MODE KL_ROOT_KS "/.kl-auth-mode"
 #define KL_FILE_HOOK_STATE KL_ROOT_KS "/.kl-hook-state"
 #define KL_FILE_ATTEST_IDS KL_ROOT_KS "/.kl-attest-ids"
 #define KL_FILE_STATUS KL_ROOT_KS "/.kl-status"

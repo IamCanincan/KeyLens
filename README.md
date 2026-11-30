@@ -21,7 +21,7 @@ v5 把命令层整个收进一个常驻核心里，运行时只剩一棵树：
 
 ```
 module/            运行时（唯一一棵树，就是刷进去的东西）
-  bin/keylens-core     Rust 核心：55 条命令 + 开机编排 + 路由判定
+  bin/keylens-core     Rust 核心：56 条命令 + 开机编排 + 路由判定
   bin/keylens-inject   ptrace 注入器
   bin/keylens-watch    servicemanager / 包变更常驻
   lib/ zygisk/ webroot/

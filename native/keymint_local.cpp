@@ -29,6 +29,7 @@
 #include <cstdio>
 #include <cstring>
 #include <cstdio>
+#include <atomic>
 #include <fstream>
 #include <iterator>
 #include <ctime>
@@ -458,6 +459,22 @@ class KlOperation : public BnKeyMintOperation {
 // 池文件的副本都放在 keystore 自己的私有目录里。
 constexpr const char* kKeyboxMap = "/data/misc/keystore/.kl-keybox-map";
 constexpr const char* kKeyboxPool = "/data/misc/keystore";
+// authToken 校验策略（strict / relaxed）。core 的 `auth-token` 命令写这个文件；
+// 这里只在进程启动时读一次，改完要重启 keystore2（或重启手机）才生效。
+constexpr const char* kAuthMode = "/data/misc/keystore/.kl-auth-mode";
+
+/// 读一次策略文件并缓存：内容以 "relaxed" 开头就是 relaxed，其它一律 strict。
+bool AuthRelaxed() {
+  static std::atomic<int> cached{-1};
+  int v = cached.load(std::memory_order_relaxed);
+  if (v >= 0) return v == 1;
+  v = 0;
+  std::ifstream in(kAuthMode);
+  std::string mode;
+  if (in && (in >> mode) && mode.compare(0, 7, "relaxed") == 0) v = 1;
+  cached.store(v, std::memory_order_relaxed);
+  return v == 1;
+}
 
 std::mutex g_map_mu;
 time_t g_map_mtime = 0;
@@ -506,7 +523,16 @@ constexpr int kErrEarlyBootEnded = -73;
 class KlDevice : public BnKeyMintDevice {
  public:
   KlDevice(std::shared_ptr<IKeyMintDevice> real, void* ta)
-      : real_(std::move(real)), ta_(ta), default_ta_(ta) {}
+      : real_(std::move(real)), ta_(ta), default_ta_(ta) {
+    // 策略是进程内全局的，第一个 KlDevice 构造时设一次；TA 侧只影响 authToken 的 MAC 校验。
+    if (AuthRelaxed()) {
+      static std::once_flag once;
+      std::call_once(once, [] {
+        kl_km_set_auth_token_relaxed(1);
+        LOGW("authToken policy: relaxed (MAC not verified; the real TEE key is unavailable)");
+      });
+    }
+  }
 
   /// 按调用 uid 的绑定切 TA；没有绑定就回默认（当前生效 keybox）。
   void* ta_for_call() {
@@ -598,16 +624,16 @@ class KlDevice : public BnKeyMintDevice {
       }
       return false;
     };
-    // The software TA has no biometric gate and cannot verify an authToken (its MAC is
-    // keyed with a secret that only lives in the real TEE).  Auth-bound keys therefore
-    // never enter the software path: sending them out would hand the app a key that
-    // works without user auth while carrying an attestation that says otherwise.
+    // The software TA has no biometric gate and cannot verify an authToken MAC in strict mode
+    // (the key lives in the real TEE), so auth-bound keys are forwarded there.  In relaxed mode
+    // we serve them ourselves and the TA checks everything except the MAC.
     const bool user_auth = has(Tag::USER_SECURE_ID) || has(Tag::USER_AUTH_TYPE);
-    if (!IsTarget() || user_auth) {
+    if (!IsTarget() || (user_auth && !AuthRelaxed())) {
       if (!real_) return ErrorStatus(3);
       ForwardingGuard g;
       return real_->generateKey(keyParams, attestationKey, out);
     }
+    if (user_auth) LOGI("auth-bound key served by software TA (authToken policy: relaxed)");
     FfiParams ffi;
     ToFfi(keyParams, &ffi);
     CreationSink sink;
@@ -637,16 +663,18 @@ class KlDevice : public BnKeyMintDevice {
       LOGW("refuse EARLY_BOOT_ONLY key import after early boot");
       return ErrorStatus(kErrEarlyBootEnded);
     }
-    // 认证绑定密钥同理：软件路径没有 authToken 校验能力，一律交给真 TEE。
+    // 认证绑定密钥同理：strict 下软件路径验不了 authToken 的 MAC，一律交给真 TEE；
+    // relaxed 下自己接，TA 只跳过 MAC，其余检查照旧。
     bool user_auth = false;
     for (const auto& p : keyParams) {
       if (p.tag == Tag::USER_SECURE_ID || p.tag == Tag::USER_AUTH_TYPE) user_auth = true;
     }
-    if (!IsTarget() || user_auth) {
+    if (!IsTarget() || (user_auth && !AuthRelaxed())) {
       if (!real_) return ErrorStatus(3);
       ForwardingGuard g;
       return real_->importKey(keyParams, keyFormat, keyData, attestationKey, out);
     }
+    if (user_auth) LOGI("auth-bound imported key served by software TA (authToken policy: relaxed)");
     bool attesting = attestationKey.has_value();
     for (const auto& p : keyParams) {
       if (p.tag == Tag::ATTESTATION_CHALLENGE) attesting = true;

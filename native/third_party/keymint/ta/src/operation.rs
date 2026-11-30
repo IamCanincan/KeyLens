@@ -392,8 +392,12 @@ impl crate::KeyMintTa {
         challenge: Option<i64>,
     ) -> Result<(), Error> {
         // Common check: confirm the HMAC tag in the token is valid.
+        //
+        // 软件 TA 里没有设备 HMAC 密钥（那把密钥只在真 TEE 里），所以 strict 模式下带认证的
+        // 密钥永远走不到这里；relaxed 模式（KeyLens 的 `auth-token relaxed`）跳过 MAC，
+        // 其余检查（认证类型、user/authenticator id、时间窗、challenge）一样都不少。
         let mac_input = crate::hardware_auth_token_mac_input(&auth_token)?;
-        if !self.verify_device_hmac(&mac_input, &auth_token.mac)? {
+        if !crate::auth_policy::relaxed() && !self.verify_device_hmac(&mac_input, &auth_token.mac)? {
             return Err(km_err!(KeyUserNotAuthenticated, "failed to authenticate auth_token"));
         }
         // Common check: token's auth type should match key's USER_AUTH_TYPE.

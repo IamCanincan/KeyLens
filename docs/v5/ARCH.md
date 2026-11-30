@@ -156,13 +156,15 @@ v5 判定顺序（`route.cpp`，纯函数，主机可单测）：
 - `deleteAllKeys`：先清软件侧的授权缓存（`chars_`），再转发真 HAL；`earlyBootEnded` 置
   `early_boot_ended_` 标志并转发，之后 `EARLY_BOOT_ONLY` 密钥的使用/创建一律回 `-73`；
   `deviceLocked` 只记一条「deprecated、Android 从不调用」的日志再转发（AIDL 取证见 HANDOFF §15）。
-- `begin` 的 `authToken`/`timeStampToken`/`confirmationToken` **不进入软件 TA**：authToken 的 MAC 用
-  TEE 里的共享密钥签（`kmr-ta` 的 `check_auth_token` 只能校验同一个密钥），模块读不到那把密钥，
-  所以软件路径根本没有能力做生物识别闸门。**认证绑定密钥（`USER_SECURE_ID`/`USER_AUTH_TYPE`）
-  一律转发真 TEE（fail-closed）**：宁可失去身份伪装，也不发出「带证词却不需要认证」的密钥。
-  这条已落到 `native/keymint_local.cpp` 的 `generateKey` / `importKey`（v5 实现，不再有
-  「带 challenge 的认证密钥走软件 TA」这个后门）。`auth_policy=accept|reject` 只在真 TEE 不可用时
-  作为降级预留，默认 `forward`。
+- `begin` 的 `authToken` 的 MAC 用 TEE 里的共享密钥签（`kmr-ta` 的 `check_auth_token` 只能校验
+  同一个密钥），软件 TA 读不到那把密钥。因此有策略开关（`keylens-core auth-token mode=strict|relaxed`）：
+  - **strict（默认）**：认证绑定密钥（`USER_SECURE_ID`/`USER_AUTH_TYPE`）的 `generateKey` /
+    `importKey` 一律转发真 TEE（fail-closed）——宁可失去身份伪装，也不发出「带证词却不需要认证」的密钥。
+  - **relaxed**：认证绑定密钥也交给软件 TA；TA 侧 `ta/src/auth_policy.rs` 让 `check_auth_token`
+    跳过 MAC，其余检查（认证类型、user/authenticator id、时间窗、challenge）照旧。代价是
+    拿到 keyblob 的人可以不用生物识别就用这把密钥。
+  策略写在 `.kl-auth-mode`（`/data/misc/keystore/.kl-auth-mode`），进程启动时读一次，改完要重启
+  keystore2 或重启手机（见 HANDOFF §16）。
 - `updateAad` 已实现：`KlOperation::updateAad` 把 AAD 与令牌交给 `kl_km_update_aad` →
   `PerformOpReq::OperationUpdateAad`（TA 侧 `ta/src/lib.rs:977` 本来就有这条分支）。令牌与 AAD 的
   ABI 形状见下方 §7.4；`begin`/`update`/`finish` 的 `authToken`、`timeStampToken`、`confirmationToken`

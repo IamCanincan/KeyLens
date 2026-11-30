@@ -4,6 +4,20 @@
 
 ### 5.0.0 - 2026-11-28
 
+#### 2026-11-30 认证绑定密钥的 authToken 策略（strict / relaxed）
+
+- 新命令 `auth-token`：读/写 `/data/misc/keystore/.kl-auth-mode`（`keystore:keystore` 0600）。
+  `strict`（默认）保持「认证绑定密钥转发真 TEE」；`relaxed` 让它们也走软件 TA，
+  返回里带 `effect` / `takes_effect`（改完要重启 keystore2 或手机）。
+- TA 侧新增 `auth_policy`：relaxed 时 `check_auth_token` 跳过 HMAC（MAC 用的设备密钥只在
+  真 TEE 里），认证类型、user/authenticator id、时间窗、challenge 照旧校验；
+  通过 `kl_km_set_auth_token_relaxed` / `kl_km_auth_token_relaxed` 两个新导出函数控制。
+- `native/keymint_local.cpp` 启动时读一次策略：relaxed 会打
+  `authToken policy: relaxed (MAC not verified; the real TEE key is unavailable)`；
+  `generateKey` / `importKey` 的转发条件变成 `user_auth && !AuthRelaxed()`。
+- 真机已验证策略文件读写、keystore2 重启后生效、普通密钥不受影响；
+  「真正的认证绑定密钥走软件 TA」的端到端路径暂时没有客户端可造，见 HANDOFF §16.4。
+
 #### 2026-11-30 早启 / 清空密钥语义（KeyMint 生命周期）
 
 - `earlyBootEnded()` 之后，`EARLY_BOOT_ONLY` 的密钥一律拒绝：`begin()` 用 `-73`

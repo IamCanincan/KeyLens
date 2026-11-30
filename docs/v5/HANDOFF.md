@@ -59,7 +59,7 @@ docs/v5/     ARCH.md（决策与现状）、PI-DEBUG.md（三绿根因）、DUCK
 - **命令契约**：`keylens-core <命令> k=v …`，输出单个 JSON：
   成功 `{"ok":true,"api":5,"version":"5.0.0","data":{…}}`；
   失败 `{"ok":false,…,"error":{"code":"E_…","message":"…"}}`。
-  退出码 0 成功 / 1 运行时 / 2 参数 / 3 未知或未实现。共 **55 条命令**，注册表在
+  退出码 0 成功 / 1 运行时 / 2 参数 / 3 未知或未实现。共 **56 条命令**，注册表在
   `core/src/registry.rs`（`contract` 命令输出全表，界面按它做契约对拍）。
 - **开机**：`post-fs-data.sh` → `core boot early`（种子、属性）；`service.sh` 等
   `sys.boot_completed` → `core boot late`（HAL/IDENT/选箱/名单/同步库/注入），再起
@@ -178,9 +178,9 @@ node tools/pi-play.mjs --wait 40                                             # �
 6. **和主流 PIF / TrickyStore 对齐的剩余差距**（2026-11-30 起逐项做）：
    - ② 锁屏 / 早启 / 清空密钥语义：**已完成**（见 §15）。`deviceLocked` 经 AIDL 取证是伪缺口
      （Android 从不调用），真正补的是 `earlyBootEnded` 之后拒 `EARLY_BOOT_ONLY`（-73）。
-   - ① 认证绑定密钥（`USER_SECURE_ID` / `USER_AUTH_TYPE`）：仍整体转发真 TEE
-     （`native/keymint_local.cpp` 的 `generateKey` 注释），银行/密码管理器类应用拿到的是 Sony 真链。
-     要做就得在软件 TA 侧实现超时/每次使用语义 + authToken MAC 校验（MAC 密钥只在真 TEE 里，不容易）。
+   - ① 认证绑定密钥（`USER_SECURE_ID` / `USER_AUTH_TYPE`）：**已有开关**（见 §16）：
+     `auth-token mode=strict` 保持原来的「转发真 TEE」，`mode=relaxed` 让它们也走软件 TA
+     （TA 跳过 authToken 的 MAC，其余检查照旧）。默认 strict。
    - ③ isolated 进程（uid 90000–99999）与 SDK sandbox / PCC：`IsTarget()` 整段 fail-open，
      非目标应用的隔离进程也会被接管。要按宿主判定（`ro.system.app_zygote` 不是真进程名、
      得向上找父包）。
@@ -615,4 +615,69 @@ curl: (35) TLS connect error: error:00000000:invalid library (0):OPENSSL_interna
 ### 15.4 还差的
 
 - 要给「早启拒绝」补一条真机证据，只能在直启阶段用系统应用抓（或者加一条只读自测命令，本轮没做）。
-- 认证绑定密钥（`USER_SECURE_ID` / `USER_AUTH_TYPE`）仍然整体转发真 TEE，见 §8 的第 6 条。
+- 认证绑定密钥（`USER_SECURE_ID` / `USER_AUTH_TYPE`）的默认行为仍是整体转发真 TEE，见 §16。
+
+## 16. 认证绑定密钥的 authToken 策略（2026-11-30）
+
+银行、密码管理器这类应用会建「用之前必须解锁」的密钥（`USER_SECURE_ID` + `USER_AUTH_TYPE`）。
+默认的 fail-closed 行为把它们交给真 TEE，所以这些应用看到的是 Sony 真链——与「对齐主流方案」冲突。
+这一节就是把该行为变成可选的。
+
+### 16.1 为什么不能真的验 MAC
+
+`HardwareAuthToken` 的 HMAC 用一把**只在真 TEE 里**的设备密钥签（`kmr-ta` 的
+`check_auth_token` 也只能用同一把密钥验）。软件 TA 在普通进程里跑，拿不到它，
+所以「完全等价于真 TEE」的校验做不到。可选的只有：
+
+- 继续 fail-closed（strict，默认）；
+- 跳过 MAC，其余检查照旧（relaxed）。
+
+### 16.2 命令与文件
+
+```text
+keylens-core auth-token                 # 只读：mode / effect / file
+keylens-core auth-token mode=relaxed    # 写 .kl-auth-mode
+keylens-core auth-token mode=strict
+```
+
+- 文件：`/data/misc/keystore/.kl-auth-mode`（`schema/paths.json` 的 `auth_mode`，
+  `keystore:keystore` 0600，label `keystore_data_file`）。
+- 生效时机：`native/keymint_local.cpp` 在进程启动时读一次（`AuthRelaxed()` 缓存），
+  改完要 **重启 keystore2 或重启手机**。`auth-token` 的返回里也写了这句。
+- relaxed 的日志：`authToken policy: relaxed (MAC not verified; the real TEE key is unavailable)`
+  （tag `KeyLensKeyMint`）。
+
+### 16.3 实现
+
+- `native/third_party/keymint/ta/src/auth_policy.rs`（新）：进程内全局
+  `AtomicBool RELAXED` + `set_relaxed()` / `relaxed()`，默认 strict。
+- `ta/src/operation.rs` 的 `check_auth_token`：`!auth_policy::relaxed()` 时才做
+  `verify_device_hmac`；认证类型、user/authenticator id、时间窗、challenge 全部保留。
+- `native/keylens-km/src/capi.rs`：新导出
+  `kl_km_set_auth_token_relaxed(int)` / `kl_km_auth_token_relaxed()`，并加了一个 ABI 往返单测。
+- `native/keymint_local.cpp`：常量 `kAuthMode`、`AuthRelaxed()`、构造 `KlDevice` 时
+  `call_once` 把策略推给 TA；`generateKey` / `importKey` 的转发条件从 `user_auth`
+  改成 `user_auth && !AuthRelaxed()`，命中软件路径时打
+  `auth-bound key served by software TA (authToken policy: relaxed)`。
+
+### 16.4 真机验证（做到了哪一步）
+
+- `auth-token` 读写正常：默认 `strict`；写 `relaxed` 后文件是
+  `-rw------- keystore keystore u:object_r:keystore_data_file:s0`，内容 `relaxed`，
+  返回里 `takes_effect` / `note` 齐全。
+- `kill <keystore2>` 让 watchdog 重注入后，日志出现
+  `11-30 11:51:42 W KeyLensKeyMint: authToken policy: relaxed (MAC not verified; …)`，
+  同时 `keymint hook installed in 8 module(s)` 正常。
+- 普通密钥不受影响：`keystore_cli_v2 generate/list/delete` 正常。
+- **没验到的**：真正的认证绑定密钥（带 `USER_SECURE_ID`）走软件 TA 的端到端路径。
+  `keystore_cli_v2` 不接受 auth 相关参数（`--bogus` 也被忽略），仓库里没有能在真机上造
+  这类密钥的客户端；`kmr-ta` 的单测在 WSL 里因为要联网下 `hex`、`keylens-km` 的 host
+  测试因为缺 `pkg-config`/openssl，本轮都跑不起来。
+
+### 16.5 还差的
+
+- 补一个真客户端的端到端证据（用 `KeyGenParameterSpec.setUserAuthenticationRequired(true)` 的
+  小 app，或给 `keystore_cli_v2` 打补丁支持 `user_secure_id`）。
+- relaxed 模式下「每个用户/超时/每次使用」的语义靠 TA 现有实现，没有单独测过。
+- 默认值要不要改成 relaxed 属于产品决策：改成 relaxed 才能让银行类应用也拿到软件链，
+  代价是丢掉「没有生物识别就用不了」的保证。
