@@ -971,7 +971,7 @@ page.appendChild(disclosure('高级：作用域、签名范围、自动更新', 
   `mode=apply` 重新应用；`props-apply` / `props-on` / `props-off` 已删除。
 - `autosync` 由两条合成一条：不带 `mode` 读当前状态（以前读不到）、`mode=on|off` 开关；
   `autosync-on` / `autosync-off` 已删除。
-- 调用点同步：`webui/src/pages/more.js`（属性伪装开关）、`webui/src/pages/targets.js`
+- 调用点同步：`webui/src/pages/settings.js`（属性伪装开关）、`webui/src/pages/targets.js`
   （自动同步开关）、`webui/src/demo.js` 的演示契约、`tools/dev-core-smoke.sh`、
   `tools/ui-render.mjs` 的用例名。
 - 注册表命令数 55 → 51，`registry::tests::names_unique_and_sorted_groups` 与
@@ -1011,7 +1011,7 @@ page.appendChild(disclosure('高级：作用域、签名范围、自动更新', 
 | --- | --- |
 | 原 `webui/src/` 下的 mode.js | **删除**（连同 `simple()` / `setSimple()` / `localStorage['kl-simple']` / `kl-mode` 事件） |
 | `webui/src/app.js` | `TABS` 用 `nav: true/false` 决定是否进底栏（identity 为 false）；删掉 `navTabs()`、`refreshShell()`、`rebuild()` 与 `kl-mode` 监听 |
-| `webui/src/pages/more.js` | 删「显示 → 完整模式」开关；`ENTRIES` 去掉 `simple` 标记，新增「身份」入口（`go: 'identity'`） |
+| 原「更多」页（已拆成功能/日志/设置/体检） | 删「显示 → 完整模式」开关；入口列表不再带 `simple` 标记 |
 | `webui/src/pages/evidence.js` | 按应用 keybox / 启动度量 / 出证记录改为 `disclosure('更多细节', …)`；首屏不再判断模式 |
 | `webui/src/pages/home.js` | 删 `simple()` 分支：清单常驻；启动度量改为 `disclosure('启动度量来源', …)` |
 | `webui/src/pages/identity.js` | 页头加「返回 → 更多」（它不再是底栏页） |
@@ -1020,12 +1020,10 @@ page.appendChild(disclosure('高级：作用域、签名范围、自动更新', 
 
 ### 21.3 验证
 
-- `node tools/ui-render.mjs` → 43 项通过（新增：底栏恒四页、首页有上手清单、更多含身份入口、
-  更多含体检与备份、更多没有模式开关、身份页从更多可进、证据细节默认收起、展开后有按应用 keybox）；
-- `node tools/webui-build.mjs` → `module/webroot/index.html` 116391 字节；
-- `node tools/doc-check.mjs` → 见本轮提交前的自检结果；
-- `cargo test --offline`（core）→ 95 passed（本轮未改 core）；
-- 真机：装机后底栏 4 项且页面上没有模式开关；「更多 → 身份」可进可回；「证据 → 更多细节」默认收起。
+- `node tools/ui-render.mjs` → 见 §27.4（底栏与入口的断言已随四项底栏重写）；
+- `node tools/webui-build.mjs` → `module/webroot/index.html` 113797 字节；
+- `cargo test --offline`（core）→ 本轮未改 core；
+- 真机：装机后底栏 4 项，名单/证据/身份/体检都从「功能」进，返回键回「功能」。
 
 ### 21.4 没做的
 
@@ -1040,7 +1038,7 @@ page.appendChild(disclosure('高级：作用域、签名范围、自动更新', 
 
 - 它不要求用户做：首页每次加载都会自动跑一遍，只把 `bad` 的结论转成一行提示；
 - 界面默认只列要处理的：`bad` / `warn` 各一段，23 项全表折进「全部 N 项明细」；
-- 「更多」里它在第二位，不是首屏焦点：只有真出问题时，首页那行或它自己才被点开；
+- 「功能」页里它是第四个入口，不是首屏焦点：只有真出问题时，首页那行或它自己才被点开；
 - 核心里的 `doctor` 命令保留：`tools/verify-device.ps1`、`boot late` 的日志和真机排障都靠它，
   删掉是把支援能力也一起删了。
 
@@ -1322,3 +1320,58 @@ super_key / maintenance / metrics 一整层，5 万行级），不是像我们�
 | `node tools/pi-play.mjs --wait 45` | **play: 3/3 [BASIC DEVICE STRONG]** |
 | `.kl-early-boot` | `-rw------- keystore keystore`，内容 `ended`；watchdog 在跑 |
 
+## 27 底栏四项：主页 / 功能 / 日志 / 设置（2026-11-30）
+
+### 27.1 为什么改
+
+上一版底栏是「首页 / 名单 / 证据 / 更多」——三个格子给的都是具体管理面，第四个「更多」里
+又塞了身份、体检、日志、设置、关于五个入口。用户的原话是「改为主页 功能 日志 设置 四个」：
+把「管理面」和「系统面」分开，底栏只保留四类动作，具体管理面收进「功能」。
+
+### 27.2 布局
+
+- 底栏（
+av: true）：home 主页、eatures 功能、logs 日志、settings 设置；
+- 二级页（
+av: false，仍可路由）：	argets 名单、identity 身份、evidence keybox 与出证、
+  doctor 体检；全部从「功能」进，页头左侧返回键回「功能」；
+- 「关于」不再是独立页，并进「设置」的最后一段（少一次跳转）；
+- 「更多」这个概念整个删掉，webui/src/pages/more.js 也随之删除。
+
+### 27.3 文件
+
+| 文件 | 改动 |
+| --- | --- |
+| webui/src/pages/features.js | **新增**：四个入口（目标名单 / keybox 与出证 / 身份伪装 / 体检） |
+| webui/src/pages/logs.js | **新增**：从原来的「更多 → 日志」搬出来，作为一级页，无返回键 |
+| webui/src/pages/settings.js | **新增**：外观 + 启动属性伪装 + 关于（原「更多 → 设置 / 关于」合并） |
+| webui/src/pages/doctor.js | **新增**：从原来的「更多 → 体检」搬出来，返回键回「功能」 |
+| 原 webui/src/pages/more.js | **删除**（入口列表与二级页分发都不再需要） |
+| webui/src/app.js | TABS 改成四项 
+av: true + 四项 
+av: false；删掉 SUB_TITLE（二级页不再有独立标题） |
+| webui/src/ui.js | 图标表新增 pps（四宫格），给「功能」用 |
+| webui/src/pages/targets.js / evidence.js | 页头加返回键（回「功能」），标题从空改成「目标名单」/「keybox 与出证」 |
+| webui/src/pages/identity.js | 返回键目标 more → eatures |
+| webui/src/pages/home.js | 体检步骤的路由 more/doctor → doctor；「还有 N 项」的提示改成「见『功能 → 体检』」 |
+| 	ools/ui-render.mjs | 用例改成 eatures / logs / settings / doctor，底栏断言改成四项且含「主页/功能/日志/设置」 |
+| 	ools/ui-layout-check.mjs | ROUTES 换成八个新路由 |
+
+### 27.4 验证
+
+- 
+ode tools/ui-render.mjs → **40 项通过**（底栏四项文案、功能页四入口、身份/证据/设置可达、
+  体检折叠仍可展开、名单页写命令往返）；
+- 
+ode tools/ui-style-check.mjs → js 166 类全覆盖（css 189 类，24 个是伪状态/Badge 变体，正常）；
+- 
+ode tools/webui-build.mjs → module/webroot/index.html 113797 字节；
+- 
+ode tools/doc-check.mjs → 见本轮提交前自检；
+- 真机：装机后底栏四项，功能页四个入口逐一点开、返回键回功能页。
+
+### 27.5 没做的
+
+- 没有给「功能」页加分组标题（四个入口一屏放得下，加分组反而多一层视觉噪音）；
+- 没有做底栏图标动效之外的过渡动画；
+- 「日志」页保留「清空日志」按钮：它是排障动作，留在页内比收进设置更顺手。

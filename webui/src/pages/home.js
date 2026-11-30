@@ -68,7 +68,7 @@ function onboarding(status, doctor, ctx) {
       title: '体检发现 ' + doctor.bad + ' 项异常',
       done: false,
       desc: '点开看是哪一项，按提示处理',
-      tab: 'more/doctor',
+      tab: 'doctor',
       label: '去看看',
     });
   }
@@ -185,11 +185,11 @@ function problems(status, doctor) {
     line.appendChild(el('span', null, it.text));
     box.appendChild(line);
   }
-  if (items.length > 8) box.appendChild(el('p', 'kl-hint', '还有 ' + (items.length - 8) + ' 项，见「更多 → 体检」'));
+  if (items.length > 8) box.appendChild(el('p', 'kl-hint', '还有 ' + (items.length - 8) + ' 项，见「功能 → 体检」'));
   return box;
 }
 
-/* 模块这一层的入口都收在「更多」里，首页只留最短路径。 */
+/* 首页只留最短路径：更细的管理面在「功能」页。 */
 function shortcuts(ctx) {
   return groupRows(
     menuRow({ icon: 'identity', label: '身份伪装', desc: '机型、指纹、商店签名', onClick: () => ctx.go('identity') }),

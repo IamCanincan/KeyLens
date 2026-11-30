@@ -24,6 +24,7 @@ export function frag(...kids) {
 
 const PATHS = {
   home: ['M12 3 3 11h2v9h6v-6h2v6h6v-9h2z'],
+  apps: ['M4 4h7v7H4zm9 0h7v7h-7zM4 13h7v7H4zm9 0h7v7h-7z'],
   list: ['M4 6h16v2H4zm0 5h16v2H4zm0 5h16v2H4z'],
   identity: ['M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zm0 2c-4 0-8 2-8 4v2h16v-2c0-2-4-4-8-4z'],
   shield: ['M12 2 4 5v6c0 5 3.4 9.5 8 11 4.6-1.5 8-6 8-11V5z'],

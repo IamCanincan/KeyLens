@@ -292,7 +292,7 @@ export async function render(ctx) {
   ]);
   if (!pool.data) return card('kl-card-pad', el('p', 'kl-hint', '读不到 keybox 池：' + pool.error));
   const page = el('div', 'kl-page');
-  page.appendChild(pageHead('', 'keybox 链与按应用绑定'));
+  page.appendChild(pageHead('keybox 与出证', '证书链、剩余天数、按应用绑定', [iconBtn('back', { label: '返回', onClick: () => ctx.go('features') })]));
 
   /* 当前链状态 */
   const st = verify.data;

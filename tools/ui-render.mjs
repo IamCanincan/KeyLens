@@ -120,11 +120,10 @@ const CASES = [
   ['targets', ['第三方', '自动同步', '个包']],
   ['identity', ['指纹', '指纹伪装', '属性伪装']],
   ['evidence', ['keybox', '启用', '保存新 keybox']],
-  ['more', ['日志', '设置', '关于']],
-  ['more/doctor', ['需要处理', '可以留意']],
-  ['more/logs', ['boot late']],
-  ['more/settings', ['主题', '属性伪装']],
-  ['more/about', ['契约', '命令']],
+  ['features', ['目标名单', 'keybox 与出证', '身份伪装', '体检']],
+  ['logs', ['boot late']],
+  ['settings', ['主题', '属性伪装', '关于', '命令']],
+  ['doctor', ['需要处理', '可以留意']],
 ];
 
 for (const [route, needles] of CASES) {
@@ -180,33 +179,37 @@ await tick(20);
   }
 }
 
-/* 单一界面：底栏恒为四页，身份从「更多」进；证据页的细节收在折叠里。 */
+/* 底栏：主页 / 功能 / 日志 / 设置；名单、keybox、身份、体检都在「功能」下。 */
 const navItems = () => globalThis.document.querySelectorAll('.kl-nav-item');
+const navLabels = () => navItems().map((n) => (n.textContent || '').trim());
 const entryLabels = () => globalThis.document.querySelectorAll('.kl-entry-label').map((n) => n.textContent || '');
 {
   await app.show('home');
   await tick(20);
-  check('底栏 · 恒为四页', navItems().length === 4, navItems().length + ' 项');
+  const labels = navLabels();
+  check('底栏 · 四项是主页/功能/日志/设置', navItems().length === 4 && labels.join('/').includes('主页') && labels.join('/').includes('功能') && labels.join('/').includes('日志') && labels.join('/').includes('设置'), labels.join('/'));
   check('首页 · 有上手清单', viewText().includes('开始用') || viewText().includes('都设置好了'), viewText().slice(0, 30));
 
-  await app.show('more');
+  await app.show('features');
   await tick(20);
-  const labels = entryLabels();
-  check('更多 · 含身份入口', labels.includes('身份'), labels.join('/'));
-  check('更多 · 含体检与身份', labels.includes('体检') && labels.includes('身份'), labels.join('/'));
-  check('更多 · 没有模式开关', globalThis.document.querySelectorAll('.kl-switch-row').length === 0);
+  const entries = entryLabels();
+  check('功能 · 四个入口', ['目标名单', 'keybox 与出证', '身份伪装', '体检'].every((x) => entries.includes(x)), entries.join('/'));
 
   await app.show('identity');
   await tick(20);
-  check('身份页 · 从更多可进', viewText().includes('出证时写进证词的设备信息'), viewText().slice(0, 24));
+  check('身份页 · 从功能可进', viewText().includes('出证时写进证词的设备信息'), viewText().slice(0, 24));
 
   await app.show('evidence');
   await tick(20);
   check('证据 · 直接给出按应用 keybox', viewText().includes('按应用 keybox'), viewText().slice(0, 30));
+
+  await app.show('settings');
+  await tick(20);
+  check('设置 · 含关于与环境', viewText().includes('关于') && viewText().includes('主题'), viewText().slice(0, 20));
 }
 
 /* 体检明细默认折叠：点开后才逐项列出 */
-await app.show('more/doctor');
+await app.show('doctor');
 await tick(20);
 {
   const head = globalThis.document.querySelectorAll('.kl-fold-head')[0];
@@ -224,7 +227,7 @@ api.invalidate();
 await app.show('home');
 await tick(20);
 check('demo · 首页渲染', viewText().includes('运行中'), viewText().length + ' 字');
-await app.show('more/doctor');
+await app.show('doctor');
 await tick(20);
 check('demo · 体检渲染', viewText().includes('没有需要处理的项') || viewText().includes('可以留意'));
 

@@ -7,19 +7,25 @@ import { el, icon, btn, iconBtn, spinner, errorBox, toast } from './ui.js';
 import * as theme from './theme.js';
 
 import * as home from './pages/home.js';
+import * as features from './pages/features.js';
+import * as logs from './pages/logs.js';
+import * as settings from './pages/settings.js';
 import * as targets from './pages/targets.js';
 import * as identity from './pages/identity.js';
 import * as evidence from './pages/evidence.js';
-import * as more from './pages/more.js';
+import * as doctor from './pages/doctor.js';
 
-/* 底栏只放四页：首页 / 名单 / 证据 / 更多。身份页仍然可路由（更多 → 身份），
- * 只是不占一个底栏格子——底栏五个以上就开始挤了。 */
+/* 底栏四项：主页 / 功能 / 日志 / 设置。
+ * 名单、keybox、身份、体检是「功能」下的二级页，仍然可路由（nav: false），只是不占底栏格子。 */
 const TABS = [
-  { id: 'home', label: '首页', icon: 'home', page: home, nav: true },
-  { id: 'targets', label: '名单', icon: 'list', page: targets, nav: true },
+  { id: 'home', label: '主页', icon: 'home', page: home, nav: true },
+  { id: 'features', label: '功能', icon: 'apps', page: features, nav: true },
+  { id: 'logs', label: '日志', icon: 'logs', page: logs, nav: true },
+  { id: 'settings', label: '设置', icon: 'settings', page: settings, nav: true },
+  { id: 'targets', label: '名单', icon: 'list', page: targets, nav: false },
   { id: 'identity', label: '身份', icon: 'identity', page: identity, nav: false },
-  { id: 'evidence', label: '证据', icon: 'shield', page: evidence, nav: true },
-  { id: 'more', label: '更多', icon: 'more', page: more, nav: true },
+  { id: 'evidence', label: '证据', icon: 'shield', page: evidence, nav: false },
+  { id: 'doctor', label: '体检', icon: 'check', page: doctor, nav: false },
 ];
 
 const TAB_BY_ID = Object.fromEntries(TABS.map((t) => [t.id, t]));
@@ -208,8 +214,6 @@ function setBanner(text, tone) {
   b.appendChild(el('span', null, text));
 }
 
-const SUB_TITLE = { doctor: '体检', logs: '日志', settings: '设置', about: '关于' };
-
 /* ---------- 渲染 ---------- */
 
 async function apply(next, force) {
@@ -218,8 +222,7 @@ async function apply(next, force) {
   const tab = TAB_BY_ID[next.tab];
   setActiveTab(next.tab);
 
-  const title = next.sub ? SUB_TITLE[next.sub] || tab.label : tab.label;
-  if (shell.barTitle) shell.barTitle.textContent = title;
+  if (shell.barTitle) shell.barTitle.textContent = tab.label;
 
   if (same && !force) return;
 
@@ -256,7 +259,7 @@ function route(force) {
   return apply(parseHash(), force);
 }
 
-/** 供自检/预览直接渲染某一页（'home' / 'more/doctor'）。 */
+/** 供自检/预览直接渲染某一页（'home' / 'doctor'）。 */
 export async function show(path) {
   if (!loaded) await boot();
   await apply(splitPath(path), true);
