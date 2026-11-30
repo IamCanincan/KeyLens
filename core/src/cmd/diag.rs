@@ -15,7 +15,6 @@ use crate::error::{Error, Result};
 use crate::json::J;
 use crate::paths::Paths;
 use crate::props;
-use crate::sha256;
 use crate::state;
 
 struct Row {
@@ -42,7 +41,6 @@ pub fn run(name: &str, args: &Args, paths: &Paths) -> Result<J> {
         "log" => log_cmd(args, paths),
         "clear-log" => clear_log(paths),
         "doctor" => doctor(paths),
-        "compat" => compat(paths),
         "auth-token" => auth_token(paths, args),
         "boot-source" => boot_source_cmd(paths, args),
         other => unreachable!("diag::run {other}"),
@@ -633,158 +631,7 @@ fn doctor(paths: &Paths) -> Result<J> {
     Ok(d)
 }
 
-/// compat：换一台设备 / 换一个 ROM 时先跑它。
-///
-/// 模块只在 XQ-DQ72 + Android 17 上完整验证过；这里把「哪些环境假设被验证过」
-/// 逐条量出来，让新机器上的失败能定位到具体一层，而不是笼统的「三绿没了」。
-fn compat(paths: &Paths) -> Result<J> {
-    let mut rows: Vec<Row> = Vec::with_capacity(9);
-
-    // 1 架构：只有 arm64-v8a 的 zygisk 与 hook 模板（与 NeoZygisk 同取舍）。
-    let abi = crate::sys::getprop_any("ro.product.cpu.abilist")
-        .or_else(|| crate::sys::getprop_any("ro.product.cpu.abi"))
-        .unwrap_or_default();
-    if abi.contains("arm64-v8a") {
-        rows.push(Row::ok("架构", format!("{abi} · 有 arm64-v8a")));
-    } else {
-        rows.push(Row::bad(
-            "架构",
-            if abi.is_empty() { "读不到 CPU 架构".to_string() } else { format!("{abi} · 没有 arm64-v8a") },
-            "模块只支持 64 位 arm64（32 位已决定不做）",
-        ));
-    }
-
-    // 2 系统版本：注入用 AIDL keystore2 + KeyMint HAL，Android 12 起才稳定。
-    let sdk = crate::sys::getprop_any("ro.build.version.sdk")
-        .and_then(|v| v.trim().parse::<i64>().ok())
-        .unwrap_or(0);
-    if sdk >= 31 {
-        rows.push(Row::ok("系统版本", format!("SDK {sdk}")));
-    } else if sdk > 0 {
-        rows.push(Row::warn(
-            "系统版本",
-            format!("SDK {sdk}（低于 31）"),
-            "Android 12 以下没有稳定的 AIDL keystore2 + KeyMint HAL v5，未验证",
-        ));
-    } else {
-        rows.push(Row::bad("系统版本", "读不到 ro.build.version.sdk", "重刷或检查 build.prop"));
-    }
-
-    // 3 keystore2 进程与注入（旧 ROM 用的是 keystore + keymaster，本模块不覆盖）。
-    match keystore2_probe() {
-        Some((pid, true)) => {
-            rows.push(Row::ok("keystore2", format!("pid {pid} · 已注入")));
-        }
-        Some((pid, false)) => {
-            rows.push(Row::warn(
-                "keystore2",
-                format!("pid {pid} · 未注入"),
-                "等 boot late / 管家重注入；一直不注入看 keylens.log",
-            ));
-        }
-        None => rows.push(Row::bad(
-            "keystore2",
-            "进程不在",
-            "这个 ROM 不是 AIDL keystore2（Android 11+ 默认），本模块不支持旧 keystore",
-        )),
-    }
-
-    // 4 HAL 版本门禁：hook 跑在 keystore2 里，只能靠状态文件带出来。
-    let hook = crate::state::read_kv(&paths.file("hook_state"));
-    let hal = hook.get("hal_version").cloned().unwrap_or_default();
-    let supported = hook.get("supported").map(|s| s == "1").unwrap_or(true);
-    if hal.is_empty() {
-        rows.push(Row::warn("KeyMint HAL", "状态文件里没有版本号", "重启一次让 hook 重新写状态"));
-    } else if supported {
-        rows.push(Row::ok("KeyMint HAL", format!("v{hal} · 门禁通过")));
-    } else {
-        rows.push(Row::bad(
-            "KeyMint HAL",
-            format!("v{hal} · 门禁拒绝"),
-            "这版模块按 HAL v5 的接口出证；换 ROM 后先确认 vendor 的 keymint 版本",
-        ));
-    }
-
-    // 5 SELinux：permissive 能跑，但反检测那层（私有目录 / 标签）意义会打折。
-    match crate::sys::selinux_enforcing() {
-        Some(true) => rows.push(Row::ok("SELinux", "enforcing")),
-        Some(false) => rows.push(Row::warn(
-            "SELinux",
-            "permissive",
-            "能跑，但「目录 0700 + 不写专属属性」这层掩护在 permissive ROM 上意义有限",
-        )),
-        None => rows.push(Row::warn("SELinux", "读不到状态", "检查 /sys/fs/selinux/enforce")),
-    }
-
-    // 6 身份层载体：zygisk 只有 arm64-v8a 这份。
-    let zy = paths.moddir.join("zygisk/arm64-v8a.so");
-    match fs::metadata(&zy) {
-        Ok(m) if m.len() > 0 => rows.push(Row::ok("身份层文件", format!("zygisk/arm64-v8a.so {} 字节", m.len()))),
-        _ => rows.push(Row::bad(
-            "身份层文件",
-            "zygisk/arm64-v8a.so 缺失",
-            "重装模块；身份层（spoofBuild / spoofSignature）靠它",
-        )),
-    }
-
-    // 7 当前 keybox：链必须是 Google 根，否则 STRONG 一定不过（换机时最容易踩）。
-    match crate::keybox::active_name_public(paths) {
-        Some(name) => match fs::read(paths.file("pool_dir").join(&name)) {
-            Ok(bytes) => {
-                let chain = crate::x509::analyze_xml(&String::from_utf8_lossy(&bytes));
-                if chain.google_root {
-                    rows.push(Row::ok("keybox", format!("{name} · {} 张 · Google 根", chain.certs)));
-                } else {
-                    rows.push(Row::bad(
-                        "keybox",
-                        format!("{name} · 根是 {}", if chain.root_cn.is_empty() { "未知" } else { &chain.root_cn }),
-                        "导入一份 Google Key Attestation CA 链的 keybox",
-                    ));
-                }
-            }
-            Err(_) => rows.push(Row::bad("keybox", format!("{name} 读不出来"), "重装或重新导入")),
-        },
-        None => rows.push(Row::bad(
-            "keybox",
-            "没有生效的 keybox",
-            "keybox-save 或 keybox-fetch 放一份",
-        )),
-    }
-
-    // 8 身份一致性：伪装机型与真机不同是设计，不是错误；只提示「虚拟出的机型」。
-    let ident = crate::identity::fields(paths);
-    let model = ident.iter().find(|(k, _)| k == "MODEL").map(|(_, v)| v.clone()).unwrap_or_default();
-    let real = real_manufacturer();
-    rows.push(Row::ok(
-        "身份",
-        format!("伪装 {model} · 真机 {real}"),
-    ));
-
-    let bad_n = rows.iter().filter(|r| r.status == "bad").count();
-    let warn_n = rows.iter().filter(|r| r.status == "warn").count();
-    let mut d = J::obj();
-    d.uint("checks", rows.len() as u64)
-        .uint("bad", bad_n as u64)
-        .uint("warn", warn_n as u64)
-        .boolean("ready", bad_n == 0)
-        .str(
-            "note",
-            "只在 XQ-DQ72 / Android 17 上完整验证过；换机后重点看架构、keystore2 注入、KeyMint HAL 三项",
-        );
-    d.arr_with("rows", |arr| {
-        for r in &rows {
-            let mut o = J::obj();
-            o.str("name", r.name)
-                .str("status", r.status)
-                .str("detail", &r.detail)
-                .str("hint", r.hint);
-            arr.push_raw(&o.finish());
-        }
-    });
-    Ok(d)
-}
-
-/// keystore2 的 pid 与「注入库是否已映射进来」。doctor 与 compat 都要问这一句，
+/// keystore2 的 pid 与「注入库是否已映射进来」。
 /// 以前各写一遍（一个读 /proc/maps，一个走 sys::process_mapped），现在只留一份。
 fn keystore2_probe() -> Option<(i32, bool)> {
     let pid = crate::sys::find_process("keystore2")?;
@@ -864,30 +711,6 @@ fn days_in_month(y: i64, m: i64) -> i64 {
         }
         _ => 0,
     }
-}
-
-/// 供 attest 命令复用：verify boot 的期望值。
-/// 优先级：boot.cache 里用户显式配置的 > keybox 叶证书的 attestation 扩展 > seed 派生。
-pub fn boot_values(paths: &Paths) -> (String, String) {
-    let cache = crate::state::read_kv(&paths.file("boot_cache"));
-    let explicit_key = cache.get("bootkey").cloned().filter(|s| !s.is_empty());
-    let explicit_hash = cache.get("boothash").cloned().filter(|s| !s.is_empty());
-    if let (Some(k), Some(h)) = (explicit_key.clone(), explicit_hash.clone()) {
-        return (k, h);
-    }
-    let rot = crate::rot::load(paths);
-    let seed = fs::read(paths.file("seed")).unwrap_or_default();
-    let key = explicit_key.unwrap_or_else(|| {
-        rot.as_ref()
-            .map(|r| r.vb_key.clone())
-            .unwrap_or_else(|| sha256::derive_hex(&seed, "bootkey"))
-    });
-    let hash = explicit_hash.unwrap_or_else(|| {
-        rot.as_ref()
-            .map(|r| r.vb_hash.clone())
-            .unwrap_or_else(|| sha256::derive_hex(&seed, "boothash"))
-    });
-    (key, hash)
 }
 
 /// 当前 ROT 的来源：`cache`（boot.cache 显式配置）/ `system`（本机真实 vbmeta）/

@@ -21,9 +21,9 @@ const MODDIR = (() => {
 export const API_EXPECTED = 5;
 
 const WRITE_TIMEOUT = 60000;
-const SLOW_WRITE = { 'keybox-save': 90000, 'keybox-use': 90000, 'identity-refresh': 90000, 'update-fetch': 180000, 'update-install': 180000 };
+const SLOW_WRITE = { 'keybox-save': 90000, 'keybox-use': 90000, 'identity-refresh': 90000 };
 
-const SLOW_READ = { doctor: 30000, compat: 30000, audit: 30000, 'keybox-verify': 30000, 'keybox-revoke-check': 60000 };
+const SLOW_READ = { doctor: 30000, 'keybox-verify': 30000, 'keybox-revoke-check': 60000 };
 
 /* ---------- 传输 ---------- */
 
@@ -221,7 +221,7 @@ export function invalidate(...cmds) {
 /* ---------- 调用 ---------- */
 
 /**
- * call('status') / call('target-meta', { pkg: 'com.google.android.gms' })
+ * call('status') / call('identity', {})
  * 返回 { ok, data, error, code, raw }。
  */
 export async function call(cmd, args = {}, opts = {}) {

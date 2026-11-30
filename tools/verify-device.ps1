@@ -64,8 +64,8 @@ CheckFile "$MOD/sepolicy.rule" '-rw-r--r--'
 $c = CoreJson 'contract'
 if ($c -and $c.ok -and [int]$c.data.api -eq 5) {
   $n = @($c.data.commands).Count
-  if ($n -ge 36) { Report 'contract.api' 'PASS' ("api=5 commands=$n") }
-  else { Report 'contract.api' 'FAIL' ("commands=$n < 36") }
+  if ($n -ge 31) { Report 'contract.api' 'PASS' ("api=5 commands=$n") }
+  else { Report 'contract.api' 'FAIL' ("commands=$n < 31") }
 } else { Report 'contract.api' 'FAIL' 'contract did not return ok/api=5' }
 
 $s = CoreJson 'status'
@@ -109,9 +109,6 @@ if ($kv -and $kv.ok) {
   else { Report 'keybox.verify' 'FAIL' ("certs=" + $kv.data.certs + " google_root=" + $kv.data.google_root) }
 } else { Report 'keybox.verify' 'FAIL' 'keybox-verify did not return ok' }
 
-$log = CoreJson 'attest-log'
-if ($log -and $log.ok -and [int]$log.data.count -gt 0) { Report 'attest.log' 'PASS' ([string]$log.data.count + ' entries') } else { Report 'attest.log' 'WARN' 'no attest entries yet' }
-
 $self = Sh ("$MOD/bin/keylens-km-selftest /data/misc/keystore/.kl-keybox.xml")
 if ($self -like '*selftest=ok*' -and $self -like '*google_root=yes*' -and $self -like '*chain_linked=yes*') {
   Report 'attest.selftest' 'PASS' 'chain to Google root, ids echo ok'
@@ -125,11 +122,6 @@ if ($shim -like '*"ok":true*') { Report 'shim.status' 'PASS' 'ok' } else { Repor
 $rc = Sh ("$MOD/bin/keylens-core bogus-command >/dev/null 2>&1; echo `$?")
 if ($rc -eq '3') { Report 'exit.unknown' 'PASS' '3' } else { Report 'exit.unknown' 'FAIL' ("rc=" + $rc) }
 
-$audit = CoreJson 'audit'
-if ($audit -and $audit.ok -and $audit.data.ok) { Report 'audit.hidden' 'PASS' ('checked=' + [string]$audit.data.checked) }
-elseif ($audit -and $audit.ok) { Report 'audit.hidden' 'FAIL' ('issues=' + [string]$audit.data.issues.Count) }
-else { Report 'audit.hidden' 'WARN' 'audit command unavailable' }
-
 # 三绿就绪（模块自己看得见的前置条件）：链到 Google 根 + 未过期 + TA 接管 + 名单含 GMS。
 $pi = CoreJson 'pi'
 if ($pi -and $pi.ok) {
@@ -139,29 +131,6 @@ if ($pi -and $pi.ok) {
         Report 'pi.ready' 'FAIL' (([string[]]$pi.data.blockers) -join '; ')
     }
 } else { Report 'pi.ready' 'WARN' 'pi command unavailable' }
-
-# RKP 现状：只为留证「平台有 RKP 但拦截层不碰它」。没有 RKP 的设备记 WARN，不算失败。
-$rkp = CoreJson 'rkp'
-if ($rkp -and $rkp.ok) {
-    if ($rkp.data.present) { Report 'rkp.present' 'PASS' ('version=' + [string]$rkp.data.version + ' intercepted=' + [string]$rkp.data.intercepted) }
-    else { Report 'rkp.present' 'WARN' 'no RKP instance on this device' }
-} else { Report 'rkp.present' 'WARN' 'rkp command unavailable' }
-
-# Backup roundtrip: snapshot the live state, inject a fake target, restore, and
-# require the file to come back byte-identical. This exercises the one path that
-# can silently eat a user's target list.
-$before = Sh 'sort /data/adb/keylens/targets | md5sum'
-Sh ("$MOD/bin/keylens-core backup-create name=verify-tmp") | Out-Null
-Sh 'echo com.example.backup.check >> /data/adb/keylens/targets' | Out-Null
-$injected = Sh 'grep -c backup.check /data/adb/keylens/targets'
-Sh ("$MOD/bin/keylens-core backup-restore name=verify-tmp") | Out-Null
-$after = Sh 'sort /data/adb/keylens/targets | md5sum'
-Sh ("$MOD/bin/keylens-core backup-delete name=verify-tmp") | Out-Null
-if ($before -and $before -eq $after -and [int]$injected -ge 1) {
-    Report 'backup.roundtrip' 'PASS' 'targets restored byte-identical'
-} else {
-    Report 'backup.roundtrip' 'FAIL' ("before=$before after=$after injected=$injected")
-}
 
 function RunDeviceScript([string]$name, [string]$marker, [string]$detail) {
   $p = Join-Path $PSScriptRoot $name
@@ -179,10 +148,6 @@ function RunDeviceScript([string]$name, [string]$marker, [string]$detail) {
 # or a keystore that never comes back.
 RunDeviceScript 'check-robust.sh' 'robust OK' '18 hostile inputs, no panic'
 
-# Update channel: file:// channel with a newer version must download, an older
-# one must not, all inside a scratch KEYLENS_MODDIR/HOME.
-RunDeviceScript 'check-update-channel.sh' 'update channel OK' 'newer downloads, older is a no-op'
-
 # keybox import: curl path, cleanup of the temporary download, and argument
 # validation. The sandbox has no hook, so a successful download still has to fail
 # cleanly at the "hook accepts it" step.
@@ -190,34 +155,6 @@ RunDeviceScript 'check-keybox-import.sh' 'keybox import OK' 'failure paths clean
 
 if (-not $Quiet) {
   Write-Host ''
-  # 32: per-app identity profile roundtrip (save -> launch -> log -> delete).
-$profPkg = 'com.android.settings'
-$profOk = $false
-$profDetail = ''
-try {
-  Sh 'logcat -c' | Out-Null
-  $saved = CoreJson ("profile-save pkg=" + $profPkg + " MODEL=KlCheck")
-  if ($saved -and $saved.ok -and $saved.data.saved) {
-    Sh ("am force-stop " + $profPkg) | Out-Null
-    Sh ("am start -n " + $profPkg + "/.Settings") | Out-Null
-    Start-Sleep -Seconds 4
-    $logs = Sh 'logcat -d -s KeyLensIdentity'
-    if ($logs -match 'scope hit com\.android\.settings .*profile=1') {
-      $profOk = $true
-      $profDetail = 'profile applied to ' + $profPkg
-    } else {
-      $profDetail = 'no profile=1 log for ' + $profPkg
-    }
-  } else {
-    $profDetail = 'profile-save did not report saved'
-  }
-} catch {
-  $profDetail = $_.Exception.Message
-} finally {
-  Core ("profile-delete pkg=" + $profPkg) | Out-Null
-}
-if ($profOk) { Report 'profile.roundtrip' 'PASS' $profDetail } else { Report 'profile.roundtrip' 'FAIL' $profDetail }
-
 Write-Host ("total={0} fail={1} warn={2}" -f $script:total, $script:fail, $script:warn)
 }
 if ($script:fail -gt 0) { exit 1 }

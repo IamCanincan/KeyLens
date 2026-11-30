@@ -162,19 +162,6 @@ pub fn read_prop_file(path: &str, key: &str) -> Option<String> {
     None
 }
 
-pub fn selinux_enforcing() -> Option<bool> {
-    fs::read_to_string("/sys/fs/selinux/enforce")
-        .ok()
-        .map(|s| s.trim() == "1")
-}
-
-pub fn kernel_version() -> Option<String> {
-    let text = fs::read_to_string("/proc/version").ok()?;
-    let mut it = text.split_whitespace();
-    let _ = it.next()?;
-    it.next().map(|s| s.to_string())
-}
-
 /// /proc/self/status 里的有效 uid。
 pub fn self_uid() -> Option<u32> {
     let text = fs::read_to_string("/proc/self/status").ok()?;

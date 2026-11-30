@@ -1,21 +1,13 @@
 //! 命令分发与参数解析。命令名与元数据在 `registry`，实现按组拆在子模块里。
 
-pub mod attest;
-pub mod audit;
-pub mod backups;
 pub mod contract;
 pub mod diag;
-pub mod env;
 pub mod identity;
 pub mod keybox;
-pub mod profile;
-pub mod store;
 pub mod props;
-pub mod rkp;
 pub mod settings;
 pub mod status;
 pub mod targets;
-pub mod update;
 
 use std::collections::BTreeMap;
 
@@ -122,18 +114,17 @@ pub fn dispatch(name: &str, mut args: Args, paths: &Paths) -> Result<J> {
     match name {
         "contract" => contract::run(),
         "status" => status::run(paths),
-        "env" => env::run(paths),
         "targets" | "apps" | "restore-apps" | "remove-apps" => {
             targets::run(name, args, paths)
         }
         "identity" | "identity-save" | "identity-scope" | "identity-refresh" => {
             identity::run(name, args, paths)
         }
-        n if n.starts_with("profile-") => profile::run(name, args, paths),
         "props" => props::run(name, args, paths),
         n if n.starts_with("keybox-") => keybox::run(name, args, paths),
-        "log" | "clear-log" | "doctor" | "compat" | "auth-token" | "boot-source" => diag::run(name, args, paths),
-        "store-check" => crate::cmd::store::run(paths),
+        "log" | "clear-log" | "doctor" | "auth-token" | "boot-source" => {
+            diag::run(name, args, paths)
+        }
         "pi" => crate::pi::run(paths),
         "keys" => {
             if args.flag("all") {
@@ -159,12 +150,7 @@ pub fn dispatch(name: &str, mut args: Args, paths: &Paths) -> Result<J> {
                 args.flag("restore"),
             )
         }
-        "rkp" => rkp::run(paths),
-        "audit" => audit::run(paths, args),
-        "attest-log" | "boot-hash" => attest::run(name, args, paths),
-        n if n == "backups" || n.starts_with("backup-") => backups::run(name, args, paths),
         "autosync" => settings::run(name, args, paths),
-        "update-fetch" | "update-install" => update::run(name, args, paths),
         other => match registry::find(other) {
             // 已登记但还没迁移：返回 3，壳据此回落到 legacy 实现。
             Some(_) => Err(Error::NotImplemented(format!("{other} 尚未迁移到 v5 核心"))),

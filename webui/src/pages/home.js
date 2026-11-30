@@ -1,7 +1,7 @@
 /* 首页：一眼看清「注入、名单、keybox、证词、体检」四件事。 */
 
 import { load, write } from '../api.js';
-import { el, card, section, row, stat, chip, btn, icon, toast, fmtDays, disclosure } from '../ui.js';
+import { el, card, section, row, stat, chip, btn, icon, toast, fmtDays } from '../ui.js';
 
 function stateOf(status) {
   const ks = (status && status.keystore) || {};
@@ -162,29 +162,6 @@ function quickActions(ctx) {
       ctx.refresh();
     },
   }));
-  wrap.appendChild(btn('检查更新', {
-    icon: 'update',
-    variant: 'tonal',
-    onClick: async () => {
-      const r = await load('update-fetch', {}, { noCache: true });
-      if (r.error) toast('检查失败：' + r.error, 'bad');
-      else toast(r.data.available ? '有新版本 ' + r.data.version : '已是最新（' + (r.data.version || '未知') + '）', r.data.available ? 'ok' : 'info');
-    },
-  }));
-  wrap.appendChild(btn('兼容自检', {
-    icon: 'shield',
-    variant: 'tonal',
-    onClick: async () => {
-      const r = await load('compat', {}, { noCache: true });
-      if (r.error) return toast('自检失败：' + r.error, 'bad');
-      const d = r.data;
-      const badRows = (d.rows || []).filter((x) => x.status === 'bad');
-      const warnRows = (d.rows || []).filter((x) => x.status === 'warn');
-      if (badRows.length) toast('这台机器有 ' + badRows.length + ' 项不适合：' + badRows[0].name + ' — ' + badRows[0].detail, 'bad');
-      else if (warnRows.length) toast('能跑，但 ' + warnRows.length + ' 项要注意：' + warnRows[0].name + ' — ' + warnRows[0].detail, 'warn');
-      else toast('兼容自检通过：' + d.checks + ' 项全部适合这台机器（' + (d.note || '') + '）', 'ok');
-    },
-  }));
   return wrap;
 }
 
@@ -207,10 +184,9 @@ function problems(status, doctor) {
 }
 
 export async function render(ctx) {
-  const [st, dr, boot, pi] = await Promise.all([
+  const [st, dr, pi] = await Promise.all([
     load('status', {}, { noCache: true }),
     load('doctor'),
-    load('boot-hash'),
     load('pi'),
   ]);
   if (!st.data) {
@@ -226,15 +202,6 @@ export async function render(ctx) {
   page.appendChild(section('关键指标', metrics(status, doctor)));
   page.appendChild(section('三绿就绪', readyCard(pi.data, ctx)));
 
-  if (boot.data) {
-    /* 启动度量是「出问题时才看」的信息，收进折叠，首屏不占地方。 */
-    page.appendChild(disclosure('启动度量来源', () => {
-      const bh = card('kl-card-pad');
-      bh.appendChild(row('来源', boot.data.source === 'cache' ? '显式配置' : boot.data.source === 'keybox' ? 'keybox 叶证书' : '安装种子'));
-      bh.appendChild(row('当前摘要', String(boot.data.current || '').slice(0, 24) + '…', { mono: true }));
-      return bh;
-    }, { hint: boot.data.source === 'cache' ? '显式配置' : boot.data.source === 'keybox' ? 'keybox 叶证书' : '安装种子' }));
-  }
 
   page.appendChild(section('快捷操作', quickActions(ctx)));
 

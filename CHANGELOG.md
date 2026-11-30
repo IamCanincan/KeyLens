@@ -2,6 +2,27 @@
 
 ---
 
+#### 2026-11-30 命令面第二轮收口 47 → 31：按参照方案删掉诊断与便利功能
+
+对齐 [AlwaysStrong](https://gitlab.com/Evokerr/AlwaysStrong)（一个 Action 按钮 + 一页 Advanced）
+与 [OhMyKeymint](https://github.com/ITxiao6666/OhMyKeymint)（两个 TOML + 替换 keybox.xml）的
+用户面：两个参照都没有备份、应用内更新器、兼容自检、环境审计、RKP 现状、商店诊断页、
+按应用身份 profile，这些都不影响「能不能出证」，删掉 16 条命令：
+
+- **诊断类**：`env`（关于页只要一半字段，`status` 够）、`compat`（3–4 项与 `doctor` 同源，
+  换机判断并入 `tools/verify-device.ps1`）、`store-check`（`spoofSignature` 做好后只剩
+  「这台机器要不要开」的一次性判断）、`rkp`（本模块从不拦截 RKP）、`audit`（痕迹自查并入
+  `verify-device.ps1`）、`attest-log` 与 `boot-hash`（排障看运行日志）。
+- **便利类**：`backups` / `backup-create` / `backup-restore` / `backup-delete`（手动 `adb pull`）、
+  `update-fetch` / `update-install`（交给 root 管理器刷包）、`profile-list` / `profile-save` /
+  `profile-delete`（按应用覆盖身份；**按应用 keybox 的 `keybox-bind` 保留**）。
+- 保留 31 条：状态与契约、名单、身份（含 `props`）、keybox 13 条、`auth-token`/`boot-source`
+  两个策略开关、`keys`（换箱后重签旧链）。理由表与代价写在 `docs/v5/HANDOFF.md` §24。
+- 界面同步收口：「更多」页只剩 身份 / 体检 / 日志 / 设置 / 关于；身份页去掉「按应用的身份」；
+  证据页直接铺「按应用 keybox」、去掉出证记录与启动度量；首页去掉「检查更新」「兼容自检」。
+- `cargo test` 81 项（命令数断言 47 → 31）、`ui-render` 40 项、`webui-boot-check` 3 种通道形态、
+  `doc-check` 162 处、真机 `contract` 31 条、`verify-device.ps1` 26 项 fail=0。
+
 #### 2026-11-30 命令收口 51 → 47：删掉四个没人走到的入口
 
 - **`icons`**：`core/src/cmd/targets.rs` 里一直是 `=> Ok(J::obj())` 的空壳（界面从 v3 起就自己
@@ -440,7 +461,7 @@
 * **三绿就绪自检（`pi`）**：不打开 Play 就能判断「现在能不能出三绿」——生效 keybox 的链是否到
   Google 根、叶证书还剩几天、是否命中吊销名单、软件 TA 是否已接管、名单里有没有 GMS/Vending、
   池里有没有更晚的 Google 根接替。结果是一行 JSON（`ready` / `blockers[]` / `notes[]` / `summary`），
-  `verify-device.ps1` 把它作为第 25 项硬断言，WebUI 首页新增「三绿就绪」卡片与一键复检；
+  `verify-device.ps1` 把它作为第 26 项硬断言，WebUI 首页新增「三绿就绪」卡片与一键复检；
   体检也从 21 项扩到 22 项，把「三绿就绪」直接列为一行。`notes` 里还会提醒吊销名单是否
   超过 24 小时没更新（断网设备的常见盲区）。
 * **日志收敛**：运行日志与出证审计都只保留尾部（超过 512 KB 截到最近 128 KB，按整行切），

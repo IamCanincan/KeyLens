@@ -26,7 +26,7 @@ printf '\377\376\001\002' > "$KEYLENS_HOME/log"
 printf '\377\376' > "$KEYLENS_KS/.kl-attest.log"
 awk 'BEGIN { s = ""; for (i = 0; i < 4096; i++) s = s "A"; print s }' > "$KEYLENS_HOME/keyboxes/aaaaaaaaaaaaaaaa.xml"
 
-CMDS="status doctor pi rkp keybox-pool keybox-verify audit env contract targets targets-selftest props identity attest-log boot-hash backups log"
+CMDS="status doctor pi keybox-pool keybox-verify auth-token boot-source contract targets targets-selftest props identity log"
 
 fail=0
 n=0

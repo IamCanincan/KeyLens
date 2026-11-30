@@ -59,8 +59,9 @@ docs/v5/     ARCH.md（决策与现状）、PI-DEBUG.md（三绿根因）、DUCK
 - **命令契约**：`keylens-core <命令> k=v …`，输出单个 JSON：
   成功 `{"ok":true,"api":5,"version":"5.0.0","data":{…}}`；
   失败 `{"ok":false,…,"error":{"code":"E_…","message":"…"}}`。
-  退出码 0 成功 / 1 运行时 / 2 参数 / 3 未知或未实现。共 **47 条命令**，注册表在
-  `core/src/registry.rs`（`contract` 命令输出全表，界面按它做契约对拍）。
+  退出码 0 成功 / 1 运行时 / 2 参数 / 3 未知或未实现。共 **31 条命令**，注册表在
+  `core/src/registry.rs`（`contract` 命令输出全表，界面按它做契约对拍）。2026-11-30
+  按 AlwaysStrong / OMK 的功能面对齐收口了一次，删掉 16 条诊断与便利命令（见 §24）。
 - **开机**：`post-fs-data.sh` → `core boot early`（种子、属性）；`service.sh` 等
   `sys.boot_completed` → `core boot late`（HAL/IDENT/选箱/名单/同步库/注入），再起
   `keylens-watch` 与六小时一轮的管家（prune 过期池项、吊销检查、重跑 boot late）。
@@ -78,8 +79,9 @@ docs/v5/     ARCH.md（决策与现状）、PI-DEBUG.md（三绿根因）、DUCK
 - **keybox**：池 `keyboxes/`，`selected` 记选中；选箱优先级 = Google 根 > 选中 > 到期最远；
   过期项 6 小时一轮挪进 `keyboxes/expired/`；命中吊销名单（`attestation/status`，缓存 12h）
   的挪进 `keyboxes/revoked/`；换箱后自动重启 GMS/Vending 让它们重建链。
-- **反检测**：模块目录 0700、文件 0600（`state::ensure_dir_private`）；`audit` 命令自查
-  `/data/adb` 与 keystore 目录；库注入后 unlink；不写任何 keylens 专属系统属性。
+- **反检测**：模块目录 0700、文件 0600（`state::ensure_dir_private`）；库注入后 unlink；
+  不写任何 keylens 专属系统属性。原来逐项自查的 `audit` 命令已在 §24 的收口里删除，同类断言
+  （权限位、属性泄漏、注入库越界）现在由 `tools/verify-device.ps1` 在构建验收里跑。
 - **身份自动更新**：`identity-refresh` 从 `IDENTITY_REFRESH_URL` 拉指纹清单（PIF 风格 JSON
   或 `KEY=VALUE` 清单），按「补丁最新 → 同设备 → 字典序」挑一条，只写
   `FINGERPRINT / MANUFACTURER / MODEL / SECURITY_PATCH / OS_VERSION / OS_PATCH /
@@ -116,7 +118,7 @@ node tools/pi-play.mjs --wait 40                                             # �
 | `tools/build.sh` | 唯一构建入口（core 单测 → 原生 → 界面 → 组装 → ZIP → 自检） |
 | `tools/build-native.sh` | 原生层按需编译 |
 | `tools/install-device.ps1` / `.sh` | 热更新装机（推文件 → 重启管家 → 重启 keystore2） |
-| `tools/verify-device.ps1` | 31 项真机验收（注入、库、契约、体检、keybox、pi、hook、rkp、审计、备份回环、健壮性、更新渠道、keybox 导入） |
+| `tools/verify-device.ps1` | 26 项真机验收（注入、库、契约、体检、keybox、pi、hook 门禁、健壮性、keybox 导入） |
 | `tools/pi-play.mjs` | 走 Play 商店 → 头像 → 设置 → 常规 → 开发者选项 → 检查完整性，读 Labels |
 | `tools/three-green.ps1` | 备选入口（侧载 SPIC）；SPIC 恒 `UNEVALUATED`，**不能当证据** |
 | `tools/check-robust.sh` | 18 项坏输入健壮性自检（构建里跑） |
@@ -342,7 +344,8 @@ PIF 的 spoofProvider 不是「在 PackageManager 里伪造 provider 包存在�
 这与 KeyLens 的路线直接冲突：本模块靠真 keybox 签完整链过 STRONG，把链藏起来等于自己
 拆掉自己的证明。另外真机（原版商店、三绿）上 `store-check` 的
 `integrity_provider_seen=false`，GMS 里根本没有名字带 integrity 的 provider，
-「provider 被删」不是可检测的真实差异项——`core/src/cmd/store.rs` 里那几项只是启发式
+「provider 被删」不是可检测的真实差异项——原来 `store-check` 里那几项只是启发式
+（该命令已在 §24 的 47 → 31 收口里删除，不再对外暴露）
 诊断。故不实现 PIF 式 spoofProvider；`docs/OMK-PIF-GAP.md` 的缺口记录保留，标注为
 「按设计不做，理由见 HANDOFF §11.2」。
 
@@ -494,6 +497,9 @@ keybox-fetch（只放坏 XML）→ {"imported":false,"rejected":["http://127.0.0
 ## 14. 兼容自检与「吊销就换箱」（2026-11-30）
 
 ### 14.1 compat：换设备 / 换 ROM 前先跑
+
+> **2026-11-30 注**：compat 命令已在 §24 的 47 → 31 收口里删除，这一节保留作为设计记录；
+> 现在换机先跑 doctor 与 	ools/verify-device.ps1。
 
 模块只在 **XQ-DQ72 + Android 17** 上完整验证过。`compat` 把「哪些环境假设被验证过」逐条量出来，
 让新机器上的失败能定位到具体一层，而不是笼统的「三绿没了」：
@@ -774,6 +780,9 @@ isolated 进程的宿主反查也补了副用户路径：先 `stat("/data/user/<
 再回落 `/data/data/<包名>`（`native/keymint_local.cpp` 的 `IsolatedHostUid(pid, caller, host)`）。
 
 ### 18.3 反检测面审计（`audit` 扩展）
+
+> **2026-11-30 注**：`audit` 命令已在 §24 的收口里删除；这些断言现在由
+> `tools/verify-device.ps1` 在构建验收里跑（模块目录权限、keystore `.kl-*` 权限、注入库越界）。
 
 `audit` 原来只查「模块/keystore 目录里有没有 group/other 可读的文件」和「属性里有没有
 keylens 字样」。本轮补两项：
@@ -1121,4 +1130,43 @@ HAL 版本与门禁、keybox 剩余天数、名单条数，全部来自 `status`
   是不是被重签过」的入口，删了换机时就没法判断要不要开 `spoofSignature`；
 - `boot-source` / `auth-token`：两个策略开关，`strict`/`keybox` 是默认且安全的一档，另一档
   是逃生口；删逃生口比删诊断更危险。
+
+## 24 命令面第二轮收口：47 → 31（2026-11-30）
+
+§23 删的是「界面上没有入口」的命令。这一轮按用户给的两个参照重新划了一遍**功能面**：
+
+- [AlwaysStrong](https://gitlab.com/Evokerr/AlwaysStrong)：用户可见的只有一个 Action 按钮
+  加一页 Advanced（导入指纹、翻转 PIF 开关、加自定义目标、换 keybox、Reset），剩下的
+  每小时自动刷新；
+- [OhMyKeymint](https://github.com/ITxiao6666/OhMyKeymint)：恢复的是 AOSP Keystore/KeyMint
+  本身，配置是两个 TOML 加替换 `keybox.xml`，没有备份、没有应用内更新器、没有体检页。
+
+两者都**没有**：备份与回滚、应用内更新器、兼容自检、环境审计、RKP 现状、商店诊断页、
+按应用身份 profile。这些不是「出证必需」，是排障与便利；保留它们只会在换机/出问题时
+多出几条要维护的路径。于是删掉 16 条：
+
+| 删掉 | 为什么 | 现在用谁 |
+| --- | --- | --- |
+| `env` | 把 `build.prop` 与环境变量原样吐给界面，只有关于页的一半字段在用 | `status` |
+| `compat` | 8 项里 3–4 项与 `doctor` 同源，真正独有的是架构与 SDK | `doctor`；换机判断并入 `tools/verify-device.ps1` |
+| `store-check` | `spoofSignature` 已经能把假签名改回原版，它退化成「这台机器要不要开」的一次性判断 | 换机时看 `doctor` 的商店行 + `spoofSignature` 开关 |
+| `rkp` | 只打印 RKP 现状；本模块从不拦截 RKP（芯片信任根在出厂钥匙里） | 无需命令 |
+| `audit` | 模块侧留痕自查，结果只在构建验收里看 | `tools/verify-device.ps1` 的权限/属性断言 |
+| `attest-log` / `boot-hash` | 出证审计与启动度量摘要，排障时才看 | 运行日志（`log`）+ `keybox-verify` |
+| `backups` / `backup-create` / `backup-restore` / `backup-delete` | 备份 `/data/adb/keylens` 的便利功能，与「出证能不能成」无关 | 手动 `adb pull`（模块目录 0700，本来就要 root） |
+| `update-fetch` / `update-install` | 应用内更新器；参照方案都交给 root 管理器就地更新 | 重新刷模块压缩包 |
+| `profile-list` / `profile-save` / `profile-delete` | 按应用覆盖身份字段。**按应用 keybox（`keybox-bind`）保留**，身份按应用覆盖去掉 | 全局 `identity-save` |
+
+保留的 31 条分成六块：状态与契约（contract、status、doctor、pi、log、clear-log）、
+名单（targets、apps、restore-apps、remove-apps、autosync）、身份（identity、identity-save、
+identity-scope、identity-refresh、props）、keybox 13 条、两个策略开关（auth-token、
+boot-source）、`keys`（换箱后重签旧链，换箱必需）。
+
+代价（明确写下来）：换箱后没有应用内「重签旧链」之外的批量操作入口（`keys` 仍在），
+出证审计只能看运行日志，换机前没有一条命令给「这台机器能不能用」的结论（`doctor` +
+`verify-device.ps1` 分担）。如果以后要恢复，`git log` 里这两条提交是完整的回滚点。
+
+验证：`cargo test` 81 项（注册表断言 47 → 31）、`ui-render` 40 项、
+`webui-boot-check` 3 种通道形态、`doc-check` 通过、真机 `contract` 回 31 条、
+`verify-device.ps1` 26 项 fail=0。
 

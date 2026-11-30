@@ -6,18 +6,16 @@ import { load, write } from '../api.js';
 import * as theme from '../theme.js';
 import {
   el, card, section, row, badge, btn, icon, iconBtn, toast, field, disclosure,
-  fmtBytes, fmtTime, empty, pageHead, spinner, confirmDialog,
+  empty, pageHead, spinner, confirmDialog,
 } from '../ui.js';
 
 /* 入口按「多久动一次」排：身份与日志是常看的，备份/设置一年动一次放后面。
  * identity 不是一个子页，而是独立页，所以用 go 直接指定路由。 */
 const ENTRIES = [
-  { sub: 'identity', go: 'identity', label: '身份', desc: '机型伪装、作用域、商店签名、按应用覆盖', icon: 'identity' },
+  { sub: 'identity', go: 'identity', label: '身份', desc: '机型伪装、作用域、商店签名', icon: 'identity' },
   { sub: 'doctor', label: '体检', desc: '出问题时再看；平时首页会自动查', icon: 'check' },
   { sub: 'logs', label: '日志', desc: '模块运行日志', icon: 'logs' },
-  { sub: 'update', label: '更新', desc: '检查渠道与安装新版本', icon: 'update' },
-  { sub: 'backups', label: '备份', desc: '名单 / 身份 / 开关的快照', icon: 'backup' },
-  { sub: 'settings', label: '设置', desc: '主题、属性伪装、环境自查', icon: 'settings' },
+  { sub: 'settings', label: '设置', desc: '主题与属性伪装', icon: 'settings' },
   { sub: 'about', label: '关于', desc: '版本、路径、契约', icon: 'info' },
 ];
 
@@ -28,7 +26,7 @@ function backHead(title, subtitle, ctx) {
 /* ---------- 体检 ---------- */
 
 async function doctorPage(ctx) {
-  const [dr, au] = await Promise.all([load('doctor', {}, { noCache: true }), load('audit')]);
+  const dr = await load('doctor', {}, { noCache: true });
   const page = el('div', 'kl-page');
   page.appendChild(backHead('体检', dr.data ? dr.data.checks + ' 项 · ' + dr.data.bad + ' 异常 / ' + dr.data.warn + ' 注意' : '读取中', ctx));
   if (!dr.data) {
@@ -78,74 +76,6 @@ async function doctorPage(ctx) {
     page.appendChild(disclosure('全部 ' + rows.length + ' 项明细', () => all, { hint: '排障或报问题时看' }));
   }
 
-  if (au.data) {
-    const a = card('kl-card-pad');
-    a.appendChild(row('模块痕迹', au.data.ok ? '没有别的应用能读到的暴露' : (au.data.issues || []).length + ' 处'));
-    a.appendChild(row('检查项', au.data.checked));
-    a.appendChild(el('p', 'kl-hint', au.data.summary || ''));
-    page.appendChild(section('环境自查', a));
-  }
-  return page;
-}
-
-/* ---------- 备份 ---------- */
-
-async function backupsPage(ctx) {
-  const r = await load('backups', {}, { noCache: true });
-  const page = el('div', 'kl-page');
-  page.appendChild(backHead('备份', '名单、身份与开关的快照', ctx));
-  if (!r.data) {
-    page.appendChild(card('kl-card-pad', el('p', 'kl-hint', '读不到备份：' + r.error)));
-    return page;
-  }
-  const list = card('kl-card-pad');
-  if (!(r.data.rows || []).length) list.appendChild(empty('还没有备份', '点下面的按钮建一个'));
-  for (const b of r.data.rows || []) {
-    const line = el('div', 'kl-backup');
-    const t = el('div', 'kl-backup-text');
-    t.appendChild(el('span', 'kl-backup-name', b.name));
-    t.appendChild(el('span', 'kl-backup-meta', (b.files || 0) + ' 个文件 · ' + fmtBytes(b.bytes) + ' · ' + fmtTime(Number(b.created) * 1000)));
-    line.appendChild(t);
-    const ops = el('div', 'kl-kb-ops');
-    ops.appendChild(iconBtn('backup', {
-      label: '恢复',
-      title: '恢复',
-      onClick: () => confirmDialog('恢复备份', '会用「' + b.name + '」覆盖当前名单与身份，确定吗？', '恢复', async () => {
-        const res = await write('backup-restore', { name: b.name });
-        if (!res.ok) toast('恢复失败：' + res.error, 'bad');
-        else toast('已恢复 ' + b.name, 'ok');
-        ctx.refresh();
-      }),
-    }));
-    ops.appendChild(iconBtn('trash', {
-      label: '删除',
-      title: '删除',
-      onClick: async () => {
-        const res = await write('backup-delete', { name: b.name });
-        if (!res.ok) toast('删除失败：' + res.error, 'bad');
-        else toast('已删除 ' + b.name, 'ok');
-        ctx.refresh();
-      },
-    }));
-    line.appendChild(ops);
-    list.appendChild(line);
-  }
-  page.appendChild(section('快照 · ' + (r.data.count || 0), list));
-
-  const name = field({ label: '新备份名', placeholder: 'before-换指纹', mono: true });
-  const acts = el('div', 'kl-actions');
-  acts.appendChild(btn('创建备份', {
-    icon: 'backup',
-    variant: 'filled',
-    onClick: async () => {
-      const nm = (name.querySelector('input') || {}).value || '';
-      const res = await write('backup-create', nm.trim() ? { name: nm.trim() } : {});
-      if (!res.ok) toast('创建失败：' + res.error, 'bad');
-      else toast('已创建 ' + (res.data.name || '备份'), 'ok');
-      ctx.refresh();
-    },
-  }));
-  page.appendChild(card('kl-card-pad', name, acts));
   return page;
 }
 
@@ -183,40 +113,6 @@ async function logsPage(ctx) {
     }),
   }));
   page.appendChild(acts);
-  return page;
-}
-
-/* ---------- 更新 ---------- */
-
-async function updatePage(ctx) {
-  const page = el('div', 'kl-page');
-  page.appendChild(backHead('更新', '渠道优先，拿不到再问 GitHub', ctx));
-  const host = el('div');
-  page.appendChild(host);
-  host.appendChild(card('kl-card-pad', spinner('检查中')));
-  const r = await load('update-fetch', {}, { noCache: true });
-  host.textContent = '';
-  const info = card('kl-card-pad');
-  if (r.error) {
-    info.appendChild(el('p', 'kl-hint', '检查失败：' + r.error));
-  } else {
-    info.appendChild(row('来源', r.data.source === 'channel' ? '渠道 update.json' : 'GitHub Release'));
-    info.appendChild(row('可用版本', (r.data.version || '—') + ' (' + (r.data.version_code || '—') + ')'));
-    info.appendChild(row('当前版本', (r.data.installed_version || '—') + ' (' + (r.data.installed_code || '—') + ')'));
-    info.appendChild(row('状态', r.data.available ? '有新版本' : '已是最新'));
-    if (r.data.available) {
-      info.appendChild(btn('下载并安装', {
-        icon: 'download',
-        variant: 'filled',
-        onClick: async () => {
-          const res = await write('update-install', {});
-          if (!res.ok) toast('安装失败：' + res.error, 'bad');
-          else toast('已交给 kernelSU 安装，稍后重启生效', 'ok');
-        },
-      }));
-    }
-  }
-  host.appendChild(info);
   return page;
 }
 
@@ -262,28 +158,14 @@ async function settingsPage(ctx) {
   });
   mask.appendChild(sw);
   page.appendChild(section('启动属性', mask));
-
-  const audit = card('kl-card-pad');
-  audit.appendChild(el('p', 'kl-hint', '检查模块目录与 keystore 目录里有没有别的应用能读到的文件。'));
-  audit.appendChild(btn('运行环境自查', {
-    icon: 'shield',
-    variant: 'tonal',
-    onClick: async () => {
-      const res = await load('audit', {}, { noCache: true });
-      if (res.error) toast('自查失败：' + res.error, 'bad');
-      else toast(res.data.ok ? '没有暴露：' + res.data.checked + ' 项通过' : '发现 ' + (res.data.issues || []).length + ' 处暴露', res.data.ok ? 'ok' : 'bad');
-    },
-  }));
-  page.appendChild(section('环境', audit));
   return page;
 }
 
 /* ---------- 关于 ---------- */
 
 async function aboutPage(ctx) {
-  const [env, contract, au, st, rkp, store, ident] = await Promise.all([
-    load('env'), load('contract', {}, { noCache: true }), load('audit'), load('status'),
-    load('rkp'), load('store-check'), load('identity', {}, { noCache: true }),
+  const [contract, st] = await Promise.all([
+    load('contract', {}, { noCache: true }), load('status'),
   ]);
   const page = el('div', 'kl-page');
   page.appendChild(backHead('关于', '版本、路径与契约', ctx));
@@ -296,19 +178,6 @@ async function aboutPage(ctx) {
   }
   page.appendChild(section('模块', ver));
 
-  if (env.data) {
-    const p = card('kl-card-pad');
-    p.appendChild(row('模块目录', env.data.paths.moddir, { mono: true }));
-    p.appendChild(row('数据目录', env.data.paths.home, { mono: true }));
-    p.appendChild(row('keystore', env.data.paths.keystore, { mono: true }));
-    page.appendChild(section('路径', p));
-    const sys = card('kl-card-pad');
-    sys.appendChild(row('Android', env.data.system.android + ' · SDK ' + env.data.system.sdk));
-    sys.appendChild(row('内核', env.data.system.kernel));
-    sys.appendChild(row('SELinux', env.data.system.selinux ? 'enforcing' : 'permissive'));
-    sys.appendChild(row('toybox / sh', (env.data.tools.toybox ? '有' : '无') + ' / ' + (env.data.tools.sh ? '有' : '无')));
-    page.appendChild(section('系统', sys));
-  }
 
   if (st.data) {
     /* 详情页只放「一眼要看的运行事实」；宽表（hash/路径/字节数）属于日志和命令行 */
@@ -322,44 +191,8 @@ async function aboutPage(ctx) {
     page.appendChild(section('运行状态', b));
   }
 
-  if (au.data) {
-    const a = card('kl-card-pad');
-    a.appendChild(row('环境自查', au.data.ok ? '通过' : '有问题'));
-    a.appendChild(row('检查项', au.data.checked));
-    a.appendChild(el('p', 'kl-hint', au.data.summary || ''));
-    page.appendChild(section('环境', a));
-  }
 
-  if (store.data) {
-    /* 商店签名：形如 PF 的机型被重签时要靠 spoofSignature，这里先说「要不要」和「开没开」 */
-    const flags = {};
-    for (const f of (ident.data && ident.data.fields) || []) flags[f.key] = f.value;
-    const sigOn = flags.spoofSignature === 'true';
-    const sigScope = flags.SPOOF_SIG_SCOPE === 'all' ? '所有应用' : '跟随身份作用域';
-    const s = card('kl-card-pad');
-    s.appendChild(row('Play 商店', store.data.installed ? '已安装' : '没装'));
-    if (store.data.installed) {
-      s.appendChild(row('签名', store.data.play_signature ? store.data.play_signature + '…' : '未知', { mono: true }));
-      s.appendChild(row('原版签名', store.data.genuine ? '是' : '不是'));
-      s.appendChild(row('需要 spoofSignature', store.data.needs_spoof_signature ? '需要' : '不需要'));
-      s.appendChild(row('spoofSignature', sigOn ? '已开（' + sigScope + '）' : '关'));
-      s.appendChild(row('GMS', store.data.gms_present ? '有' : '没有'));
-    }
-    for (const line of store.data.notes || []) s.appendChild(el('p', 'kl-hint', line));
-    page.appendChild(section('商店兼容', s));
-  }
 
-  if (rkp.data) {
-    /* RKP 原样交给真 TEE，我们不拦；这里只是把“在不在、会不会被我们改”讲清楚 */
-    const k = card('kl-card-pad');
-    k.appendChild(row('远端配置组件', rkp.data.present ? '有' : '没有'));
-    if (rkp.data.present) {
-      k.appendChild(row('协议版本', String(rkp.data.version || '—')));
-      k.appendChild(row('由我们拦截', rkp.data.intercepted ? '是' : '否，原样交给真 TEE'));
-    }
-    k.appendChild(el('p', 'kl-hint', rkp.data.note || ''));
-    page.appendChild(section('RKP', k));
-  }
 
   const foot = el('p', 'kl-foot');
   foot.textContent = 'KeyLens v5 · 自托管软件 KeyMint · MIT';
@@ -373,16 +206,14 @@ export async function render(ctx) {
   if (ctx.sub) {
     switch (ctx.sub) {
       case 'doctor': return doctorPage(ctx);
-      case 'backups': return backupsPage(ctx);
       case 'logs': return logsPage(ctx);
-      case 'update': return updatePage(ctx);
       case 'settings': return settingsPage(ctx);
       case 'about': return aboutPage(ctx);
       default: break;
     }
   }
   const page = el('div', 'kl-page');
-  page.appendChild(pageHead('更多', '身份、体检、备份与运行设置'));
+  page.appendChild(pageHead('更多', '身份、体检与运行设置'));
   const list = card('kl-card-pad kl-entries');
   for (const e of ENTRIES) {
     const item = el('button', 'kl-entry');

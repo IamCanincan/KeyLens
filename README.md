@@ -21,7 +21,7 @@ v5 把命令层整个收进一个常驻核心里，运行时只剩一棵树：
 
 ```
 module/            运行时（唯一一棵树，就是刷进去的东西）
-  bin/keylens-core     Rust 核心：47 条命令 + 开机编排 + 路由判定
+  bin/keylens-core     Rust 核心：31 条命令 + 开机编排 + 路由判定
   bin/keylens-inject   ptrace 注入器
   bin/keylens-watch    servicemanager / 包变更常驻
   lib/ zygisk/ webroot/
@@ -44,8 +44,7 @@ tools/build.sh     唯一构建入口（WSL）
 - **证词保真**：证词记录版本跟随设备声明的 KeyMint HAL 版本；写入 brand/device/product/manufacturer/model 与真机序列号/IMEI；身份保存后即时生效，不用重启。
 - **keybox**：多份池、选中编辑、启停与热换；导入支持直接贴 XML、从设备路径、或给一条 https 链接（模块自己下载后入池，同内容不会重复）。成功启用的选择跨重启保留，过期或文件丢失时自动选池内到期最晚的一份；体检盯有效期与证书链。
 - **自动维护**：管家每 6 小时清一次过期箱子、按 `keybox.sources`（每行一个链接）拉候选、对照吊销名单、再重新选箱——**拉下来的 keybox 必须先过 X.509 校验**（链连续 + 根是 Google + 叶未过期），不合格直接丢弃、不碰当前生效的那份；换箱后自动重启 GMS/Vending 并重签目标应用的旧链。池里放一份长期有效的 Google 根 keybox，三绿到期会自己接上，不用手动维护。
-- **可观测**：出证审计（谁、何时、generate/import、证书张数）、运行日志、体检（22 项）、备份与回滚；`pi` 一条命令回答「三绿的前置条件现在齐不齐」（链、到期、吊销、TA、名单、接替箱子）。
-- **环境自查**：`keylens-core audit` 逐项检查模块留在磁盘和属性里的痕迹是否只有属主可见；真机验收把它当硬断言。
+- **可观测**：运行日志、体检（23 项）；`pi` 一条命令回答「三绿的前置条件现在齐不齐」（链、到期、吊销、TA、名单、接替箱子）。
 - **单入口 WebUI**：所有命令都只在 WebUI 里出现；命令层契约与界面由自检闸门双向核对。
 
 ## 安装
@@ -89,7 +88,7 @@ sh tools/pull-device-libs.sh
 # 真机：adb root 直装 dist/module。整机重启需显式传 -Reboot。
 powershell -File tools/install-device.ps1
 
-# 装完验收（文件权限 / 契约 / 注入 / 体检 / 出证日志 / 三绿就绪 / RKP 现状 / HAL 门禁，共 31 项）
+# 装完验收（文件权限 / 契约 / 注入 / 体检 / keybox 链 / 三绿就绪 / HAL 门禁 / 健壮性，共 26 项）
 powershell -File tools/verify-device.ps1
 
 # 不打开 Play，直接问模块「现在能不能出三绿」
@@ -113,7 +112,7 @@ powershell -File tools/three-green.ps1 -NoUnlock -TapRequest
 轮询 `uiautomator dump` 直到 `MEETS_BASIC/DEVICE/STRONG_INTEGRITY` 三行都出现，
 把 UI 树存到 `dist/three-green.xml` 作为证据。设备没有解锁时它只会失败退出，不会瞎点。
 
-产物在 `dist/`：`module/`（解包后的树）、`KeyLens-vX.Y.Z.zip`、`sha256sum.txt`、`update.candidate.json`。构建末尾会跑结构校验、AArch64 ELF 断言、`webui-build --check`、`ui-render`（35 项页面渲染）、`check-revoke.sh`（吊销隔离）、`check-robust.sh`（坏输入下不许 panic）、`check-km-tests.sh`（TA 单测交叉编译）。core 自己的单测里还包含界面契约对拍：界面 `load()`/`write()` 用的每个命令都必须在注册表里，`api.js` 的 `API_EXPECTED` 必须等于 `contract.api`。
+产物在 `dist/`：`module/`（解包后的树）、`KeyLens-vX.Y.Z.zip`、`sha256sum.txt`、`update.candidate.json`。构建末尾会跑结构校验、AArch64 ELF 断言、`webui-build --check`、`ui-render`（40 项页面渲染）、`check-revoke.sh`（吊销隔离）、`check-robust.sh`（坏输入下不许 panic）、`check-km-tests.sh`（TA 单测交叉编译）。core 自己的单测里还包含界面契约对拍：界面 `load()`/`write()` 用的每个命令都必须在注册表里，`api.js` 的 `API_EXPECTED` 必须等于 `contract.api`。
 
 原生层只有两处无法在纯 CI 里复现：`keylens-watch` 需要真机的 `libbinder_ndk.so`（NDK 的 stub 不导出 `AServiceManager_registerForServiceNotifications`），`keylens-km-selftest` 需要 aarch64 的 `libcrypto.so`。跑一次 `sh tools/pull-device-libs.sh` 把它们放进 `native/out/device-libs/` 后，`tools/build-native.sh` 会自动使用，缺任一份就明确跳过对应产物。
 
@@ -132,7 +131,7 @@ powershell -File tools/three-green.ps1 -NoUnlock -TapRequest
 
 - `docs/v5/ARCH.md`：v5 架构定稿（单树、契约、路由、构建、阶段）。
 - `docs/v5/HANDOFF.md`：**接手指南**（当前状态、构建/装机/验收命令、坑、待办）。
-- `docs/v5/survey-*.md`：重构前的现状盘点（native / cmd / webui / build）。
+- `docs/v5/survey-native.md`：重构前的原生层盘点（其余盘点已归档到 `docs/v5/archive/`）。
 - `docs/HANDOFF.md`：v3/v4 时期的施工记录，单树收口后不再更新（保留备查）。
 - `docs/OMK-PIF-GAP.md`：与 OMK + PIF 的功能差距及后续优先级。
 - `CHANGELOG.md`：逐版变更。

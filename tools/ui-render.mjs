@@ -120,9 +120,8 @@ const CASES = [
   ['targets', ['第三方', '自动同步', '个包']],
   ['identity', ['指纹', '指纹伪装', '属性伪装']],
   ['evidence', ['keybox', '启用', '保存新 keybox']],
-  ['more', ['日志', '更新', '关于']],
+  ['more', ['日志', '设置', '关于']],
   ['more/doctor', ['需要处理', '可以留意']],
-  ['more/backups', ['备份']],
   ['more/logs', ['boot late']],
   ['more/settings', ['主题', '属性伪装']],
   ['more/about', ['契约', '命令']],
@@ -194,7 +193,7 @@ const entryLabels = () => globalThis.document.querySelectorAll('.kl-entry-label'
   await tick(20);
   const labels = entryLabels();
   check('更多 · 含身份入口', labels.includes('身份'), labels.join('/'));
-  check('更多 · 含体检与备份', labels.includes('体检') && labels.includes('备份'), labels.join('/'));
+  check('更多 · 含体检与身份', labels.includes('体检') && labels.includes('身份'), labels.join('/'));
   check('更多 · 没有模式开关', globalThis.document.querySelectorAll('.kl-switch-row').length === 0);
 
   await app.show('identity');
@@ -203,15 +202,7 @@ const entryLabels = () => globalThis.document.querySelectorAll('.kl-entry-label'
 
   await app.show('evidence');
   await tick(20);
-  const foldHeads = globalThis.document.querySelectorAll('.kl-fold-head');
-  const detailHead = [...foldHeads].find((h) => (h.textContent || '').includes('更多细节'));
-  check('证据 · 细节默认收在折叠里', !!detailHead);
-  check('证据 · 首屏不直接铺出按应用 keybox', !viewText().includes('按应用 keybox'));
-  if (detailHead) {
-    detailHead.click();
-    const ok = await until(() => viewText().includes('按应用 keybox'), 2000);
-    check('证据 · 折叠展开后有按应用 keybox', ok, viewText().slice(0, 30));
-  }
+  check('证据 · 直接给出按应用 keybox', viewText().includes('按应用 keybox'), viewText().slice(0, 30));
 }
 
 /* 体检明细默认折叠：点开后才逐项列出 */

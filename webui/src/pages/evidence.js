@@ -5,7 +5,7 @@
 import { load, write, b64 } from '../api.js';
 import {
   el, card, section, row, chip, badge, btn, icon, iconBtn, toast, field, sheet, closeDialog,
-  fmtDays, fmtTime, fmtBytes, empty, table, pageHead, disclosure,
+  fmtDays, fmtTime, fmtBytes, empty, pageHead, disclosure,
 } from '../ui.js';
 
 const STATUS_TEXT = { active: '生效中', valid: '可用', soon: '快到期', expired: '已过期' };
@@ -286,15 +286,13 @@ function bindSheet(ctx, poolNames) {
 }
 
 export async function render(ctx) {
-  const [pool, verify, logr, boot] = await Promise.all([
+  const [pool, verify] = await Promise.all([
     load('keybox-pool', {}, { noCache: true }),
     load('keybox-verify', {}, { noCache: true }),
-    load('attest-log', { limit: '80' }),
-    load('boot-hash'),
   ]);
   if (!pool.data) return card('kl-card-pad', el('p', 'kl-hint', '读不到 keybox 池：' + pool.error));
   const page = el('div', 'kl-page');
-  page.appendChild(pageHead('三绿证据', 'keybox 链、出证记录与启动度量'));
+  page.appendChild(pageHead('三绿证据', 'keybox 链与按应用绑定'));
 
   /* 当前链状态 */
   const st = verify.data;
@@ -339,8 +337,6 @@ export async function render(ctx) {
     onClick: () => sheet(Object.assign({ title: '按应用绑定 keybox' }, bindSheet(ctx, names))),
   }));
   bindBox.appendChild(bindActs);
-  /* 这三段是「出问题才看」的细节，统一收进一个折叠，首屏只留当前链与三个主按钮。 */
-  const details = [section('按应用 keybox', bindBox)];
 
   // 首屏只留三件事：拿到新 keybox、换一份、查吊销。其余一年用一次，收进折叠。
   const acts = el('div', 'kl-actions kl-actions-wrap');
@@ -413,35 +409,7 @@ export async function render(ctx) {
   }));
   page.appendChild(disclosure('更多 keybox 操作', () => moreActs, { hint: '导入链接、过期清理、重签、自动拉取' }));
 
-  /* 启动度量 */
-  if (boot.data) {
-    const bh = card('kl-card-pad');
-    bh.appendChild(row('来源', boot.data.source === 'cache' ? '显式配置' : boot.data.source === 'keybox' ? 'keybox 叶证书' : '安装种子'));
-    bh.appendChild(row('模式', boot.data.mode || '—'));
-    bh.appendChild(row('摘要', String(boot.data.current || '').slice(0, 40) + '…', { mono: true }));
-    bh.appendChild(row('比对', boot.data.status || '—'));
-    details.push(section('启动度量', bh));
-  }
-
-  /* 出证日志 */
-  if (logr.data) {
-    const rows = (logr.data.rows || []).slice(0, 40).map((r) => [
-      fmtTime(Number(r.ts) * 1000).slice(5),
-      r.pkg || ('uid ' + r.uid),
-      r.kind || '',
-      String(r.certs || ''),
-    ]);
-    const box = card('kl-card-pad');
-    box.appendChild(table(['时间', '应用', '动作', '链'], rows));
-    box.appendChild(el('p', 'kl-hint', '共 ' + (logr.data.count || 0) + ' 条，显示最近 ' + rows.length + ' 条'));
-    details.push(section('出证记录', box));
-  }
-
-  if (details.length > 1) {
-    page.appendChild(disclosure('更多细节', () => details, { hint: '按应用绑定、启动度量、最近的出证记录' }));
-  } else {
-    page.appendChild(details[0]);
-  }
+  page.appendChild(section('按应用 keybox', bindBox));
 
   return page;
 }

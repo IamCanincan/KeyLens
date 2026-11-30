@@ -278,59 +278,6 @@ export async function render(ctx) {
     hint: '配一次就不常改',
   }));
 
-  /* 按应用的身份：profiles/<包名>.prop，覆盖全局身份的个别键。 */
-  const profs = await load('profile-list', {}, { noCache: true });
-  const pBox = card('kl-card-pad');
-  const rows = (profs.data && profs.data.profiles) || [];
-  if (!rows.length) {
-    pBox.appendChild(el('p', 'kl-hint', '还没有按应用单独配置的身份；默认所有应用共用上面的全局身份。'));
-  }
-  for (const row of rows) {
-    const line = el('div', 'kl-row');
-    const name = btn(row.pkg, {
-      variant: 'text',
-      title: '查看这个应用覆盖了哪些键',
-      onClick: async () => {
-        const shown = await load('profile-list', { pkg: row.pkg }, { noCache: true });
-        const box = card('kl-card-pad');
-        const fields = (shown.data && shown.data.fields) || [];
-        if (!fields.length) box.appendChild(el('p', 'kl-hint', '这份配置读不出来：' + shown.error));
-        for (const f of fields) {
-          const r = el('div', 'kl-row');
-          r.appendChild(el('span', 'kl-mono', f.key));
-          const v = el('span', 'kl-mono', f.value);
-          v.style.flex = '1';
-          v.style.textAlign = 'right';
-          v.style.wordBreak = 'break-all';
-          r.appendChild(v);
-          box.appendChild(r);
-        }
-        box.appendChild(el('p', 'kl-hint', '这些键只在这个应用的进程里覆盖全局身份。'));
-        sheet({ title: row.pkg + ' 的身份覆盖', content: box });
-      },
-    });
-    name.style.flex = '1';
-    name.style.justifyContent = 'flex-start';
-    name.style.textAlign = 'left';
-    line.appendChild(name);
-    line.appendChild(iconBtn('delete', {
-      label: '删除',
-      onClick: async () => {
-        await write('profile-delete', { pkg: row.pkg });
-        toast(`已删除 ${row.pkg} 的配置`);
-        ctx.refresh();
-      },
-    }));
-    pBox.appendChild(line);
-  }
-  pBox.appendChild(btn('给某个应用单独配置', {
-    icon: 'add',
-    variant: 'tonal',
-    onClick: () => sheet({ title: '按应用的身份', content: profileSheet(ctx) }),
-  }));
-  pBox.appendChild(el('p', 'kl-hint', '只写要覆盖的键（如 MODEL=Pixel 10），其余沿用全局身份；改完对新启动的进程生效。'));
-  page.appendChild(section('按应用的身份', pBox));
-
   /* 编辑表单 */
   const form = card('kl-card-pad');
   form.appendChild(field({
@@ -375,37 +322,3 @@ export async function render(ctx) {
   return page;
 }
 
-/** 「按应用的身份」编辑面板：包名 + 若干 KEY=VALUE。 */
-function profileSheet(ctx) {
-  const box = el('div', 'kl-form');
-  const draft = { pkg: '', text: 'MODEL=Pixel 10\nMANUFACTURER=Google\n' };
-  box.appendChild(field({
-    label: '包名',
-    value: draft.pkg,
-    mono: true,
-    onInput: (e) => {
-      draft.pkg = e.target.value.trim();
-    },
-  }));
-  box.appendChild(field({
-    label: '要覆盖的键（KEY=VALUE，每行一条）',
-    value: draft.text,
-    mono: true,
-    multiline: true,
-    rows: 6,
-    onInput: (e) => {
-      draft.text = e.target.value;
-    },
-  }));
-  box.appendChild(btn('保存', {
-    icon: 'save',
-    variant: 'filled',
-    onClick: async () => {
-      await write('profile-save', { pkg: draft.pkg, data: b64(draft.text) });
-      toast(`已保存 ${draft.pkg} 的身份`);
-      closeDialog();
-      ctx.refresh();
-    },
-  }));
-  return box;
-}

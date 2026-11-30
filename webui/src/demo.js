@@ -117,15 +117,6 @@ const KEYBOX_VERIFY = {
   rot_present: false, rot_key: '', rot_hash: '', rot_locked: false, rot_state: 0,
 };
 
-const ATTEST_LOG = {
-  file: '/data/misc/keystore/.kl-attest.log', count: 50,
-  rows: [
-    { ts: 1795827775, uid: 10101, pid: 31497, kind: 'generate', certs: 5, keyblob_bytes: 300, pkg: 'com.google.android.gms' },
-    { ts: 1795827771, uid: 10099, pid: 31400, kind: 'generate', certs: 5, keyblob_bytes: 300, pkg: 'com.android.vending' },
-    { ts: 1795827710, uid: 10223, pid: 31120, kind: 'generate', certs: 4, keyblob_bytes: 300, pkg: 'com.eltavine.duckdetector' },
-    { ts: 1795827698, uid: 10201, pid: 31002, kind: 'generate', certs: 4, keyblob_bytes: 300, pkg: 'com.henrikherzig.playintegritychecker' },
-  ],
-};
 
 const PROPS = {
   masking: true, count: 17,
@@ -139,21 +130,7 @@ const PROPS = {
   ],
 };
 
-const ENV = {
-  self: { uid: 0, pid: 5038, core_version: '5.0.0' },
-  paths: {
-    moddir: '/data/adb/modules/keylens', home: '/data/adb/keylens',
-    keystore: '/data/misc/keystore', home_writable: true, keystore_dir: true,
-  },
-  system: { android: '17', sdk: 37, model: 'XQ-DQ72', device: 'frankel', kernel: '5.15.211', selinux: true },
-  tools: { toybox: true, sh: true, urandom: true },
-  lock_held: false,
-};
 
-const BACKUPS = {
-  count: 1,
-  rows: [{ name: 'before-switch', files: 2, bytes: 4096, created: 1795800000 }],
-};
 
 const LOG = {
   file: '/data/adb/keylens/keylens.log',
@@ -169,23 +146,17 @@ const LOG = {
   ],
 };
 
-const AUDIT = { ok: true, checked: 31, summary: '没有可被其他应用读到的模块痕迹', issues: [] };
 
-const UPDATE = {
-  source: 'channel', version: 'v5.0.0', version_code: 2026112800,
-  installed_version: 'v5.0.0', installed_code: 2026112800, available: false, saved: '', bytes: 0,
-  url: '',
-};
 
 const CONTRACT = {
   api: 5, binary: 'keylens-core', version: '5.0.0',
   commands: [
-    'contract', 'status', 'env', 'targets', 'apps', 'restore-apps',
-    'remove-apps', 'props', 'boot-hash', 'identity', 'identity-save',
-    'attest-log', 'keybox-pool', 'keybox-save', 'keybox-use', 'keybox-next', 'keybox-delete',
-    'keybox-prune', 'keybox-verify', 'keybox-revoke-check', 'autosync', 'backups',
-    'backup-create', 'backup-restore', 'backup-delete', 'clear-log', 'log', 'doctor', 'audit', 'update-fetch',
-    'update-install',
+    'contract', 'status', 'targets', 'apps', 'restore-apps', 'remove-apps',
+    'identity', 'identity-save', 'identity-scope', 'identity-refresh', 'props',
+    'keybox-pool', 'keybox-save', 'keybox-use', 'keybox-next', 'keybox-delete',
+    'keybox-bind', 'keybox-bind-list', 'keybox-prune', 'keybox-verify',
+    'keybox-fetch', 'keybox-sources', 'keybox-revoke-check', 'keys',
+    'doctor', 'pi', 'log', 'clear-log', 'auth-token', 'boot-source', 'autosync',
   ].map((name) => ({ name, group: 'meta', summary: name, page: '', args: [], writes: [] })),
 };
 
@@ -206,13 +177,7 @@ const MAP = {
   props: PROPS,
   'keybox-pool': KEYBOX_POOL,
   'keybox-verify': KEYBOX_VERIFY,
-  'attest-log': ATTEST_LOG,
-  env: ENV,
-  backups: BACKUPS,
   log: LOG,
-  audit: AUDIT,
-  'update-fetch': UPDATE,
-  'boot-hash': { mode: 'auto', source: 'seed', configured: '', effective: '288de4e9…01c9', current: '288de4e9…01c9', status: 'ok' },
   'keybox-revoke-check': { network: false, checked: 0, list: 0, revoked: [], summary: '演示模式不联网' },
 };
 

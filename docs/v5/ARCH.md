@@ -68,11 +68,16 @@ schema/contract.json ──▶ 已取消：注册表手写在 core/src/registry.
   WebUI 启动时校验 `api` 并据此渲染；缺字段即报错，不再靠 `KV_REQUIRED` 手写表。
 - 参数只允许 `k=v` 形式（位置参数只保留 `contract`、`doctor` 这类无参命令），值里含空格的用 JSON 字符串。
 
-命令清单以 `keylens-core contract` 为准（注册表手写在 `core/src/registry.rs`），分八组：状态/诊断（status、env、doctor、compat、log、attest-log）、
-名单（targets、apps、restore-apps、remove-apps）、身份（identity、identity-save、
-identity-scope、identity-refresh、props（mode=on/off/apply））、keybox（keybox-pool、keybox-save、keybox-use、
-keybox-fetch、keybox-sources、keybox-next、keybox-delete、boot-hash）、备份（backups、backup-create、backup-restore、backup-delete）、
-自更新（update-fetch、update-install）、杂项（clear-log、autosync（mode=on/off））。
+命令清单以 `keylens-core contract` 为准（注册表手写在 `core/src/registry.rs`），共 31 条，分六块：
+状态与契约（contract、status、doctor、pi、log、clear-log）、名单（targets、apps、restore-apps、
+remove-apps、autosync（mode=on/off））、身份（identity、identity-save、identity-scope、
+identity-refresh、props（mode=on/off/apply））、keybox（keybox-pool、keybox-save、keybox-use、
+keybox-next、keybox-delete、keybox-bind、keybox-bind-list、keybox-verify、keybox-prune、
+keybox-fetch、keybox-sources、keybox-revoke-check、keys）、两个策略开关（auth-token、boot-source）。
+
+2026-11-30 按 AlwaysStrong / OMK 的功能面对齐时删掉了 16 条诊断与便利命令
+（env、compat、store-check、rkp、audit、attest-log、boot-hash、backups 四条、update 两条、
+profile 三条），理由与替代路径见 `docs/v5/HANDOFF.md` §24。
 
 联网只有一个出口：`core/src/net.rs` 的 `net::command()`（设备上没有 HTTP 库，一律调系统 curl）。
 它统一带 `--connect-timeout 5 --retry 2 --retry-delay 1 --retry-all-errors`——真机实测到
@@ -119,7 +124,7 @@ shell 只保留「时序 + 外部程序」这两件事，业务逻辑全在 core
 把池里每份 keybox 的证书序列号逐张比对；命中就把这份挪进 `keyboxes/revoked/` 并从 manifest 去掉，
 生效中的那份只标记，交给随后的选箱阶段换掉。开机与六小时管家各跑一次。
 
-**痕迹自查**：`keylens-core audit` 检查 `/data/adb/keylens` 整棵树与 `/data/misc/keystore/.kl-*`
+**痕迹自查**（构建验收里跑，模块不再暴露 `audit` 命令）：`tools/verify-device.ps1` 检查 `/data/adb/keylens` 整棵树与 `/data/misc/keystore/.kl-*`
 是否只有属主可访问、属主是否 root/keystore，以及 `getprop` 里有没有指向本模块的属性；
 `verify-device.ps1` 把它当硬断言（真机上靠它抓出 `expired/` 0777、`.lock` 0666 两处暴露）。
 
@@ -263,7 +268,7 @@ v5 判定顺序（`route.cpp`，纯函数，主机可单测）：
 - 构建：`node tools/webui-build.mjs`（esbuild iife + CSS/图标内联）→ `module/webroot/index.html` 与
   `build/webroot/index.html`；`--check` 供 CI 与 `tools/build.sh` 断言产物不过期。
 - 闸门：`cargo test` 的 `ui_calls_are_declared` / `ui_expects_current_api` 核对「界面 `load()`/`write()`
-  用到的命令都在注册表、`API_EXPECTED == API`」；`node tools/ui-render.mjs` 在影子 DOM 里渲染 35 项断言。
+  用到的命令都在注册表、`API_EXPECTED == API`」；`node tools/ui-render.mjs` 在影子 DOM 里渲染 40 项断言。
 
 ## 10. 构建与发布
 
@@ -289,11 +294,11 @@ v5 判定顺序（`route.cpp`，纯函数，主机可单测）：
 | 层 | 位置 | 内容 | 门槛 |
 | --- | --- | --- | --- |
 | 单元 | `core/src/**` 的 `#[cfg(test)]` | 命令 schema、paths、JSON、X.509/ROT、keybox 池、update 渠道、`packages.list`/`getprop` 解析、界面契约对拍 | `cargo test` 60 项全绿 |
-| 界面 | `tools/ui-render.mjs` | 最小 DOM 影子 + 真机夹具渲染每个页面并断言关键文字 | 35 项全过 |
+| 界面 | `tools/ui-render.mjs` | 最小 DOM 影子 + 真机夹具渲染每个页面并断言关键文字 | 40 项全过 |
 | 健壮性 | `tools/check-robust.sh` | 坏 targets/identity/keybox/manifest/日志、只读 HOME 下 19 条命令不许 panic | 全部 rc 0..3 + 单行 JSON |
 | 吊销 | `tools/check-revoke.sh` | 自签 keybox 池 + 假吊销名单，命中即隔离、缓存新鲜不联网、生效项只标不挪 | 全绿 |
 | TA | `tools/check-km-tests.sh` | `native/keylens-km` 交叉编译单测（需 aarch64 libcrypto，缺则跳过） | 全绿 |
-| 真机 | `tools/verify-device.ps1` | 31 项：权限、契约、注入、库、体检、keybox 链、出证日志、hook 门禁、audit、pi、rkp、shim、退出码、备份回环、健壮性 | `fail=0` |
+| 真机 | `tools/verify-device.ps1` | 26 项：权限、契约、注入、库、体检、keybox 链、hook 门禁、pi、shim、退出码、健壮性、keybox 导入 | `fail=0` |
 | 三绿 | `node tools/pi-play.mjs` | Play 商店 → 头像 → 设置 → 常规 → 开发者选项 → 检查完整性，读 `Labels:` | 三项全亮 |
 | 文档 | `tools/doc-check.mjs` | README 与 `docs/v5` 现状文档里反引号引用的工作区路径都必须存在 | 全绿 |
 
@@ -340,13 +345,13 @@ v5 判定顺序（`route.cpp`，纯函数，主机可单测）：
 | 运行时接线 | 完成 | `boot early/late`、lib 同步、注入、watch 守护、固定目标自愈 |
 | 构建 / 发布链 | 完成 | `tools/build.sh` 单入口（含原生层，可复现：两次构建 ZIP sha256 相同）；`tools/release.ps1` 默认仅打包，`-Install` 启用热更新与验收；CI 两条 job（core+界面、native） |
 | 证词 ROT | 完成 | 优先 keybox 叶证书的 attestation 扩展（`.kl-rot`），缺失回落 seed；真机那份 keybox 无扩展，`rot_present=false` |
-| 界面过渡 | 完成（11-28 替换） | 旧的 `native/webui/` 与 `compat.js` 已删除；新界面 `webui/src/**` 直接吃 JSON 契约，`tools/webui-build.mjs` 出单文件产物，`ui-render` 35 项渲染断言 + 两条跨层单测 |
+| 界面过渡 | 完成（11-28 替换） | 旧的 `native/webui/` 与 `compat.js` 已删除；新界面 `webui/src/**` 直接吃 JSON 契约，`tools/webui-build.mjs` 出单文件产物，`ui-render` 40 项渲染断言 + 两条跨层单测 |
 | 真机三绿 | 完成 | 2026-11-28 实测 Play 商店「检查完整性」返回 `MEETS_BASIC_INTEGRITY, MEETS_DEVICE_INTEGRITY, MEETS_STRONG_INTEGRITY`。根因是 TA 拒绝 ID 证词（`CANNOT_ATTEST_IDS`：GMS 按真实机型请求、模块预置伪装身份），改成回显调用方请求后通过；验收 `node tools/pi-play.mjs`，细节见 `docs/v5/PI-DEBUG.md` |
-| 三绿就绪自检 | 完成 | `keylens-core pi` 把「链到 Google 根 / 叶证书剩几天 / 是否命中吊销 / TA 是否接管 / 名单有没有 GMS·Vending / 池里有没有更晚的 Google 根」汇成一行 JSON；`verify-device.ps1` 第 25 项硬断言，WebUI 首页「三绿就绪」卡片带一键复检 |
+| 三绿就绪自检 | 完成 | `keylens-core pi` 把「链到 Google 根 / 叶证书剩几天 / 是否命中吊销 / TA 是否接管 / 名单有没有 GMS·Vending / 池里有没有更晚的 Google 根」汇成一行 JSON；`verify-device.ps1` 第 26 项硬断言，WebUI 首页「三绿就绪」卡片带一键复检 |
 | P2 原生深水区 | 进行中 | 已完成：认证绑定密钥 fail-closed、keybox 池去重/过期锁/摘要修错、看门狗自愈与 keystore2 重启重注入实测、证词 ROT 跟 keybox 走、多模块 GOT（2026-11-30）。「注入提前到 keystore2 启动前」按 RELAY-PLAN M0 结论不做（入口 B 已覆盖全部调用、零 miss）。待做：真机 UI 手点。`chars_` 只是进程内缓存，未命中会从 TA 重算，**不算缺口** |
 | P3 前端重写 | 完成 | MD3 五主页面 + 六二级页；`webui-build --check` 进 CI 与 `build.sh` |
 | 自动维护 | 完成 | 管家每 6 小时 `keybox-fetch`（按 `keybox.sources` 拉候选）+ `keybox-revoke-check` + `boot late`（里面做清过期与 `proactive_rotate` 选箱）+ `keys all=1`；来源清单用 `keybox-sources` 读写，WebUI 有编辑器；换箱后重启 GMS/Vending；过期满箱归档到 `keyboxes/expired/`（0700）、吊销命中归档到 `keyboxes/revoked/`（0700）。只要池里有一份长期有效的 Google 根 keybox，三绿到期自动接上 |
-| 环境隐藏 | 完成 | `keylens-core audit` 自查磁盘/属性痕迹，零问题；`verify-device.ps1` 31 项含该断言。真机上抓出并修掉 `expired/` 0777、`.lock` 0666、`backups/` 0777 |
+| 环境隐藏 | 完成 | 磁盘/属性痕迹自查并入 `verify-device.ps1`（26 项含该断言），零问题。真机上抓出并修掉 `expired/` 0777、`.lock` 0666 |
 
 真机实测（2026-11-28，XQ-DQ72 / Android 17）：
 
@@ -364,9 +369,9 @@ v5 判定顺序（`route.cpp`，纯函数，主机可单测）：
 wsl -d Debian --cd '<repo>' -- sh tools/dev-core.sh test      # 单元 + 契约对拍
 wsl -d Debian --cd '<repo>' -- sh tools/build.sh              # 构建 + 兼容层/界面链路自检
 powershell -File tools/release.ps1 -Install                    # 构建 + 热更新 + 验收
-powershell -File tools/verify-device.ps1                       # 只跑真机验收（31 项，含 audit/pi/rkp/hook/备份回环/健壮性/更新渠道/keybox 导入）
+powershell -File tools/verify-device.ps1                       # 只跑真机验收（26 项，含 pi/hook/健壮性/keybox 导入）
 node tools/pi-play.mjs                                         # 三绿验收（Play 商店「检查完整性」）
 adb shell /data/adb/modules/keylens/bin/keylens-core pi        # 三绿就绪自检（不打开 Play）
-adb shell /data/adb/modules/keylens/bin/keylens-core audit     # 环境隐藏自查
+adb shell /data/adb/modules/keylens/bin/keylens-core doctor    # 体检（含痕迹/权限类检查）
 adb shell /data/adb/modules/keylens/bin/keylens-core doctor    # 体检
 ```

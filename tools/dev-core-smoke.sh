@@ -35,7 +35,6 @@ run() {
 
 run contract
 run status
-run env
 run targets
 run apps
 run restore-apps com.google.android.gms
@@ -51,17 +50,11 @@ run keybox-save data=
 run keybox-use name=none.xml
 run keybox-next
 run keybox-delete name=none.xml
-run attest-log
-run boot-hash
 run log
 run clear-log
-run backups
-run backup-create
-run backup-delete name=none
 run autosync mode=off
 run autosync mode=on
 run autosync
 run doctor
-run update-fetch
 
 [ "$fail" -eq 0 ] && echo "smoke: all commands answered" || { echo "smoke: failures"; exit 1; }

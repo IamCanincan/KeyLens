@@ -180,7 +180,7 @@ if (-not $ok) {
   Write-Host 'Hints:'
   Write-Host '  - ALL UNEVALUATED for every field means Google refused to evaluate the token;'
   Write-Host '    usually a rejected/untrusted attestation chain (banned keybox) rather than a UI issue.'
-  Write-Host '  - BASIC missing: target list / injection / GMS key generation (core status + attest-log)'
+  Write-Host '  - BASIC missing: target list / injection / GMS key generation (core status)'
   Write-Host '  - DEVICE missing: certified identity (fingerprint + patch level)'
   Write-Host '  - STRONG missing: keybox chain must root at Key Attestation CA1 (core keybox-verify)'
   Write-Host '  - verdicts are cached per app; clear Play Store / GMS data to force a new check'

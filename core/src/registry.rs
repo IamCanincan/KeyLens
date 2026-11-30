@@ -31,7 +31,6 @@ const fn arg(name: &'static str, required: bool, what: &'static str) -> Arg {
 pub const COMMANDS: &[Cmd] = &[
     Cmd { name: "contract", group: "meta", summary: "输出本契约（api/命令/参数/写入）", args: &[], writes: &[], page: "" },
     Cmd { name: "status", group: "status", summary: "核心状态：keystore/注入/watchdog/名单/keybox/证词", args: &[], writes: &[], page: "home" },
-    Cmd { name: "env", group: "status", summary: "环境：路径、设备、SDK、SELinux、架构", args: &[], writes: &[], page: "home" },
 
     Cmd { name: "targets", group: "targets", summary: "目标名单（uid 与包名）", args: &[arg("refresh", false, "1=先按当前安装状态刷新")], writes: &[], page: "targets" },
     Cmd { name: "apps", group: "targets", summary: "已安装应用列表（可带关键词）", args: &[arg("q", false, "关键词")], writes: &[], page: "apps" },
@@ -42,9 +41,6 @@ pub const COMMANDS: &[Cmd] = &[
     Cmd { name: "identity-save", group: "identity", summary: "保存身份并应用到证词与属性", args: &[arg("data", false, "b64 的 KEY=VALUE；也可直接 FINGERPRINT=… MODEL=…")], writes: &["identity", "hal_info", "attest_ids"], page: "identity" },
     Cmd { name: "identity-scope", group: "identity", summary: "身份层作用域：play 只服务 Play / targets 拦截名单 / all 所有应用", args: &[arg("scope", true, "play|targets|all")], writes: &["identity"], page: "identity" },
     Cmd { name: "identity-refresh", group: "identity", summary: "从指纹源拉候选并更新身份（补丁最新优先，失败退回缓存）", args: &[arg("url", false, "单个来源，缺省读 IDENTITY_REFRESH_URL"), arg("force", false, "忽略缓存立刻拉"), arg("dry_run", false, "1 = 只选不写")], writes: &["identity", "hal_info", "attest_ids", "identity_cache"], page: "identity" },
-    Cmd { name: "profile-list", group: "identity", summary: "按包名的身份配置列表（带 pkg= 时连同键值一起返回）", args: &[arg("pkg", false, "包名；省略=只列名单")], writes: &[], page: "identity" },
-    Cmd { name: "profile-save", group: "identity", summary: "给某个应用单独一套身份（覆盖全局 identity.prop）", args: &[arg("pkg", true, "包名"), arg("data", false, "b64 的 KEY=VALUE；也可直接 MODEL=…")], writes: &["profiles_dir"], page: "identity" },
-    Cmd { name: "profile-delete", group: "identity", summary: "删掉某个应用的身份配置", args: &[arg("pkg", true, "包名")], writes: &["profiles_dir"], page: "identity" },
     Cmd { name: "props", group: "props", summary: "属性伪装：不带 mode 只读，mode=on/off 开关，mode=apply 重新应用", args: &[arg("mode", false, "on / off / apply；省略=只读")], writes: &["props_off"], page: "props" },
 
     Cmd { name: "keybox-pool", group: "keybox", summary: "keybox 池（选中/启用/到期）", args: &[], writes: &[], page: "keybox" },
@@ -60,28 +56,16 @@ pub const COMMANDS: &[Cmd] = &[
     Cmd { name: "keybox-sources", group: "keybox", summary: "读写自动拉取的来源清单（一行一个 http(s)）", args: &[arg("data", false, "b64 的清单正文；省略=只读")], writes: &["keybox_sources"], page: "keybox" },
     Cmd { name: "keybox-revoke-check", group: "keybox", summary: "对照 Google 吊销名单隔离已作废的 keybox", args: &[arg("force", false, "忽略缓存重新拉名单")], writes: &["pool_dir", "revoke_cache"], page: "keybox" },
 
-    Cmd { name: "attest-log", group: "attest", summary: "出证审计（最近 N 条）", args: &[arg("limit", false, "默认 50")], writes: &[], page: "logs" },
-    Cmd { name: "boot-hash", group: "attest", summary: "verified boot key/hash 来源与取值", args: &[], writes: &[], page: "attest" },
     Cmd { name: "doctor", group: "diag", summary: "体检（23 项，含 bad/warn 计数）", args: &[], writes: &[], page: "doctor" },
-    Cmd { name: "compat", group: "diag", summary: "换设备/ROM 前的兼容自检：架构、SDK、keystore2、HAL、SELinux、keybox", args: &[], writes: &[], page: "doctor" },
   Cmd { name: "auth-token", group: "diag", summary: "authToken 校验策略：strict 转发真 TEE，relaxed 让认证绑定密钥也走软件 TA", args: &[arg("mode", false, "strict / relaxed；不带就只读")], writes: &["auth_mode"], page: "doctor" },
   Cmd { name: "boot-source", group: "diag", summary: "证词 RootOfTrust 来源：keybox 扩展 / 本机真实 vbmeta / 安装种子", args: &[arg("mode", false, "keybox / system / seed；不带就只读")], writes: &["boot_source", "rot"], page: "doctor" },
-    Cmd { name: "store-check", group: "diag", summary: "商店签名/provider 现状（判断要不要 spoofSignature/spoofProvider）", args: &[], writes: &[], page: "about" },
     Cmd { name: "pi", group: "diag", summary: "三绿就绪自检：链/到期/吊销/TA/名单", args: &[], writes: &[], page: "doctor" },
-    Cmd { name: "rkp", group: "diag", summary: "RKP 现状：平台实例/版本/是否被我们拦截", args: &[], writes: &[], page: "doctor" },
-    Cmd { name: "audit", group: "diag", summary: "环境隐藏自查：模块是否有其他应用可读的文件/属性", args: &[], writes: &[], page: "doctor" },
     Cmd { name: "keys", group: "keybox", summary: "旧链重签：用当前 keybox 给已存在的密钥重签证书链", args: &[arg("uid", false, "目标应用 uid"), arg("all", false, "1 = 处理名单里所有应用"), arg("alias", false, "只处理这个别名"), arg("dry_run", false, "1 = 只签发不写回"), arg("restore", false, "1 = 用备份的旧链写回")], writes: &[], page: "evidence" },
     Cmd { name: "log", group: "diag", summary: "模块日志尾部", args: &[arg("lines", false, "默认 200")], writes: &[], page: "logs" },
     Cmd { name: "clear-log", group: "diag", summary: "清空模块日志", args: &[], writes: &["log"], page: "logs" },
 
-    Cmd { name: "backups", group: "backup", summary: "备份列表", args: &[], writes: &[], page: "backups" },
-    Cmd { name: "backup-create", group: "backup", summary: "创建备份（name=可选）", args: &[arg("name", false, "")], writes: &["backups_dir"], page: "backups" },
-    Cmd { name: "backup-restore", group: "backup", summary: "恢复备份", args: &[arg("name", true, "")], writes: &[], page: "backups" },
-    Cmd { name: "backup-delete", group: "backup", summary: "删除备份", args: &[arg("name", true, "")], writes: &["backups_dir"], page: "backups" },
 
     Cmd { name: "autosync", group: "settings", summary: "自动同步：不带 mode 只读，mode=on/off 开关", args: &[arg("mode", false, "on / off；省略=只读")], writes: &["autosync_off"], page: "settings" },
-    Cmd { name: "update-fetch", group: "update", summary: "检查更新（GitHub release）", args: &[], writes: &[], page: "update" },
-    Cmd { name: "update-install", group: "update", summary: "下载并安装更新", args: &[arg("url", false, "")], writes: &[], page: "update" },
 ];
 
 pub fn find(name: &str) -> Option<&'static Cmd> {
@@ -105,7 +89,7 @@ mod tests {
             assert!(seen.insert(c.name), "重复命令 {}", c.name);
             assert!(!c.summary.is_empty());
         }
-        assert_eq!(COMMANDS.len(), 47, "命令数变了就同步这行（WebUI/文档按它核对）");
+        assert_eq!(COMMANDS.len(), 31, "命令数变了就同步这行（WebUI/文档按它核对）");
     }
 
     #[test]
