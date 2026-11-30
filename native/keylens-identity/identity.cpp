@@ -737,43 +737,87 @@ class KeyLensIdentity : public zygisk::ModuleBase {
     env_ = env;
   }
 
-  // ---- spoofSignature（第一步：探针）----------------------------------------
-  // 应用进程里 `PackageManager` 的查询最终走 android.os.BinderProxy.transact 这个
-  // JNI 原生方法。先把它接下来、打印 code，确认我们能看见 IPackageManager 的调用
-  // 与回包，再决定是否改写 reply（改写要按 Parcel 布局重排，必须实测）。
-  static Config g_sig_cfg;
-  static bool g_sig_hooked;
-  static int g_sig_seen;
-  static jboolean (*g_sig_orig)(JNIEnv*, jobject, jint, jobject, jobject, jint);
+  // ---- spoofSignature：inline hook BpBinder::transact ---------------------
+  // 应用查 PackageManager（IPackageManager.getPackageInfo 等）最终走
+  // android::BpBinder::transact。这个符号在 libbinder.so 里是导出的，但它走
+  // vtable、被 blr 调用，zygisk 的 PLT hook 抓不到，只能在函数开头打补丁：
+  //   bti c / ldr x16,#8 / br x16 / <trampoline>
+  // 原开头 20 字节搬进 trampoline，补 `ldr x16,#8; br x16; <target+20>` 跳回。
+#define KL_BTI_C 0xD503245Fu
+#define KL_LDR_X16_8 0x58000050u
+#define KL_BR_X16 0xD61F0200u
 
-  static jboolean SigTransact(JNIEnv* env, jobject self, jint code, jobject data,
-                              jobject reply, jint flags) {
-    if (!g_sig_orig) return JNI_FALSE;
-    const jboolean ok = g_sig_orig(env, self, code, data, reply, flags);
+  static inline Config g_sig_cfg;
+  static inline bool g_sig_hooked = false;
+  static inline int g_sig_seen = 0;
+  static inline int (*g_sig_orig)(void*, uint32_t, const void*, void*,
+                                  uint32_t) = nullptr;
+
+  static int SigTransact(void* thiz, uint32_t code, const void* data,
+                         void* reply, uint32_t flags) {
     if (g_sig_cfg.get("spoofSignature") == "true" && g_sig_seen < 8) {
       ++g_sig_seen;
-      LOGI("sig-hook: code=%d ok=%d", (int)code, (int)ok);
+      LOGI("sig-hook: code=%u", code);
     }
-    return ok;
+    return g_sig_orig(thiz, code, data, reply, flags);
   }
 
-  static bool InstallSigHook(zygisk::Api* api, JNIEnv* env) {
-    if (g_sig_hooked) return true;
-    void* handle = dlopen("libandroid_runtime.so", RTLD_NOW);
-    if (!handle) return false;
-    g_sig_orig = reinterpret_cast<decltype(g_sig_orig)>(dlsym(
-        handle,
-        "_ZN7android14android_os_BinderProxy_transactEP7_JNIEnvP8_jobjectiP8_"
-        "jobjectS5_i"));
-    if (!g_sig_orig) {
-      LOGW("sig-hook: transact symbol not found");
+  // 把 target 开头 20 字节搬到一块可执行页，然后用 20 字节补丁跳到 replace。
+  static bool InlineHook(void* target, void* replace, void** tramp) {
+    const long page = sysconf(_SC_PAGESIZE);
+    if (page <= 0) return false;
+    uint8_t* page_start =
+        reinterpret_cast<uint8_t*>(reinterpret_cast<uintptr_t>(target) &
+                                   ~static_cast<uintptr_t>(page - 1));
+    if (mprotect(page_start, static_cast<size_t>(page), PROT_READ | PROT_WRITE |
+                                                             PROT_EXEC) != 0) {
+      LOGW("sig-hook: mprotect site failed");
       return false;
     }
-    JNINativeMethod m{"transact", "(ILandroid/os/Parcel;Landroid/os/Parcel;I)Z",
-                      reinterpret_cast<void*>(&SigTransact)};
-    api->hookJniNativeMethods(env, "android/os/BinderProxy", &m, 1);
+    uint8_t* tr = reinterpret_cast<uint8_t*>(
+        mmap(nullptr, static_cast<size_t>(page), PROT_READ | PROT_WRITE | PROT_EXEC,
+             MAP_PRIVATE | MAP_ANONYMOUS, -1, 0));
+    if (tr == MAP_FAILED) return false;
+
+    uint32_t* out = reinterpret_cast<uint32_t*>(tr);
+    const uint32_t* in = reinterpret_cast<const uint32_t*>(target);
+    out[0] = KL_BTI_C;
+    for (int i = 0; i < 5; ++i) out[i + 1] = in[i];
+    void* back = reinterpret_cast<uint8_t*>(target) + 20;
+    out[6] = KL_LDR_X16_8;
+    out[7] = KL_BR_X16;
+    memcpy(&out[8], &back, sizeof(back));
+    __builtin___clear_cache(reinterpret_cast<char*>(tr),
+                            reinterpret_cast<char*>(tr) + 40);
+
+    uint32_t patch[5] = {KL_BTI_C, KL_LDR_X16_8, KL_BR_X16, 0, 0};
+    void* dest = replace;
+    memcpy(&patch[3], &dest, sizeof(dest));
+    memcpy(target, patch, sizeof(patch));
+    __builtin___clear_cache(reinterpret_cast<char*>(target),
+                            reinterpret_cast<char*>(target) + 20);
+    *tramp = tr;
+    return true;
+  }
+
+  static bool InstallSigHook(zygisk::Api* /*api*/, JNIEnv* /*env*/) {
+    if (g_sig_hooked) return true;
+    void* lib = dlopen("libbinder.so", RTLD_NOW);
+    if (!lib) return false;
+    void* target = dlsym(
+        lib, "_ZN7android8BpBinder8transactEjRKNS_6ParcelEPS1_j");
+    if (!target) {
+      LOGW("sig-hook: BpBinder::transact not found");
+      return false;
+    }
+    void* tramp = nullptr;
+    if (!InlineHook(target, reinterpret_cast<void*>(&SigTransact), &tramp)) {
+      LOGW("sig-hook: inline hook failed");
+      return false;
+    }
+    g_sig_orig = reinterpret_cast<decltype(g_sig_orig)>(tramp);
     g_sig_hooked = true;
-    LOGI("sig-hook installed");
+    LOGI("sig-hook installed (BpBinder::transact)");
     return true;
   }
 
