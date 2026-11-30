@@ -91,6 +91,9 @@ int kl_km_upgrade_key(void* handle, const uint8_t* key_blob, size_t key_len,
 int kl_km_add_rng_entropy(void* handle, const uint8_t* data, size_t len);
 /* 存下框架下发的补充证词信息（目前只有 MODULE_HASH），返回 0 表示已存进软件 TA。 */
 int kl_km_set_additional_attestation_info(void* handle, const KlParam* params, size_t n);
+/* Copy the human-readable text of the TA's most recent error into buf (no NUL added);
+ * returns the number of bytes written (truncated to cap). */
+size_t kl_km_last_error_text(uint8_t* buf, size_t cap);
 
 #ifdef __cplusplus
 }

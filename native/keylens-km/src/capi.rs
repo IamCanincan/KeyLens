@@ -245,7 +245,7 @@ fn emit_characteristics(
     }
 }
 
-fn process(ta: &mut KeyMintTa, req: kmr_wire::PerformOpReq) -> Result<kmr_wire::PerformOpRsp, String> {
+pub(crate) fn process(ta: &mut KeyMintTa, req: kmr_wire::PerformOpReq) -> Result<kmr_wire::PerformOpRsp, String> {
     let req_data = req.into_vec().map_err(|e| format!("request cbor: {e:?}"))?;
     let rsp_data = ta.process(&req_data);
     let env = kmr_wire::types::PerformOpResponse::from_slice(&rsp_data)
@@ -483,6 +483,16 @@ pub unsafe extern "C" fn kl_km_generate_key(
         Ok(_) => KL_ERR_INTERNAL,
         Err(_) => KL_ERR_TA,
     }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn kl_km_last_error_text(buf: *mut u8, cap: usize) -> usize {
+    let text = kmr_ta::kl_err_text().as_bytes();
+    let n = core::cmp::min(text.len(), cap);
+    if !buf.is_null() && n > 0 {
+        core::ptr::copy_nonoverlapping(text.as_ptr(), buf, n);
+    }
+    n
 }
 
 #[no_mangle]

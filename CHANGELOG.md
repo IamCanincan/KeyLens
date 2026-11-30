@@ -2,6 +2,22 @@
 
 ---
 
+#### 2026-11-30 PKCS#8 EC 导入：应用导入的密钥也留在软件 TA
+
+- 修 `kmr-common` 的 PKCS#8 EC 导入：内层 SEC1 `ECPrivateKey` 通常不带曲线参数（参数在
+  PKCS#8 的 `AlgorithmIdentifier` 里），BoringSSL 的 `d2i_ECPrivateKey` 会以
+  `MISSING_PARAMETERS` 拒收。新增 `nist_key_der()`：缺参数时按 PKCS#8 的曲线 OID
+  重新编码成带 `[0] namedCurve` 的 SEC1 再交给 BoringSSL；裸标量写法原样放行。
+- 效果：应用（例如 Duck Detector）导入的 EC 私钥不再回落真 TEE。真机日志由
+  `import: TA failed rc=3, forwarding to real TEE` 变成
+  `imported key served by software TA (keyblob 300~307 bytes, chain 1)`。
+- 诊断设施：`kmr-ta` 增加 no_std 的错误文本通道（`kl_record_err` / `kl_err_text`），
+  `keylens-km` 导出 `kl_km_last_error_text()`，`keymint_local.cpp` 的回落日志会带上
+  具体原因；`keylens-km-selftest` 新增 `import <keybox.xml> <pkcs8.der>` 与
+  `import-parse <pkcs8.der>`（真机上没有其它能直接喂 PKCS#8 的客户端）。
+- 真机验证：selftest `import=ok keyblob_bytes=299`；`keystore_cli_v2 generate/sign-verify`
+  正常；`doctor` 23 项 bad=0 warn=3；`compat` 8 项 ready。
+
 #### 2026-11-30 反检测审计补两项：ptrace 与未 unlink 的映射
 
 - `audit` 新增两条真机可读的痕迹检查：`tracer_pid`（keystore2 的 `TracerPid` 必须是 0，

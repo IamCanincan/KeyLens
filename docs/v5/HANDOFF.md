@@ -181,16 +181,21 @@ node tools/pi-play.mjs --wait 40                                             # �
    - ① 认证绑定密钥（`USER_SECURE_ID` / `USER_AUTH_TYPE`）：**已有开关**（见 §16）：
      `auth-token mode=strict` 保持原来的「转发真 TEE」，`mode=relaxed` 让它们也走软件 TA
      （TA 跳过 authToken 的 MAC，其余检查照旧）。默认 strict。
-   - ③ isolated 进程（uid 90000–99999）与 SDK sandbox / PCC：`IsTarget()` 整段 fail-open，
-     非目标应用的隔离进程也会被接管。要按宿主判定（`ro.system.app_zygote` 不是真进程名、
-     得向上找父包）。
-   - ④ bootkey / boothash / module hash：现在来自安装种子派生，不是真实系统度量（OMK 有 auto/random/显式）。
-   - ⑤ 多用户 / 工作资料：targets 按包名、uid 单用户，没覆盖。
+   - ③ isolated 进程 / SDK sandbox / PCC：**已完成**（见 §17.1）：解析调用方 `/proc/<pid>/cmdline` 的包名，
+     按 `/data/user/<uid/100000>/<pkg>` 再回落 `/data/data/<pkg>` 反查宿主 uid，宿主不在名单就交还真 TEE；
+     解析失败仍 fail-open（宁可少接管，不打断 DroidGuard）。
+   - ④ bootkey / boothash / module hash：**已完成**（见 §17.2）：`boot-source mode=system` 取
+     `ro.boot.vbmeta.digest` / `public_key_digest` / `verifiedbootstate` / `device_state` 写 `.kl-rot`，
+     自检证明两个摘要逐字节进了证词叶证书；默认仍 `keybox`（与伪装指纹不再自洽）。
+   - ⑤ 多用户 / 工作资料：**已完成**（见 §18.2）：targets 走 `pm list users` + `pm list packages -U`
+     `--user <id>`，真机在用户 15 装 QQ 后 `targets resolve` 出现 `1510287` 一类 uid；顺带修了带模块时
+     `pm create-user` 建不出 FBE storage key 的 bug。
    - ⑥ 根隐藏 / 反检测：只到 `FORCE_DENYLIST_UNMOUNT`，没有 Shamiko 级的挂载/模块/zygisk 痕迹隐藏；
   模块侧能做的是「自己不留痕」，`audit` 现在已覆盖模块目录/keystore 文件权限、属性泄漏、注入库越界、
   `TracerPid`、未 unlink 的映射五项（见 §18.3），真机 274 项检查全绿。
-   - ⑦ `spoofVendingFinger` / `spoofVendingSdk`：未逐项验证（`docs/OMK-PIF-GAP.md` 仍标 P1）。
-
+   - ⑦ `spoofVendingFinger` / `spoofVendingSdk`：**已完成**（见 §18.4），真机日志与三绿都验过。
+   - ⑧ 应用 PKCS#8 EC 导入：**已完成**（见 §19）：内层 SEC1 缺曲线参数时按 PKCS#8 的 OID 补齐再交给
+     BoringSSL，导入不再回落真 TEE；真机日志 `imported key served by software TA`。
 `doctor` 的 selftest 成功结果已按开机和输入文件状态缓存。首次体检运行自检。自检程序、keybox 或相关状态变更后重新检查。2026-11-29 在 XQ-DQ72 上用临时 ARM64 二进制和独立 `KEYLENS_HOME` 测了 10 组。整条 `doctor` 命令的中位耗时从冷缓存 142.2 ms 降至热缓存 105.0 ms（约 26%）。每组冷、热输出逐字节一致，热读未重写缓存。临时副本测试已清理，手机在测试前后保持同一开机会话。
 
 ## 9. 已验证的否决记录（别重做）
@@ -791,9 +796,9 @@ KeyLensKeyMint` 里没有 `setAdditionalAttestationInfo: stored`），所以记�
 
 顺带澄清一个容易误读的日志：`import: TA failed rc=3, forwarding to real TEE` 只出现在
 **没请求证词**的导入（`if (!attesting && real_ != nullptr)`）。带证词的导入不会回落，而是
-直接把 TA 的错误返回——所以「导入路径泄漏真机链」不成立。回落本身是为了保住应用导入能力
-（标准 PKCS#8 内层 SEC1 的 EC 密钥，kmr-ta 按 AOSP 现状会以 BoringSslError 失败），真正
-的改进方向是把 PKCS#8 解析补上，让这类导入也留在软件 TA。
+直接把 TA 的错误返回——所以「导入路径泄漏真机链」不成立。回落本身是为了保住应用导入能力；
+当时 EC 那一支会命中回落（细节与修复见 §19），现在 EC PKCS#8 导入已经不再回落，回落只剩
+「TA 真的不支持这种封装」的兜底。
 
 
 **没有做** Shamiko 级的挂载/命名空间隐藏，理由：本模块不往应用命名空间挂任何东西
@@ -814,3 +819,69 @@ PIFork 的 `spoofVendingFinger` 与 `spoofVendingBuild` 不等价：前者只换
 `Vending SDK_INT spoofed to 32`。两项验证完已恢复 `spoofVendingBuild=true`、
 `spoofVendingFinger=false`、`spoofVendingSdk=false`。`node tools/pi-play.mjs --wait 40`
 在这轮改动之后仍然是 `play: 3/3 [BASIC DEVICE STRONG]`。
+## 19. PKCS#8 EC 导入补齐：应用导入的密钥也留在软件 TA
+
+### 19.1 症状与根因
+
+`com.eltavine.duckdetector` 每次启动，`KeyLensKeyMint` 都会出现 3 次
+`import: TA failed rc=3, forwarding to real TEE`——应用导入的 EC 私钥被软件 TA 拒收、
+回落到真 TEE。真 TEE 的 keyblob 后续按 magic 判定自动走真 HAL，功能不坏，但对「所有
+密钥都在自己链上」这个目标是缺口。
+
+根因不在「DER 被当标量」，而在**内层 SEC1 缺曲线参数**：
+
+- 标准 PKCS#8（OpenSSL / Java 导出）里，`AlgorithmIdentifier` 带曲线 OID，内层
+  `ECPrivateKey` 通常**不带** `parameters`。
+- `kmr-common` 把内层 DER 原样塞进 `NistKey`，BoringSSL 用
+  `d2i_ECPrivateKey` 解析，缺参数直接 `MISSING_PARAMETERS`
+  （`ec_asn1.cc:107`），TA 于是报 `BoringSslError`。
+- AOSP reference TA 用纯 Rust 实现，把 `privateKey` 当**裸标量**用；所以这段代码在
+  reference TA 上「看起来能用」，在 BoringSSL 后端上不行。
+
+### 19.2 修法
+
+`native/third_party/keymint/common/src/crypto/ec.rs` 新增 `nist_key_der()`：解析内层
+SEC1，若 `parameters` 缺失，就从 PKCS#8 的 `AlgorithmIdentifier` 取曲线 OID，重新编码成
+带 `[0] namedCurve` 的 `ECPrivateKey` 再交给 BoringSSL；解析不出 SEC1 的（裸标量写法）
+原样返回，保持与 reference TA 兼容。四个曲线分支统一改用它。
+
+配套（都只为真机可验证）：
+
+- `native/keylens-km/src/capi.rs`：`process()` 提升为 `pub(crate)`；新增
+  `kl_km_last_error_text(buf, cap)`，把 `kmr-ta` 最近一次错误的可读文本拷出来
+  （`kl_record_err` / `kl_err_text` 在 `native/third_party/keymint/ta/src/lib.rs`，
+  no_std 的 400 字节静态缓冲）。
+- `native/keymint_local.cpp`：导入回落日志带上 TA 的错误文本；导入成功打
+  `imported key served by software TA (keyblob N bytes, chain M)`（在
+  `sink.Fill(out)` 之后打，否则是 0）。
+- `native/keylens-km/src/lib.rs` + `src/bin/selftest.rs`：`import_pkcs8_test()` 与
+  `kl-selftest import <keybox.xml> <pkcs8.der>` / `import-parse <pkcs8.der>`，真机上
+  没有别的客户端能直接喂 PKCS#8。
+
+### 19.3 真机验证
+
+- `openssl pkcs8 -topk8 -nocrypt -outform DER` 生成 P-256 密钥（`privateKey` 内层是
+  `306B0201010420…` 的 SEC1）。
+- 修复前：`kl-selftest import` → `import=fail error=ta error code -38 (ta: Der(TagUnknown
+  { byte: 43 }))`（我把标量直接喂给 BoringSSL 时的形态）；换成原样 DER → `-30000
+  BoringSslError: private_key_from_der_for_group … MISSING_PARAMETERS`。
+- 修复后：`kl-selftest import` → `import=ok keyblob_bytes=299`；`import-parse` → ok。
+- 应用侧：重启 keystore2 后启动 Duck Detector，日志变成 3 条
+  `imported key served by software TA (keyblob 300~307 bytes, chain 1)`，回落日志消失。
+- 回归：`keystore_cli_v2 generate/sign-verify` 正常（`Sign: 256 bytes` / `Verify: OK`）；
+  `doctor` 23 项 `bad=0 warn=3`；`compat` 8 项 `bad=0 warn=0 ready=true`。
+
+### 19.4 文件
+
+- `native/third_party/keymint/common/src/crypto/ec.rs`（`nist_key_der`）
+- `native/third_party/keymint/ta/src/lib.rs`（`kl_record_err` / `kl_err_text`）
+- `native/keylens-km/src/capi.rs`、`native/keylens-km/include/keylens_km.h`
+- `native/keylens-km/src/lib.rs`、`native/keylens-km/src/bin/selftest.rs`
+- `native/keymint_local.cpp`
+
+### 19.5 还差的
+
+- `kmr-common` / `keylens-km` 的 host 单测仍然跑不起来（`cargo test -p kmr-common` 要
+  联网下载 `hex`，`keylens-km` 要 `openssl-sys` 的 `pkg-config`），所以这一项的验证
+  完全靠真机 selftest 与日志。
+- 只验证了 P-256；P-384 / P-521 / Ed25519 的导入路径没单独跑。

@@ -116,10 +116,53 @@ fn mint(argv: &[String]) {
     println!("chain_bytes={}", joined.len());
 }
 
+/// `import <keybox.xml> <pkcs8.der>` — 用一把标准 PKCS#8 EC 私钥走一遍 importKey，
+/// 验证 TA 能自己接住（不再回落到真 TEE）。
+fn import(argv: &[String]) {
+    if argv.len() < 4 {
+        eprintln!("usage: keylens-km-selftest import <keybox.xml> <pkcs8.der>");
+        std::process::exit(2);
+    }
+    let xml = fs::read_to_string(&argv[2]).unwrap_or_else(|e| {
+        eprintln!("read {}: {e}", argv[2]);
+        std::process::exit(1);
+    });
+    let der = fs::read(&argv[3]).unwrap_or_else(|e| {
+        eprintln!("read {}: {e}", argv[3]);
+        std::process::exit(1);
+    });
+    match keylens_km::import_pkcs8_test(&xml, &der, keylens_km::PublicEcCurve::P256) {
+        Ok(blob) => println!("import=ok keyblob_bytes={}", blob.len()),
+        Err(e) => {
+            println!("import=fail error={e}");
+            std::process::exit(1);
+        }
+    }
+}
+
 fn main() {
     let argv: Vec<String> = std::env::args().collect();
     if argv.get(1).map(|s| s.as_str()) == Some("mint") {
         mint(&argv);
+        return;
+    }
+    if argv.get(1).map(|s| s.as_str()) == Some("import") {
+        import(&argv);
+        return;
+    }
+    if argv.get(1).map(|s| s.as_str()) == Some("import-parse") {
+        if argv.len() < 3 {
+            eprintln!("usage: keylens-km-selftest import-parse <pkcs8.der>");
+            std::process::exit(2);
+        }
+        let der = fs::read(&argv[2]).unwrap_or_else(|e| {
+            eprintln!("read {}: {e}", argv[2]);
+            std::process::exit(1);
+        });
+        match keylens_km::import_parse_only(&der) {
+            Ok(v) => println!("import-parse=ok {v}"),
+            Err(e) => println!("import-parse=fail error={e}"),
+        }
         return;
     }
     let path = match std::env::args().nth(1) {

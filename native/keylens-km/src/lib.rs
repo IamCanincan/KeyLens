@@ -29,6 +29,8 @@ use kmr_wire::rpc::MINIMUM_SUPPORTED_KEYS_IN_CSR;
 use kmr_wire::AttestationIdInfo;
 use kmr_wire::AsCborValue;
 
+pub use kmr_wire::keymint::EcCurve as PublicEcCurve;
+
 const APP_ID_DER: &[u8] = &[
     48, 24, 49, 20, 48, 18, 4, 13, 65, 110, 100, 114, 111, 105, 100, 83, 121, 115, 116, 101,
     109, 2, 1, 1, 49, 0,
@@ -503,6 +505,50 @@ pub fn selftest(keybox_xml: &str) -> Result<KeyCreationResult, String> {
     match envelope.rsp {
         Some(kmr_wire::PerformOpRsp::DeviceGenerateKey(resp)) => Ok(resp.ret),
         _other => Err("unexpected response".to_string()),
+    }
+}
+
+/// 只做 PKCS#8 解析这一步（不做密钥封装/证书），用于定位导入失败发生在哪一层。
+pub fn import_parse_only(der: &[u8]) -> Result<String, String> {
+    match kmr_common::crypto::ec::import_pkcs8_key(der) {
+        Ok(_km) => Ok("parsed".to_string()),
+        Err(e) => Err(format!("{:?}", e.kind())),
+    }
+}
+
+/// 导入一把标准 PKCS#8（内层 SEC1）EC 私钥，成功返回 keyblob。
+/// 只给 `keylens-km-selftest import` 用：真机上没有其它能直接喂 PKCS#8 的客户端。
+pub fn import_pkcs8_test(
+    keybox_xml: &str,
+    der: &[u8],
+    curve: kmr_wire::keymint::EcCurve,
+) -> Result<Vec<u8>, String> {
+    let (mut ta, _not_after, _magic, _version, _ids) = build_ta(keybox_xml)?;
+    let now = now_ms();
+    let params = vec![
+        KeyParam::KeySize(kmr_wire::KeySizeInBits(256)),
+        KeyParam::Algorithm(kmr_wire::keymint::Algorithm::Ec),
+        KeyParam::EcCurve(curve),
+        KeyParam::Purpose(KeyPurpose::Sign),
+        KeyParam::Purpose(KeyPurpose::Verify),
+        KeyParam::Digest(Digest::Sha256),
+        KeyParam::NoAuthRequired,
+        KeyParam::CertificateNotBefore(DateTime { ms_since_epoch: now - 86_400_000 }),
+        KeyParam::CertificateNotAfter(DateTime { ms_since_epoch: now + 365 * 86_400_000 }),
+        KeyParam::CertificateSerial(vec![1]),
+        KeyParam::CertificateSubject(SUBJECT_DER.to_vec()),
+    ];
+    let req = kmr_wire::PerformOpReq::DeviceImportKey(kmr_wire::types::ImportKeyRequest {
+        key_params: params,
+        key_format: kmr_wire::keymint::KeyFormat::Pkcs8,
+        key_data: der.to_vec(),
+        attestation_key: None,
+    });
+    match crate::capi::process(&mut ta, req)
+        .map_err(|e| format!("{e} (ta: {})", kmr_ta::kl_err_text()))?
+    {
+        kmr_wire::PerformOpRsp::DeviceImportKey(resp) => Ok(resp.ret.key_blob),
+        _ => Err("unexpected response".to_string()),
     }
 }
 

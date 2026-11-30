@@ -760,18 +760,21 @@ class KlDevice : public BnKeyMintDevice {
                               static_cast<int32_t>(keyFormat), keyData.data(), keyData.size(),
                               OnKeyblob, OnCert, OnParam, &sink);
     if (rc != 0) {
-      // kmr-ta 的 PKCS#8 EC 导入直接拿 privateKey 字段当裸标量（AOSP 现状），标准
-      // PKCS#8（内层 SEC1）会以 BoringSslError 失败。导入的密钥不需要 keybox 证词，
-      // 所以没请求证词时回落到真 TEE：应用能继续导入，真 TEE 的 keyblob 后续按
-      // magic 判定自动走真 HAL。
+      // 走到这里说明软件 TA 拒收这份导入材料（例如非 PKCS#8 的自定义封装）。
+      // 导入的密钥不需要 keybox 证词，所以没请求证词时回落到真 TEE：应用能继续导入，
+      // 真 TEE 的 keyblob 后续按 magic 判定自动走真 HAL。
       if (!attesting && real_ != nullptr) {
-        LOGW("import: TA failed rc=%d, forwarding to real TEE", rc);
+        char ta_err[200] = {0};
+        size_t n = kl_km_last_error_text(reinterpret_cast<uint8_t*>(ta_err), sizeof(ta_err) - 1);
+        LOGW("import: TA failed rc=%d (%s), forwarding to real TEE", rc, n ? ta_err : "no detail");
         ForwardingGuard g;
         return real_->importKey(keyParams, keyFormat, keyData, attestationKey, out);
       }
       return ErrorStatus(rc);
     }
     sink.Fill(out);
+    LOGI("imported key served by software TA (keyblob %zu bytes, chain %zu)",
+         out->keyBlob.size(), out->certificateChain.size());
     auto kc = BuildKeyCharacteristics(keyParams, KeyOrigin::IMPORTED);
     out->keyCharacteristics.assign(1, std::move(kc));
     {

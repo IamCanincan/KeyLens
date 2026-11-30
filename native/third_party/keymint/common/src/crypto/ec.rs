@@ -402,6 +402,45 @@ pub fn import_pkcs8_key(data: &[u8]) -> Result<KeyMaterial, Error> {
     import_pkcs8_key_impl(&key_info)
 }
 
+/// Normalize the `privateKey` octets of a PKCS#8 EC key into a form the underlying
+/// [`Ec`] implementation can consume.
+///
+/// Two shapes show up in practice:
+/// * the AOSP reference implementation's "bare scalar" bytes, and
+/// * a SEC1 `ECPrivateKey` DER blob, which is what OpenSSL / Java produce.
+///
+/// For the SEC1 shape the embedded curve parameters are optional (they are normally carried
+/// in the PKCS#8 `AlgorithmIdentifier`), but BoringSSL's `d2i_ECPrivateKey` refuses a key
+/// without them, so re-encode the key with the named curve filled in when it is absent.
+fn nist_key_der(key_info: &pkcs8::PrivateKeyInfo) -> Result<Vec<u8>, Error> {
+    let raw = key_info.private_key;
+    let Ok(inner) = sec1::EcPrivateKey::from_der(raw) else {
+        // Not SEC1 DER: assume the reference implementation's raw scalar bytes.
+        return try_to_vec(raw);
+    };
+    if inner.parameters.is_some() {
+        return try_to_vec(raw);
+    }
+    let params = key_info.algorithm.parameters.as_ref().ok_or_else(|| {
+        km_err!(
+            InvalidArgument,
+            "PKCS#8 EC key has no curve parameters under OID {:?}",
+            key_info.algorithm.oid
+        )
+    })?;
+    let curve_oid: pkcs8::ObjectIdentifier = params.decode_as().map_err(|_e| {
+        km_err!(InvalidArgument, "PKCS#8 EC key has unrecognized curve parameters")
+    })?;
+    let rebuilt = sec1::EcPrivateKey {
+        parameters: Some(sec1::EcParameters::NamedCurve(curve_oid)),
+        ..inner
+    };
+    let der = rebuilt
+        .to_der()
+        .map_err(|e| der_err!(e, "failed to re-encode SEC1 EC private key with curve parameters"))?;
+    Ok(der)
+}
+
 /// Import a `pkcs8::PrivateKeyInfo` EC key.
 fn import_pkcs8_key_impl(key_info: &pkcs8::PrivateKeyInfo) -> Result<KeyMaterial, Error> {
     let algo_params = key_info.algorithm.parameters;
@@ -419,16 +458,16 @@ fn import_pkcs8_key_impl(key_info: &pkcs8::PrivateKeyInfo) -> Result<KeyMaterial
                 .map_err(|_e| km_err!(InvalidArgument, "imported key has no OID parameter"))?;
             let (curve, key) = match curve_oid {
                 ALGO_PARAM_P224_OID => {
-                    (EcCurve::P224, Key::P224(NistKey(try_to_vec(key_info.private_key)?)))
+                    (EcCurve::P224, Key::P224(NistKey(nist_key_der(key_info)?)))
                 }
                 ALGO_PARAM_P256_OID => {
-                    (EcCurve::P256, Key::P256(NistKey(try_to_vec(key_info.private_key)?)))
+                    (EcCurve::P256, Key::P256(NistKey(nist_key_der(key_info)?)))
                 }
                 ALGO_PARAM_P384_OID => {
-                    (EcCurve::P384, Key::P384(NistKey(try_to_vec(key_info.private_key)?)))
+                    (EcCurve::P384, Key::P384(NistKey(nist_key_der(key_info)?)))
                 }
                 ALGO_PARAM_P521_OID => {
-                    (EcCurve::P521, Key::P521(NistKey(try_to_vec(key_info.private_key)?)))
+                    (EcCurve::P521, Key::P521(NistKey(nist_key_der(key_info)?)))
                 }
                 oid => {
                     return Err(km_err!(

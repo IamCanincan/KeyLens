@@ -54,6 +54,60 @@ mod operation;
 pub mod rkp;
 mod secret;
 
+// KL-DEBUG: a tiny no_std error channel for on-device diagnostics. `process()` only
+// returns an error *code* on the wire, so the human-readable cause is stashed here and
+// the caller (keylens-km) can read it back in-process.
+const KL_ERR_CAP: usize = 400;
+static mut KL_ERR_TEXT: [u8; KL_ERR_CAP] = [0; KL_ERR_CAP];
+static mut KL_ERR_LEN: usize = 0;
+
+struct KlErrWriter;
+impl core::fmt::Write for KlErrWriter {
+    fn write_str(&mut self, s: &str) -> core::fmt::Result {
+        unsafe {
+            let len = KL_ERR_LEN;
+            if len >= KL_ERR_CAP {
+                return Ok(());
+            }
+            let n = core::cmp::min(s.len(), KL_ERR_CAP - len);
+            // Go through a raw pointer: taking `&mut KL_ERR_TEXT` would create a
+            // reference to a mutable static (denied as `static_mut_refs`).
+            let buf = core::slice::from_raw_parts_mut(
+                core::ptr::addr_of_mut!(KL_ERR_TEXT) as *mut u8,
+                KL_ERR_CAP,
+            );
+            buf[len..len + n].copy_from_slice(&s.as_bytes()[..n]);
+            KL_ERR_LEN = len + n;
+        }
+        Ok(())
+    }
+}
+
+/// Record the debug rendering of an error for later in-process retrieval.
+pub fn kl_record_err(e: &Error) {
+    unsafe {
+        KL_ERR_LEN = 0;
+    }
+    let mut w = KlErrWriter;
+    let written = match e.location() {
+        Some(loc) => core::fmt::write(
+            &mut w,
+            format_args!("{:?} at {}:{}", e.kind(), loc.file, loc.line),
+        ),
+        None => core::fmt::write(&mut w, format_args!("{:?}", e.kind())),
+    };
+    let _ = written;
+}
+
+/// Text recorded by the most recent [`kl_record_err`] call.
+pub fn kl_err_text() -> &'static str {
+    unsafe {
+        let buf =
+            core::slice::from_raw_parts(core::ptr::addr_of!(KL_ERR_TEXT) as *const u8, KL_ERR_LEN);
+        core::str::from_utf8(buf).unwrap_or("<invalid utf8>")
+    }
+}
+
 use keys::KeyImport;
 use operation::{OpHandle, Operation};
 
@@ -866,7 +920,11 @@ impl KeyMintTa {
                     KeyImport::NonWrapped,
                 ) {
                     Ok(ret) => op_ok_rsp(PerformOpRsp::DeviceImportKey(ImportKeyResponse { ret })),
-                    Err(e) => op_error_rsp(ImportKeyRequest::CODE, e),
+                    Err(e) => {
+                        // KL-DEBUG: temporary diagnostics for PKCS#8 EC import.
+                        kl_record_err(&e);
+                        op_error_rsp(ImportKeyRequest::CODE, e)
+                    }
                 }
             }
             PerformOpReq::DeviceImportWrappedKey(req) => {
