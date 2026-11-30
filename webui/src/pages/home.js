@@ -32,6 +32,33 @@ function hero(status) {
   return box;
 }
 
+/* 上手三步：只在确实缺东西时出现，平时不占首屏。 */
+function nextSteps(status, pi, ctx) {
+  const kb = (status && status.keybox) || {};
+  const tg = (status && status.targets) || {};
+  const steps = [];
+  if (!kb.selected) {
+    steps.push(['还没有 keybox', '导入一份有效的 keybox，模块才能签出完整的证明链。', 'evidence', '去导入']);
+  } else if (kb.strong_ready && Number(kb.days_left) <= 7) {
+    steps.push(['keybox 快到期了', '还剩 ' + (kb.days_left ?? '?') + ' 天，换一份新的可以避免 STRONG 掉档。', 'evidence', '去换一份']);
+  }
+  if (!Number(tg.count || 0)) {
+    steps.push(['名单是空的', '选几个要拦截的应用，它们才会拿到伪装后的身份。', 'targets', '去选应用']);
+  }
+  if (!steps.length) return null;
+  const box = card('kl-card-pad');
+  for (const [title, desc, tab, label] of steps) {
+    const line = el('div', 'kl-row');
+    const text = el('div', 'kl-entry-text');
+    text.appendChild(el('span', 'kl-entry-label', title));
+    text.appendChild(el('span', 'kl-entry-desc', desc));
+    line.appendChild(text);
+    line.appendChild(btn(label, { variant: 'tonal', onClick: () => ctx.go(tab) }));
+    box.appendChild(line);
+  }
+  return section('先做这两件', box);
+}
+
 function metrics(status, doctor) {
   const kb = (status && status.keybox) || {};
   const tg = (status && status.targets) || {};
@@ -168,6 +195,8 @@ export async function render(ctx) {
   const page = el('div', 'kl-page');
 
   page.appendChild(hero(status));
+  const steps = nextSteps(status, pi.data, ctx);
+  if (steps) page.appendChild(steps);
   page.appendChild(section('关键指标', metrics(status, doctor)));
   page.appendChild(section('三绿就绪', readyCard(pi.data, ctx)));
 

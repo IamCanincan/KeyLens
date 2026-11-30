@@ -149,6 +149,44 @@ export function iconBtn(name, opts = {}) {
   return b;
 }
 
+/**
+ * 折叠块：默认收起，点标题才展开，展开时才调用 build()。
+ *
+ * 页面里那些「一年用一次」的操作（策略开关、池管理、来源清单）塞进这里，
+ * 首屏就只剩下日常动作。build() 可以返回节点、节点数组或 null。
+ */
+export function disclosure(label, build, opts = {}) {
+  const box = el('div', 'kl-fold');
+  const head = el('button', 'kl-fold-head');
+  head.type = 'button';
+  const caret = el('span', 'kl-fold-caret');
+  caret.appendChild(icon('chevron'));
+  head.appendChild(caret);
+  head.appendChild(el('span', 'kl-fold-label', label));
+  if (opts.hint) head.appendChild(el('span', 'kl-fold-hint', opts.hint));
+  const body = el('div', 'kl-fold-body');
+  let built = false;
+  let open = !!opts.open;
+  const apply = () => {
+    body.style.display = open ? '' : 'none';
+    caret.style.transform = open ? 'rotate(90deg)' : '';
+    head.setAttribute('aria-expanded', open ? 'true' : 'false');
+  };
+  head.addEventListener('click', () => {
+    open = !open;
+    if (open && !built) {
+      built = true;
+      const made = build();
+      for (const n of [].concat(made || [])) if (n) body.appendChild(n);
+    }
+    apply();
+  });
+  apply();
+  box.appendChild(head);
+  box.appendChild(body);
+  return box;
+}
+
 export function empty(text, hint) {
   const e = el('div', 'kl-empty');
   e.appendChild(icon('info', { cls: 'kl-empty-icon' }));

@@ -2,6 +2,20 @@
 
 ---
 
+#### 2026-11-30 界面分层：日常动作留在首屏，高级操作收进折叠
+
+- 新增折叠组件 `disclosure()`（`webui/src/ui.js` + `webui/src/style.css` 的 `.kl-fold*`），
+  展开前不渲染内容。
+- 身份页：身份层作用域 / 商店签名范围 / 身份自动更新 收进「高级」；
+  证据页：keybox 8 个按钮 → 3 个主按钮 +「更多 keybox 操作」；首页新增「先做这两件」引导卡
+  （没有 keybox / 快到期 / 名单为空时才出现）。
+- **修语义问题**：`props-on/off` 与 `identity.prop` 的 `spoofProps` 是同一件事的两份记录，
+  原来关一个另一个还在生效。现在 `props::set_masking()` 与 `identity::save()` 双向同步，
+  新增 `identity::set_flag_quiet()` 与单测 `props_flag_and_spoof_props_stay_in_sync`。
+- `cargo test` 94 项、`ui-render` 35 项全过。
+
+---
+
 #### 2026-11-30 身份页「按应用覆盖」修好，冗余实现清理
 
 - **修 bug**：身份页读 `profile-list` 的返回值读错了字段（`profs.profiles` 应为

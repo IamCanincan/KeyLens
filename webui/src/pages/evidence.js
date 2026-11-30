@@ -5,7 +5,7 @@
 import { load, write, b64 } from '../api.js';
 import {
   el, card, section, row, chip, badge, btn, icon, iconBtn, toast, field, sheet, closeDialog,
-  fmtDays, fmtTime, fmtBytes, empty, table, pageHead,
+  fmtDays, fmtTime, fmtBytes, empty, table, pageHead, disclosure,
 } from '../ui.js';
 
 const STATUS_TEXT = { active: '生效中', valid: '可用', soon: '快到期', expired: '已过期' };
@@ -341,9 +341,9 @@ export async function render(ctx) {
   bindBox.appendChild(bindActs);
   page.appendChild(section('按应用 keybox', bindBox));
 
+  // 首屏只留三件事：拿到新 keybox、换一份、查吊销。其余一年用一次，收进折叠。
   const acts = el('div', 'kl-actions kl-actions-wrap');
   acts.appendChild(btn('保存新 keybox', { icon: 'save', variant: 'filled', onClick: () => sheet(Object.assign({ title: '保存 keybox' }, saveSheet(ctx))) }));
-  acts.appendChild(btn('从链接导入', { icon: 'download', variant: 'tonal', onClick: () => sheet(Object.assign({ title: '导入 keybox' }, importSheet(ctx))) }));
   acts.appendChild(btn('启用下一份', {
     icon: 'play',
     variant: 'tonal',
@@ -351,48 +351,6 @@ export async function render(ctx) {
       const r = await write('keybox-next');
       if (!r.ok) toast('切换失败：' + r.error, 'bad');
       else toast('已启用 ' + (r.data.file || '下一份'), 'ok');
-      ctx.refresh();
-    },
-  }));
-  acts.appendChild(btn('清理过期', {
-    icon: 'trash',
-    variant: 'tonal',
-    onClick: async () => {
-      const r = await write('keybox-prune');
-      if (!r.ok) toast('清理失败：' + r.error, 'bad');
-      else toast(r.data.removed ? '已归档 ' + r.data.removed + ' 份过期 keybox' : '没有需要清理的', 'ok');
-      ctx.refresh();
-    },
-  }));
-  acts.appendChild(btn('重签旧链', {
-    icon: 'key',
-    variant: 'tonal',
-    onClick: async () => {
-      const r = await write('keys', { all: '1' });
-      if (!r.ok) toast('重签失败：' + r.error, 'bad');
-      else if (!r.data.rewritten) toast('名单里没有带证书的旧链（' + (r.data.uids || 0) + ' 个应用都是对称密钥）', 'ok');
-      else toast('已重签 ' + r.data.rewritten + ' 条旧链' + (r.data.failed ? '，失败 ' + r.data.failed : ''), r.data.failed ? 'warn' : 'ok');
-      ctx.refresh();
-    },
-  }));
-  acts.appendChild(btn('自动拉取来源…', {
-    icon: 'download',
-    variant: 'tonal',
-    onClick: async () => {
-      const r = await load('keybox-sources', {}, { noCache: true });
-      const cur = (r.data && r.data.sources) || [];
-      sheet(Object.assign({ title: '自动拉取来源' }, sourcesSheet(ctx, cur.join('\n'))));
-    },
-  }));
-  acts.appendChild(btn('拉取候选', {
-    icon: 'download',
-    variant: 'tonal',
-    onClick: async () => {
-      const r = await write('keybox-fetch');
-      if (!r.ok) toast('拉取失败：' + r.error, 'bad');
-      else if (r.data.imported) toast('已入库 ' + (r.data.keybox.file || '新 keybox'), 'ok');
-      else if ((r.data.tried || []).length) toast('候选都没通过校验：' + (r.data.rejected || [])[0], 'warn');
-      else toast('没有配置来源（点「自动拉取来源…」填，或写 url=… 直接指定一个链接）', 'warn');
       ctx.refresh();
     },
   }));
@@ -407,6 +365,52 @@ export async function render(ctx) {
     },
   }));
   page.appendChild(acts);
+
+  const moreActs = el('div', 'kl-actions kl-actions-wrap');
+  moreActs.appendChild(btn('从链接导入', { icon: 'download', variant: 'text', onClick: () => sheet(Object.assign({ title: '导入 keybox' }, importSheet(ctx))) }));
+  moreActs.appendChild(btn('清理过期', {
+    icon: 'trash',
+    variant: 'text',
+    onClick: async () => {
+      const r = await write('keybox-prune');
+      if (!r.ok) toast('清理失败：' + r.error, 'bad');
+      else toast(r.data.removed ? '已归档 ' + r.data.removed + ' 份过期 keybox' : '没有需要清理的', 'ok');
+      ctx.refresh();
+    },
+  }));
+  moreActs.appendChild(btn('重签旧链', {
+    icon: 'key',
+    variant: 'text',
+    onClick: async () => {
+      const r = await write('keys', { all: '1' });
+      if (!r.ok) toast('重签失败：' + r.error, 'bad');
+      else if (!r.data.rewritten) toast('名单里没有带证书的旧链（' + (r.data.uids || 0) + ' 个应用都是对称密钥）', 'ok');
+      else toast('已重签 ' + r.data.rewritten + ' 条旧链' + (r.data.failed ? '，失败 ' + r.data.failed : ''), r.data.failed ? 'warn' : 'ok');
+      ctx.refresh();
+    },
+  }));
+  moreActs.appendChild(btn('自动拉取来源…', {
+    icon: 'download',
+    variant: 'text',
+    onClick: async () => {
+      const r = await load('keybox-sources', {}, { noCache: true });
+      const cur = (r.data && r.data.sources) || [];
+      sheet(Object.assign({ title: '自动拉取来源' }, sourcesSheet(ctx, cur.join('\n'))));
+    },
+  }));
+  moreActs.appendChild(btn('拉取候选', {
+    icon: 'download',
+    variant: 'text',
+    onClick: async () => {
+      const r = await write('keybox-fetch');
+      if (!r.ok) toast('拉取失败：' + r.error, 'bad');
+      else if (r.data.imported) toast('已入库 ' + (r.data.keybox.file || '新 keybox'), 'ok');
+      else if ((r.data.tried || []).length) toast('候选都没通过校验：' + (r.data.rejected || [])[0], 'warn');
+      else toast('没有配置来源（点「自动拉取来源…」填，或写 url=… 直接指定一个链接）', 'warn');
+      ctx.refresh();
+    },
+  }));
+  page.appendChild(disclosure('更多 keybox 操作', () => moreActs, { hint: '导入链接、过期清理、重签、自动拉取' }));
 
   /* 启动度量 */
   if (boot.data) {

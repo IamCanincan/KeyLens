@@ -3,7 +3,7 @@
 import { load, write, identities, b64 } from '../api.js';
 import {
   el, card, section, chip, btn, icon, iconBtn, toast, field, switchRow, sheet, closeDialog,
-  pageHead, empty,
+  pageHead, empty, disclosure,
 } from '../ui.js';
 
 const TEXT_KEYS = [
@@ -176,7 +176,7 @@ export async function render(ctx) {
   }
   scBox.appendChild(scRow);
   scBox.appendChild(el('p', 'kl-hint', '作用域改的是配置，立刻对新启动的应用生效；身份层代码本身要重启手机才换。'));
-  page.appendChild(section('身份层作用域', scBox));
+  const advSections = [section('身份层作用域', scBox)];
 
   /* 商店签名范围：只装 binder hook 改写 PackageInfo 回包，不做机型/属性伪装 */
   const sgBox = card('kl-card-pad');
@@ -202,7 +202,7 @@ export async function render(ctx) {
   }
   sgBox.appendChild(sgRow);
   sgBox.appendChild(el('p', 'kl-hint', '只对上面的「商店签名」开着时有效；32 位应用进程装不了这个 hook。'));
-  page.appendChild(section('商店签名范围', sgBox));
+  advSections.push(section('商店签名范围', sgBox));
 
   /* 身份自动更新：从清单拉候选（PIF 风格 JSON 或 KEY=VALUE），补丁最新优先，失败退回缓存 */
   const rfBox = card('kl-card-pad');
@@ -270,7 +270,12 @@ export async function render(ctx) {
   }));
   rfBox.appendChild(rfRow);
   rfBox.appendChild(el('p', 'kl-hint', '拉下来的清单会缓存在模块目录，断网时退回上一份；改完身份对之后新启动的应用生效，GMS 与商店会自动重启。'));
-  page.appendChild(section('身份自动更新', rfBox));
+  advSections.push(section('身份自动更新', rfBox));
+
+  // 日常只改伪装开关与明细；作用域、签名范围、自动更新都是「配一次就不动」的，收进折叠。
+  page.appendChild(disclosure('高级：作用域、签名范围、自动更新', () => advSections, {
+    hint: '配一次就不常改',
+  }));
 
   /* 按应用的身份：profiles/<包名>.prop，覆盖全局身份的个别键。 */
   const profs = await load('profile-list', {}, { noCache: true });

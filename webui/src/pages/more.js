@@ -10,9 +10,9 @@ import {
 } from '../ui.js';
 
 const ENTRIES = [
-  { sub: 'doctor', label: '体检', desc: '21 项自检，看异常与建议', icon: 'check' },
-  { sub: 'backups', label: '备份', desc: '名单 / 身份 / 开关的快照', icon: 'backup' },
+  { sub: 'doctor', label: '体检', desc: '23 项自检，看异常与建议', icon: 'check' },
   { sub: 'logs', label: '日志', desc: '模块运行日志', icon: 'logs' },
+  { sub: 'backups', label: '备份', desc: '名单 / 身份 / 开关的快照', icon: 'backup' },
   { sub: 'update', label: '更新', desc: '检查渠道与安装新版本', icon: 'update' },
   { sub: 'settings', label: '设置', desc: '主题、属性伪装、环境自查', icon: 'settings' },
   { sub: 'about', label: '关于', desc: '版本、路径、契约', icon: 'info' },

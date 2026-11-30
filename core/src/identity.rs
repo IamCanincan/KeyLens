@@ -258,6 +258,10 @@ pub fn save(paths: &Paths, raw_b64: &str) -> Result<J> {
     }
     state::write_atomic(&path, body.as_bytes(), "root:root", 0o600, None)
         .map_err(|e| Error::io("写 identity.prop", e))?;
+    // spoofProps 与 props_off 是同一件事的两处记录，保存时对齐，免得两个开关打架。
+    if let Some((_, v)) = merged.iter().find(|(k, _)| k == "spoofProps") {
+        sync_props_flag(paths, v == "true");
+    }
     write_hal_info(paths)?;
     // 身份换了，ro.build.flavor 这类期望值跟着变，属性缓存必须作废。
     crate::props::invalidate(paths);
@@ -268,6 +272,48 @@ pub fn save(paths: &Paths, raw_b64: &str) -> Result<J> {
         .uint("fields", merged.len() as u64)
         .str("restarted", &restarted.join(" "));
     Ok(d)
+}
+
+/// 只改一个开关：不重启 GMS、不重算证词，只把 identity.prop 里那一行换掉。
+///
+/// `props-on/off` 用它把 `spoofProps` 与开关文件 `props_off` 对齐——同一件事只留一个语义，
+/// 用户在「设置」里关掉属性伪装，身份层不会还在偷偷改写进程属性。
+pub fn set_flag_quiet(paths: &Paths, key: &str, value: &str) -> Result<()> {
+    if !ALLOWED.contains(&key) {
+        return Err(Error::Usage(format!("unknown identity field: {key}")));
+    }
+    let path = paths.file("identity");
+    let old = state::read_kv(&path);
+    if old.is_empty() {
+        // 还没有身份文件：等 identity-save 时一起写，这里不凭空造一份只有开关的文件。
+        return Ok(());
+    }
+    let mut merged: Vec<(String, String)> = old
+        .iter()
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect();
+    match merged.iter_mut().find(|(k, _)| k == key) {
+        Some(slot) => slot.1 = value.to_string(),
+        None => merged.push((key.to_string(), value.to_string())),
+    }
+    let body: String = merged
+        .iter()
+        .map(|(k, v)| format!("{k}={v}\n"))
+        .collect();
+    state::write_atomic(&path, body.as_bytes(), "root:root", 0o600, None)
+        .map_err(|e| Error::io("写 identity.prop", e))?;
+    crate::props::invalidate(paths);
+    Ok(())
+}
+
+/// `props_off` 开关文件与 `spoofProps` 保持一致（写一个，另一个跟着走）。
+fn sync_props_flag(paths: &Paths, on: bool) {
+    let flag = paths.file("props_off");
+    if on {
+        let _ = fs::remove_file(&flag);
+    } else if !flag.exists() {
+        let _ = state::write_atomic(&flag, b"1\n", "root:root", 0o600, None);
+    }
 }
 
 /// `.kl-hal-info`：证词版本与补丁级别。os_version 缺省 170000（Android 17）。
@@ -481,5 +527,49 @@ mod tests {
         for k in SHOWN {
             assert!(ALLOWED.contains(&k), "SHOWN 里的 {k} 不可写");
         }
+    }
+
+    fn temp_paths(tag: &str) -> Paths {
+        let tmp = std::env::temp_dir().join(format!("kl-ident-{tag}-{}", std::process::id()));
+        Paths {
+            moddir: tmp.join("mod"),
+            home: tmp.join("home"),
+            ks: tmp.join("ks"),
+        }
+    }
+
+    /// props-on/off 与 spoofProps 必须同步：只有一处改、另一处还留着旧值的话，
+    /// 用户会看到「关了属性伪装但 GMS 里还在伪装」。
+    #[test]
+    fn props_flag_and_spoof_props_stay_in_sync() {
+        let p = temp_paths("props-sync");
+        state::ensure_dir_private(&p.home).unwrap();
+        // 还没有 identity.prop：set_flag_quiet 不该凭空造文件。
+        set_flag_quiet(&p, "spoofProps", "false").unwrap();
+        assert!(!std::path::Path::new(&p.file("identity")).exists());
+
+        let b64 = crate::b64::encode(b"FINGERPRINT=google/frankel_beta/frankel:17/BP1A/1:user/release-keys\nspoofProps=true\n");
+        save(&p, &b64).unwrap();
+        assert!(state::read_kv(&p.file("identity"))
+            .get("spoofProps")
+            .is_some_and(|v| v == "true"));
+
+        // 从「设置」里关掉属性伪装：两个地方都得变成 off。
+        crate::props::set_masking(&p, false).unwrap();
+        assert!(std::path::Path::new(&p.file("props_off")).exists());
+        assert_eq!(
+            state::read_kv(&p.file("identity")).get("spoofProps").map(String::as_str),
+            Some("false")
+        );
+
+        // 打开同理。
+        crate::props::set_masking(&p, true).unwrap();
+        assert!(!std::path::Path::new(&p.file("props_off")).exists());
+        assert_eq!(
+            state::read_kv(&p.file("identity")).get("spoofProps").map(String::as_str),
+            Some("true")
+        );
+
+        let _ = std::fs::remove_dir_all(p.home.parent().unwrap_or(std::path::Path::new("/tmp")));
     }
 }

@@ -897,3 +897,59 @@ SEC1，若 `parameters` 缺失，就从 PKCS#8 的 `AlgorithmIdentifier` 取曲�
   `sh tools/host-tests.sh` 会在 `/tmp` 里复制一份工作区、补一个最小的 `hex` 替身
   （crates.io 不可达），当前 **28 + 21 + 7 = 56 项全过**。脚本不碰仓库文件，可重复跑。
 - 只验证了 P-256；P-384 / P-521 / Ed25519 的导入路径没单独跑。
+
+## 20. 界面分层与开关语义合一（2026-11-30）
+
+### 20.1 为什么改
+
+57 条命令、5 个 tab、14 个二级页本身不算错，但**同一件事有两条入口**才是真问题：
+属性伪装有 `props-on/off`（开关文件）与 `spoofProps`（身份层改写进程属性）两份记录，
+关掉一个另一个还在生效；证据页的 keybox 操作区一口气 8 个按钮并排，日常动作被淹。
+这一轮只做「不动契约」的分层，外加修掉那份双记录。
+
+### 20.2 折叠组件
+
+`webui/src/ui.js` 新增 `disclosure(label, build, opts)`：标题行 + 延迟渲染的容器，
+展开前不构建内容（`build()` 只在第一次展开时调用），样式在 `webui/src/style.css`
+的 `.kl-fold*`。用法就一句：
+
+```js
+page.appendChild(disclosure('高级：作用域、签名范围、自动更新', () => advSections, { hint: '配一次就不常改' }));
+```
+
+### 20.3 页面改动
+
+- **身份页**：日常只留「伪装项」「按应用的身份」「明细」；身份层作用域、商店签名范围、
+  身份自动更新收进「高级」折叠。
+- **证据页**：keybox 操作区 8 个按钮收成 3 个主按钮（保存新 keybox / 启用下一份 /
+  吊销检查）+「更多 keybox 操作」折叠（从链接导入、清理过期、重签旧链、自动拉取来源…、拉取候选）。
+- **首页**：新增「先做这两件」引导卡，只在「没有 keybox」「keybox ≤7 天」「名单为空」
+  时出现，各自带跳到对应 tab 的按钮；平时不占首屏。
+- **更多页**：体检描述改成 23 项（原来写 21 项）。
+
+### 20.4 props 与 spoofProps 合一
+
+- `core/src/identity.rs` 新增 `pub fn set_flag_quiet(paths, key, value)`：只换 identity.prop
+  的一行（校验 `ALLOWED`、没文件时不凭空造），是「改开关不重启 GMS」的口子。
+  另有私有 `sync_props_flag(paths, on)`：`on` 删 `props_off`，`off` 写 `props_off`。
+- `identity::save()` 写完 identity.prop 后按 `spoofProps` 调 `sync_props_flag`，
+  `props::set_masking()` 写完开关文件后调 `set_flag_quiet`——**两个方向都同步**，
+  谁先改都不会出现「一个关了一个还开着」。
+- 单测 `identity::tests::props_flag_and_spoof_props_stay_in_sync` 覆盖四种状态
+  （无文件时不动、save 写 true、set_masking(false)、set_masking(true)）。
+
+### 20.5 验证
+
+- `cargo test --offline` → 94 passed（原 93 + 新增同步用例）。
+- `node tools/ui-render.mjs` → 35 项通过（含 home/identity/evidence/more 四个页面渲染）。
+- `node tools/doc-check.mjs` 通过；全量 `sh tools/build.sh`（dist zip 3235444 字节、
+  sha256 `94cce4273b446d5f473908b079874a0311df67adcd292c5453801214a1aef1c2`）与真机
+  `install-device.ps1` / `verify-device.ps1` 见提交记录。
+
+### 20.6 没做的（仍按第二档留着）
+
+- `autosync-on/off` 与 `restore-apps`/`remove-apps` 仍是 4 条命令 1 个概念；
+- `keybox-save` 与 `keybox-import` 只差输入形态；`profile-show` 可以并进 `profile-list pkg=…`；
+- `doctor`（23 项）与 `compat`（8 项）仍有 5 项重叠。
+
+这些要动命令契约、WebUI、文档与测例，等有第二台机器做回归时再一起做。
