@@ -3,7 +3,7 @@
 //! 体检的输出形状从「kv + TSV 混排」改成 JSON 数组，但**判定与文案沿用 v4**，
 //! 这样 WebUI 只需要换渲染，不需要重新推敲每一项的语义。
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
@@ -380,20 +380,22 @@ fn doctor(paths: &Paths) -> Result<J> {
             .map(|d| d.as_secs() as i64)
             .unwrap_or(0);
         if kcut > 0 {
-            let mut old_u: Vec<String> = Vec::new();
-            let mut new_u: Vec<String> = Vec::new();
+            // 按 uid 去重：日志里每次出证一行，同一应用会反复出现，
+            // 直接数行会把「357 条记录」说成「357 个应用」。
+            let mut old_u: BTreeSet<String> = BTreeSet::new();
+            let mut new_u: BTreeSet<String> = BTreeSet::new();
             for line in log.lines() {
                 let c: Vec<&str> = line.split('\t').collect();
                 if c.len() < 4 || !matches!(c[3], "generate" | "import") {
                     continue;
                 }
                 if c[0].parse::<i64>().unwrap_or(0) < kcut {
-                    old_u.push(c[1].to_string());
+                    old_u.insert(c[1].to_string());
                 } else {
-                    new_u.push(c[1].to_string());
+                    new_u.insert(c[1].to_string());
                 }
             }
-            let stale = old_u.iter().filter(|u| !new_u.contains(u)).count();
+            let stale = old_u.difference(&new_u).count();
             if stale > 0 {
                 rows.push(Row::warn(
                     "旧链",
