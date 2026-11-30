@@ -275,14 +275,37 @@ export async function render(ctx) {
   /* 按应用的身份：profiles/<包名>.prop，覆盖全局身份的个别键。 */
   const profs = await load('profile-list', {}, { noCache: true });
   const pBox = card('kl-card-pad');
-  const rows = (profs && profs.profiles) || [];
+  const rows = (profs.data && profs.data.profiles) || [];
   if (!rows.length) {
     pBox.appendChild(el('p', 'kl-hint', '还没有按应用单独配置的身份；默认所有应用共用上面的全局身份。'));
   }
   for (const row of rows) {
     const line = el('div', 'kl-row');
-    const name = el('span', 'kl-mono', row.pkg);
+    const name = btn(row.pkg, {
+      variant: 'text',
+      title: '查看这个应用覆盖了哪些键',
+      onClick: async () => {
+        const shown = await load('profile-show', { pkg: row.pkg }, { noCache: true });
+        const box = card('kl-card-pad');
+        const fields = (shown.data && shown.data.fields) || [];
+        if (!fields.length) box.appendChild(el('p', 'kl-hint', '这份配置读不出来：' + shown.error));
+        for (const f of fields) {
+          const r = el('div', 'kl-row');
+          r.appendChild(el('span', 'kl-mono', f.key));
+          const v = el('span', 'kl-mono', f.value);
+          v.style.flex = '1';
+          v.style.textAlign = 'right';
+          v.style.wordBreak = 'break-all';
+          r.appendChild(v);
+          box.appendChild(r);
+        }
+        box.appendChild(el('p', 'kl-hint', '这些键只在这个应用的进程里覆盖全局身份。'));
+        sheet({ title: row.pkg + ' 的身份覆盖', content: box });
+      },
+    });
     name.style.flex = '1';
+    name.style.justifyContent = 'flex-start';
+    name.style.textAlign = 'left';
     line.appendChild(name);
     line.appendChild(iconBtn('delete', {
       label: '删除',
