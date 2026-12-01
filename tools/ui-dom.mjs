@@ -285,7 +285,6 @@ function install(globals) {
     getComputedStyle: () => ({ getPropertyValue: () => '' }),
     addEventListener() {},
     removeEventListener() {},
-    location: { search: '', hash: '', href: 'http://localhost/' },
     navigator: { userAgent: 'keylens-render-test' },
   };
 
@@ -293,10 +292,33 @@ function install(globals) {
   // 好让「返回键回到上一页」这类逻辑能在自检里被测到。
   const listeners = new Map();
   const entries = [{ url: '' }];
+  let rawHash = '';
+  /* location.hash 的赋值在真浏览器里会「压一条历史 + 先 hashchange 再 popstate」。
+     这一条以前漏了，于是「深链接被打回主页」这个 bug 在自检里永远看不见。 */
+  const location = {
+    search: '',
+    get hash() { return rawHash; },
+    set hash(value) {
+      const s = String(value || '');
+      const next = s === '' ? '' : (s.startsWith('#') ? s : '#' + s);
+      if (next === rawHash) return;
+      rawHash = next;
+      entries.push({ url: next });
+      win.dispatchEvent({ type: 'hashchange' });
+      win.dispatchEvent({ type: 'popstate' });
+    },
+    get href() { return 'http://localhost/' + rawHash; },
+    replace(url) {
+      const s = String(url || '');
+      const i = s.indexOf('#');
+      rawHash = i >= 0 ? s.slice(i) : '';
+      entries[entries.length - 1] = { url: rawHash };
+    },
+  };
   const syncHash = (url) => {
     const s = String(url || '');
     const i = s.indexOf('#');
-    win.location.hash = i >= 0 ? s.slice(i) : '';
+    rawHash = i >= 0 ? s.slice(i) : '';
   };
   win.addEventListener = (type, fn) => {
     const list = listeners.get(type) || [];
@@ -342,6 +364,7 @@ function install(globals) {
       return moved;
     },
   };
+  win.location = location;
 
   const wanted = {
     document,

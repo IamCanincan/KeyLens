@@ -1436,3 +1436,25 @@ super_key / maintenance / metrics 一整层，5 万行级），不是像我们�
 - 真机验证：`tools/keybox-import.ps1 -File tests/fixtures/keybox-tricky-aosp.xml` 回
   `{"saved":true,"activated":false,…,"warning":"已放进池里但没有启用：…"}`，`keybox-pool` 里原来的
   `integritybox.xml` 仍是 selected + active，测试箱用 `keybox-delete` 删掉即可。
+
+### 27.7 深链接被 onPopState 打回主页（2026-12-01）
+
+一直没被发现的原因：底栏按钮走 `go()` → `pushState` + `apply()`，从不派发事件；只有「直接改地址栏 hash」
+（深链接、浏览器前进、WebView 恢复页面）才会走到 `popstate`。
+
+- 根因：`location.hash = '#/features'` 在浏览器里会**同时**派发 `hashchange` 与 `popstate`。
+  `hashchange` 先把页面渲染成功能页，紧接着 `onPopState()` 拿它当「返回」，算出
+  `want = parentOf(current) = 'home'`，落点 `features` 既不等于 want、深度也不更浅，于是走
+  「校正落点」分支 `pushHash('#/home')` + `apply(home)` —— 任何深链接都被顶回主页。
+- 修法：`onPopState()` 只保留「一次性上跳」（`upHops`）的处理，其余一律 `route()` 按地址渲染。
+  历史栈与层级对不上这个毛病早在 §27.6 就用「index === depth + stepUp」治好了，靠 popstate 兜底
+  反而制造了上面这个 bug。`apply()` 自己会比对 `current`，所以和 `hashchange` 撞上不会重复渲染。
+- 自检为什么漏了：`tools/ui-dom.mjs` 的假 DOM 里 `location.hash` 只是普通属性赋值，既不压历史也不
+  派发事件，所以「改 hash 翻页」在自检里从来没被执行过。现在给它真的 `location` 对象（getter/setter）
+  —— 赋值会压一条历史、再依次派发 `hashchange` 与 `popstate`，与 Chrome 行为一致；空 hash 不会被
+  补成 `#`。
+- 回归测试：`tools/ui-render.mjs` 新增「深链接 · 改 hash 真的翻页」「深链接 · 换一处仍然翻页」，
+  自检 51 → 53 项。
+- 布局体检同步加严：卡片（`.kl-page > .kl-section, .kl-page > .kl-card`）左右边缘必须只有一种值、
+  相邻卡片竖向间距只允许两种且都在 8–32 之间、行首标签左边缘最多两种、字号不许出现非 0.5 的步进；
+  每页输出「块 / 间距 / 行首」三个数字，跑通时不再是一句空话。

@@ -167,6 +167,44 @@ const MEASURE = `(() => {
   }
   if (tooSmall.length) out.bad.push('点击目标偏小：' + tooSmall.slice(0, 4).join(', '));
 
+  /* 布局节奏：卡片左右边缘必须落在同一条竖线上，卡片之间的竖向间距只能取少数几个值。
+     肉眼容易糊过去的「差 2px」「8 / 11 / 14 混用」都算不整齐。 */
+  const cards = [...document.querySelectorAll('.kl-page > .kl-section, .kl-page > .kl-card')];
+  out.info.blockCount = cards.length;
+  if (cards.length > 1) {
+    const lefts = [...new Set(cards.map((n) => Math.round(n.getBoundingClientRect().left * 2) / 2))];
+    const rights = [...new Set(cards.map((n) => Math.round(n.getBoundingClientRect().right * 2) / 2))];
+    out.info.cardEdges = { lefts, rights };
+    if (lefts.length > 1) out.bad.push('卡片左边缘不一致：' + lefts.join(' / '));
+    if (rights.length > 1) out.bad.push('卡片右边缘不一致：' + rights.join(' / '));
+    const gaps = [];
+    for (const a of cards) {
+      const b = a.nextElementSibling;
+      if (!b || !b.classList.contains('kl-card')) continue;
+      const gap = Math.round((b.getBoundingClientRect().top - a.getBoundingClientRect().bottom) * 2) / 2;
+      if (gap >= 0) gaps.push(gap);
+    }
+    const uniq = [...new Set(gaps)];
+    out.info.cardGaps = uniq;
+    if (uniq.length > 2) out.bad.push('卡片竖向间距有 ' + uniq.length + ' 种：' + uniq.join(' / '));
+    const odd = uniq.filter((g) => g < 8 || g > 32);
+    if (odd.length) out.bad.push('卡片间距超出 8–32：' + odd.join(' / '));
+  }
+
+  /* 行文字左边缘：同一个卡片里的标签必须对齐（左边距只有一种）。 */
+  const labels = [...document.querySelectorAll('.kl-page .kl-row-label, .kl-page .kl-entry-label, .kl-page .kl-stat-label')];
+  if (labels.length > 2) {
+    const xs = [...new Set(labels.map((n) => Math.round(n.getBoundingClientRect().left)))];
+    out.info.labelLefts = xs.slice(0, 6);
+    if (xs.length > 2) out.bad.push('行标题左边缘有 ' + xs.length + ' 种：' + xs.slice(0, 5).join(' / '));
+  }
+
+  /* 字号阶梯：11 以下不合格，13.5 这种半像素只允许出现在明确的行高补偿上。 */
+  const sizes = [...new Set(labels.concat(cards).map((n) => parseFloat(getComputedStyle(n).fontSize)))]
+    .filter((v) => v > 0).sort((a, b) => a - b);
+  const weird = sizes.filter((v) => Math.abs(v * 2 - Math.round(v * 2)) > 0.01);
+  if (weird.length) out.bad.push('字号出现非 0.5 的步进：' + weird.join(' / '));
+
   // 字号：所有可见文字里最小的
   let minFont = 99;
   let minFontText = '';
@@ -284,7 +322,7 @@ try {
       failures += data.bad.length;
       console.log(`FAIL ${tag} ${data.bad.join('；')}`);
     } else {
-      console.log(`ok   ${tag} 宽 ${data.info.scrollWidth} · 背景 ${data.info.bg} · 深色 ${data.info.dark}/${data.info.themeAttr} · 导航 ${data.info.nav.join('-')} · 最小字 ${data.info.minFont}px · 对比 ${JSON.stringify(data.info.contrast)}`);
+      console.log(`ok   ${tag} 宽 ${data.info.scrollWidth} · 深色 ${data.info.dark}/${data.info.themeAttr} · 导航 ${data.info.nav.join('-')} · 最小字 ${data.info.minFont}px · 块 ${data.info.blockCount || 0} · 间距 ${JSON.stringify(data.info.cardGaps || [])} · 行首 ${JSON.stringify(data.info.labelLefts || [])} · 对比 ${JSON.stringify(data.info.contrast)}`);
     }
     if (flag('shot')) {
       const shot = await send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false });

@@ -276,6 +276,17 @@ const entryLabels = () => globalThis.document.querySelectorAll('.kl-entry-label'
   }
 }
 
+  /* 深链接：直接改 hash 必须真的翻页。真浏览器改 hash 会先 hashchange 再 popstate，
+     以前 onPopState 把「落在更深的页」当成非法落点打回主页，于是深链接与浏览器前进全部失效。 */
+  globalThis.location.hash = '#/features';
+  const deepLink = await until(() => viewText().includes('keybox 与出证'), 2000);
+  check('深链接 · 改 hash 真的翻页', deepLink, globalThis.location.hash + ' | ' + viewText().slice(0, 20));
+  globalThis.location.hash = '#/targets';
+  const deepLink2 = await until(() => viewText().includes('目标名单'), 2000);
+  check('深链接 · 换一处仍然翻页', deepLink2, globalThis.location.hash);
+  await app.show('home');
+  await tick(20);
+
 /* 演示模式：摘掉 transport，页面应仍能渲染（离线截图用） */
 api.setTransport(null);
 api.invalidate();

@@ -359,20 +359,11 @@ function onPopState() {
     }
     return;
   }
-  const want = backWant || parentOf(current);
+  /* popstate 在改 hash 时也会派发（浏览器把同文档导航当一次「历史变化」）。所以这里只按地址
+     渲染，不做「校正落点」：那样任何深链接、浏览器前进、或者带 hash 的重新加载，都会被打回主页。
+     apply() 自己会比对 current，同一个地址不会重复渲染，因此和 hashchange 撞上也没关系。 */
   backWant = '';
-  const from = depthOf(current);
-  const next = parseHash();
-  const landed = pathOf(next);
-  const accept = landed === want || depthOf(next) < from;
-  if (!accept) {
-    setNav(want);
-    pushHash(hashFor(want), true);
-    apply(splitPath(want), true);
-    return;
-  }
-  setNav(landed);
-  apply(next, true);
+  return route();
 }
 
 function route(force) {
