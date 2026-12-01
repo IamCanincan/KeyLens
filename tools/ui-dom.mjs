@@ -234,14 +234,17 @@ function createElement(tag) {
 }
 
 function install(globals) {
+  const head = new Node('head');
   const body = new Node('body');
   const documentElement = new Node('html');
+  /* head 也要挂进文档树：动态取色会往 head 塞 <style>，自检要能用 #kl-dynamic 找到它。 */
+  documentElement.appendChild(head);
   documentElement.appendChild(body);
 
   const document = {
     documentElement,
     body,
-    head: new Node('head'),
+    head,
     createElement,
     createElementNS: (_ns, tag) => createElement(tag),
     createTextNode: (t) => new TextNode(t),

@@ -5,6 +5,7 @@
 
 import { load, write } from '../api.js';
 import * as theme from '../theme.js';
+import { dynamicEnabled, setDynamicEnabled } from '../dynamic-color.js';
 import {
   el, card, section, row, pageHead, toast,
 } from '../ui.js';
@@ -49,6 +50,24 @@ export async function render(ctx) {
   }
   th.appendChild(el('div', 'kl-seg-label', '外观'));
   th.appendChild(modes);
+
+  /* 动态取色：Android 12+ 跟随壁纸，取不到就退回固定粉。 */
+  const dynOn = dynamicEnabled();
+  const dyn = el('label', 'kl-switch-row kl-switch-row-flat');
+  const dynTxt = el('div', 'kl-switch-text');
+  dynTxt.appendChild(el('span', 'kl-switch-label', '动态取色'));
+  dynTxt.appendChild(el('span', 'kl-switch-hint', dynOn ? '跟随系统壁纸的配色' : '用固定的樱粉色板'));
+  dyn.appendChild(dynTxt);
+  const dynPill = el('span', 'kl-switch' + (dynOn ? ' on' : ''));
+  dynPill.appendChild(el('span', 'kl-switch-knob'));
+  dyn.appendChild(dynPill);
+  dyn.addEventListener('click', async () => {
+    const next = !dynamicEnabled();
+    await setDynamicEnabled(next);
+    toast(next ? '已跟随系统配色' : '已改回固定色板', 'ok');
+    ctx.refresh();
+  });
+  th.appendChild(dyn);
   page.appendChild(section('外观', th));
 
   const mask = card('kl-card-pad');

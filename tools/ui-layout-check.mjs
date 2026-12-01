@@ -330,12 +330,93 @@ try {
     }
   }
 
+  /* 底栏拖拽：Opticon 的整颗药丸都可拿起来，拖动时出现幽灵光圈，松手换页 */
+  {
+    await send('Runtime.evaluate', { expression: "location.hash = '#/home';" });
+    await sleep(700);
+    const rects = await send('Runtime.evaluate', {
+      expression: `(() => {
+        const items = [...document.querySelectorAll('.kl-nav-item')];
+        return JSON.stringify(items.map((b) => {
+          const r = b.getBoundingClientRect();
+          return { label: b.getAttribute('aria-label'), x: r.left + r.width / 2, y: r.top + r.height / 2 };
+        }));
+      })()`,
+      returnByValue: true,
+    });
+    const items = JSON.parse(rects.result.value);
+    const from = items[0];
+    const to = items[items.length - 1];
+    const mouse = (type, x, y, buttons) => send('Input.dispatchMouseEvent', {
+      type, x, y, button: 'left', buttons, clickCount: 1,
+    });
+    await mouse('mousePressed', from.x, from.y, 1);
+    await mouse('mouseMoved', (from.x + to.x) / 2, to.y, 1);
+    await sleep(120);
+    const ghost = await send('Runtime.evaluate', {
+      expression: `(() => {
+        const g = document.querySelector('.kl-nav-ghost');
+        if (!g) return 'none';
+        const s = getComputedStyle(g);
+        return s.width + '|' + s.backgroundColor;
+      })()`,
+      returnByValue: true,
+    });
+    checked += 1;
+    if (ghost.result.value === 'none') {
+      failures += 1;
+      console.log('FAIL 拖拽 · 拖动时应出现幽灵光圈');
+    } else {
+      console.log('ok   拖拽 · 幽灵光圈 ' + ghost.result.value);
+    }
+    await mouse('mouseMoved', to.x, to.y, 1);
+    await mouse('mouseReleased', to.x, to.y, 0);
+    await sleep(700);
+    const after = await send('Runtime.evaluate', {
+      expression: `JSON.stringify({
+        hash: location.hash,
+        active: (document.querySelector('.kl-nav-item.active') || {}).ariaLabel,
+        ghost: !!document.querySelector('.kl-nav-ghost'),
+        halo: (() => {
+          const h = document.querySelector('.kl-nav-item.active .kl-nav-halo');
+          return h ? getComputedStyle(h).backgroundColor : '';
+        })(),
+      })`,
+      returnByValue: true,
+    });
+    const state = JSON.parse(after.result.value);
+    checked += 1;
+    if (state.hash !== '#/' + to.label && state.active !== to.label) {
+      failures += 1;
+      console.log('FAIL 拖拽 · 松手应切到「' + to.label + '」，实际 ' + state.hash + ' / ' + state.active);
+    } else {
+      console.log('ok   拖拽 · 松手切到「' + to.label + '」 ' + state.hash);
+    }
+    checked += 1;
+    if (state.ghost) {
+      failures += 1;
+      console.log('FAIL 拖拽 · 松手后幽灵光圈应移除');
+    } else {
+      console.log('ok   拖拽 · 松手后幽灵光圈移除');
+    }
+    checked += 1;
+    const haloOk = state.halo && state.halo !== 'rgba(0, 0, 0, 0)' && state.halo !== 'transparent';
+    if (!haloOk) {
+      failures += 1;
+      console.log('FAIL 拖拽 · 活动格的圆晕没画出来（' + state.halo + '）');
+    } else {
+      console.log('ok   拖拽 · 活动格圆晕 ' + state.halo);
+    }
+    await send('Runtime.evaluate', { expression: "location.hash = '#/home';" });
+    await sleep(500);
+  }
+
   ws.close();
   if (failures) {
-    console.error(`\n布局体检：${checked} 页里有 ${failures} 项不达标`);
+    console.error(`\n布局体检：${failures} 项不达标（共 ${checked} 项）`);
     process.exitCode = 1;
   } else {
-    console.log(`\n布局体检通过（${checked} 页）`);
+    console.log(`\n布局体检通过（${checked} 项）`);
   }
 } catch (e) {
   console.error('ui-layout-check: ' + (e && e.message ? e.message : e));

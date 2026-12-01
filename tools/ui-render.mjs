@@ -122,7 +122,7 @@ const CASES = [
   ['evidence', ['keybox', '启用', '保存新 keybox']],
   ['features', ['目标名单', 'keybox 与出证', '身份伪装']],
   ['logs', ['boot late']],
-  ['settings', ['主题', '属性伪装', '关于', '命令']],
+  ['settings', ['主题', '属性伪装', '动态取色', '关于', '命令']],
 ];
 
 for (const [route, needles] of CASES) {
@@ -286,6 +286,33 @@ const entryLabels = () => globalThis.document.querySelectorAll('.kl-entry-label'
   check('深链接 · 换一处仍然翻页', deepLink2, globalThis.location.hash);
   await app.show('home');
   await tick(20);
+
+/* 动态取色：系统给了角色色就铺成 CSS 变量，关掉要能撤回 */
+{
+  const themeJson = JSON.stringify({
+    ok: true, api: 5, version: '5.0.0',
+    data: {
+      dynamic: true,
+      source: 'com.android.systemui:dynamic',
+      roles: 3,
+      light: { primary: '#366385', 'outline-variant': '#acb2ba' },
+      dark: { primary: '#aacae9' },
+    },
+  });
+  const dyn = await import('../webui/src/dynamic-color.js');
+  api.setTransport((full) => (argvOf(full).cmd === 'theme'
+    ? { errno: 0, stdout: themeJson, stderr: '' }
+    : fixtureExec(full)));
+  const on = await dyn.setDynamicEnabled(true);
+  const style = globalThis.document.getElementById('kl-dynamic');
+  const css = style ? style.textContent : '';
+  check('动态取色 · 铺成 CSS 变量', !!on && css.includes('--md-sys-color-primary:#366385'), css.length + ' 字');
+  check('动态取色 · 暗色那一套也在', css.includes('--md-sys-color-primary:#aacae9'));
+  check('动态取色 · 药丸描边跟着走', css.includes('--kl-pill-border:rgba(172, 178, 186, 0.38)'));
+  const off = await dyn.setDynamicEnabled(false);
+  check('动态取色 · 关掉就撤回', off === false && !globalThis.document.getElementById('kl-dynamic'));
+  api.setTransport(fixtureExec);
+}
 
 /* 演示模式：摘掉 transport，页面应仍能渲染（离线截图用） */
 api.setTransport(null);

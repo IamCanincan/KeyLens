@@ -29,7 +29,7 @@ const css = files.filter((f) => f.endsWith('.css')).map((f) => readFileSync(f, '
 const js = files.filter((f) => f.endsWith('.js')).map((f) => readFileSync(f, 'utf8')).join('\n');
 
 const used = new Set();
-for (const m of js.matchAll(/kl-[a-z0-9]+(?:-[a-z0-9]+)*/g)) used.add(m[0]);
+for (const m of js.matchAll(/(?<!-)kl-[a-z0-9]+(?:-[a-z0-9]+)*/g)) used.add(m[0]);
 const defined = new Set();
 for (const m of css.matchAll(/\.(kl-[a-z0-9]+(?:-[a-z0-9]+)*)/g)) defined.add(m[1]);
 
@@ -37,10 +37,14 @@ for (const m of css.matchAll(/\.(kl-[a-z0-9]+(?:-[a-z0-9]+)*)/g)) defined.add(m[
 const dynamicPrefixes = ['kl-chip-', 'kl-badge-', 'kl-hero-', 'kl-tone-', 'kl-ready-', 'kl-problem-', 'kl-toast-', 'kl-banner-', 'kl-btn-', 'kl-check-'];
 /* 纯前缀被正则截断后剩下的形态（' kl-tone-' 会先被识别成 kl-tone）。 */
 const prefixOnly = new Set(['kl-tone']);
+/* `kl-dynamic` 是动态取色那个 <style> 元素的 id，`kl-dynamic-color` 是 localStorage 的键，
+ * 都不是类名，不该要求 style.css 里存在同名规则。 */
+const nonClass = new Set(['kl-dynamic', 'kl-dynamic-color']);
 const missing = [...used]
   .filter((c) => !defined.has(c))
   .filter((c) => !c.endsWith('-'))
   .filter((c) => !prefixOnly.has(c))
+  .filter((c) => !nonClass.has(c))
   .filter((c) => !dynamicPrefixes.some((p) => c.startsWith(p)))
   .sort();
 const unused = [...defined].filter((c) => !used.has(c)).sort();

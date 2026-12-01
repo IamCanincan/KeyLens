@@ -59,7 +59,7 @@ docs/v5/     ARCH.md（决策与现状）、PI-DEBUG.md（三绿根因）、DUCK
 - **命令契约**：`keylens-core <命令> k=v …`，输出单个 JSON：
   成功 `{"ok":true,"api":5,"version":"5.0.0","data":{…}}`；
   失败 `{"ok":false,…,"error":{"code":"E_…","message":"…"}}`。
-  退出码 0 成功 / 1 运行时 / 2 参数 / 3 未知或未实现。共 **31 条命令**，注册表在
+  退出码 0 成功 / 1 运行时 / 2 参数 / 3 未知或未实现。共 **32 条命令**，注册表在
   `core/src/registry.rs`（`contract` 命令输出全表，界面按它做契约对拍）。2026-11-30
   按 AlwaysStrong / OMK 的功能面对齐收口了一次，删掉 16 条诊断与便利命令（见 §24）。
 - **开机**：`post-fs-data.sh` → `core boot early`（种子、属性）；`service.sh` 等
@@ -1483,3 +1483,34 @@ Opticon 的源码。取到源码（`D:\Github Repositories\Opticon`，Kotlin/Com
 - 真机实测：主页面板项宽 `100 / 52 / 52 / 52`、halo 44、图标 24、圆角 26/32、选中背景
   `#FFD8E6`；`#/targets` 顶栏标题「目标名单」、返回键可见、底栏「功能」高亮；
   `ui-render` 53 项、`ui-layout-check` 7 页 × 412/320 × 浅深全过、`verify-device` 26 项。
+
+### 27.9 动态取色与底栏拖拽（2026-12-01）
+
+**动态取色**：上一轮我说「WebUI 拿不到壁纸调色板」，被用户当场否掉——系统确实有可读通道。
+
+- 数据源：`dumpsys overlay --verbose` 里 `IDMAP OF ...com.android.systemui:dynamic` 段，每行形如
+  `0x0106005e -> color 0xffaad6fe (color/system_primary_container_light)`，真机 188 个角色
+  （light + dark 各 94）。`com.android.systemui:dynamic` 本身只有 160 字节，指向
+  `/data/resource-cache/com.android.systemui-dynamic-*.frro`（二进制 FRRO，不含资源名），
+  所以只能走 dumpsys，不能读文件。
+- 备选通道（未采用）：`dumpsys activity service com.android.systemui/.SystemUIService` 的
+  `ThemeOverlayController` 段有 `mMainWallpaperColor` 与五套调色板的 tone 表。
+- `core/src/cmd/theme.rs`：只解析 dynamic 段（`com.android.systemui-accent-*` 这类映射要排除），
+  角色名 `_`→`-`、颜色 `0xffRRGGBB`→`#RRGGBB`，输出 `{dynamic,source,roles,light{…},dark{…}}`；
+  没有该覆盖层时输出 `{dynamic:false,reason:…}`，界面保持固定色板。
+- `webui/src/dynamic-color.js`：读一次 `theme`，把角色铺成 `--md-sys-color-*`，四段 CSS
+  （`:root`、`@media (prefers-color-scheme: dark)`、`html[data-theme="light"|"dark"]`，手动主题优先）；
+  `outline-variant` 顺手换算成 `--kl-pill-border` / `--kl-hairline`（0.38 透明）。
+  `boot()` 在建壳之前注入，首屏就是对的颜色。设置页有开关，关掉即撤回。
+- 真机：`keylens-core theme` → `roles:188`、`light.primary=#366385`、`dark.primary=#aacae9`。
+
+**底栏**：照 `OpticonApp.kt` 的 `FloatingNavBar` / `NavItem` 补两处。
+
+- 活动格圆晕：Opticon 在图标底下垫一层 `surface@0.22`，我们之前没画。
+- 整颗药丸可拖拽：`pointerdown` 即可起手（不必按在活动格上），越过 6px（Opticon 的
+  `NavDragSlop`）才算拖动；拖动时源格 `secondaryContainer@0.42`、标签淡出、圆晕 0.25，
+  目标格 `primary@0.12`、圆晕 `primary@0.22`、内容转主色；44px 幽灵光圈（`primaryContainer`）
+  跟手预览目标页图标。松手按最近的一格换页，并吞掉随之而来的 `click`，否则一次拖动会跳两次。
+- 无头浏览器实测（`tools/ui-layout-check.mjs` 新增 4 项，用 CDP `Input.dispatchMouseEvent` 真拖）：
+  幽灵光圈 `44px | rgb(255, 216, 230)`、松手切到设置、松手后光圈移除、
+  活动格圆晕 `color(srgb 1 0.972549 0.972549 / 0.22)`。

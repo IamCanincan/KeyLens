@@ -534,6 +534,59 @@ a {
   opacity: 1;
 }
 
+/* 活动格的圆晕：Opticon 在图标底下垫一层 surface@0.22，让当前页比其它格厚一点 */
+.kl-nav-item.active .kl-nav-halo {
+  background: color-mix(in srgb, var(--md-sys-color-surface) 22%, transparent);
+}
+
+/* 拖拽：整颗药丸可拿起来（Opticon FloatingNavBar），源格变淡、目标格泛主色 */
+.kl-nav-item.kl-drag-source {
+  background: color-mix(in srgb, var(--md-sys-color-secondary-container) 42%, transparent);
+}
+
+.kl-nav-item.kl-drag-source .kl-nav-label {
+  opacity: 0;
+}
+
+.kl-nav-item.kl-drag-source .kl-nav-halo {
+  opacity: 0.25;
+}
+
+.kl-nav-item.kl-drag-target {
+  background: color-mix(in srgb, var(--md-sys-color-primary) 12%, transparent);
+  color: var(--md-sys-color-primary);
+}
+
+.kl-nav-item.kl-drag-target .kl-nav-halo {
+  background: color-mix(in srgb, var(--md-sys-color-primary) 22%, transparent);
+}
+
+.kl-nav-dragging .kl-nav-item {
+  transition: none;
+}
+
+.kl-nav-ghost {
+  position: absolute;
+  z-index: 3;
+  width: 44px;
+  height: 44px;
+  top: 10px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--md-sys-color-primary-container);
+  color: var(--md-sys-color-on-primary-container);
+  box-shadow: var(--md-sys-elevation-3);
+  pointer-events: none;
+  transition: left 60ms linear;
+}
+
+.kl-nav-ghost .kl-icon {
+  width: 24px;
+  height: 24px;
+}
+
 /* ---------- 页头 ---------- */
 
 .kl-page {

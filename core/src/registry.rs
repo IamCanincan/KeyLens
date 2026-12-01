@@ -66,6 +66,7 @@ pub const COMMANDS: &[Cmd] = &[
 
 
     Cmd { name: "autosync", group: "settings", summary: "自动同步：不带 mode 只读，mode=on/off 开关", args: &[arg("mode", false, "on / off；省略=只读")], writes: &["autosync_off"], page: "settings" },
+    Cmd { name: "theme", group: "settings", summary: "系统动态取色（Material You）：读系统颜色覆盖层的角色色，供界面跟随壁纸", args: &[], writes: &[], page: "settings" },
 ];
 
 pub fn find(name: &str) -> Option<&'static Cmd> {
@@ -89,7 +90,7 @@ mod tests {
             assert!(seen.insert(c.name), "重复命令 {}", c.name);
             assert!(!c.summary.is_empty());
         }
-        assert_eq!(COMMANDS.len(), 31, "命令数变了就同步这行（WebUI/文档按它核对）");
+        assert_eq!(COMMANDS.len(), 32, "命令数变了就同步这行（WebUI/文档按它核对）");
     }
 
     #[test]

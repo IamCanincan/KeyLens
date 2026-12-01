@@ -5,6 +5,7 @@
 import { checkContract, state, hasBridge } from './api.js';
 import { el, icon, btn, iconBtn, spinner, errorBox, toast } from './ui.js';
 import * as theme from './theme.js';
+import { applyDynamicColor } from './dynamic-color.js';
 
 import * as home from './pages/home.js';
 import * as features from './pages/features.js';
@@ -233,6 +234,7 @@ function buildShell() {
   const nav = el('nav', 'kl-nav');
   nav.setAttribute('aria-label', '主导航');
   const buttons = {};
+  const order = [];
   for (const tab of TABS) {
     if (tab.nav === false) continue;
     const b = el('button', 'kl-nav-item');
@@ -245,8 +247,10 @@ function buildShell() {
     b.addEventListener('click', () => go(tab.id));
     nav.appendChild(b);
     buttons[tab.id] = b;
+    order.push(tab.id);
   }
   root.appendChild(nav);
+  attachNavDrag(nav, order);
 
   shell.root = root;
   shell.bar = bar;
@@ -281,6 +285,140 @@ function attachScroll() {
   };
   window.addEventListener('scroll', apply, { passive: true });
   apply();
+}
+
+/* 药丸导航的拖拽切页：照 Opticon 的 FloatingNavBar —— 整颗药丸都是拖拽区，
+ * 按住任意位置都能拿起来（不必按在活动格上），幽灵圆圈跟着手指预览目标页，松手换页。
+ * 阈值 6px 与 Opticon 的 NavDragSlop 一致，避免「点一下」被当成拖动。 */
+const NAV_DRAG_SLOP = 6;
+const NAV_HALO = 44;
+const NAV_PAD = 6;
+
+function attachNavDrag(nav, order) {
+  if (!nav || !order.length) return;
+  let dragging = false;
+  let moved = false;
+  let startX = 0;
+  let source = -1;
+  let target = -1;
+  let ghost = null;
+  let justDragged = false;
+
+  const items = () => Array.from(nav.querySelectorAll('.kl-nav-item'));
+
+  const nearest = (x) => {
+    let best = -1;
+    let bestD = Infinity;
+    items().forEach((b, i) => {
+      const r = b.getBoundingClientRect();
+      const d = Math.abs(r.left + r.width / 2 - x);
+      if (d < bestD) {
+        bestD = d;
+        best = i;
+      }
+    });
+    return best;
+  };
+
+  const mark = (i, cls) => {
+    const b = items()[i];
+    if (b) b.classList.toggle(cls, true);
+  };
+
+  const paint = () => {
+    items().forEach((b, i) => {
+      b.classList.toggle('kl-drag-source', i === source);
+      b.classList.toggle('kl-drag-target', i === target && i !== source);
+    });
+  };
+
+  const placeGhost = (x) => {
+    if (!ghost) return;
+    const r = nav.getBoundingClientRect();
+    const left = Math.min(
+      Math.max(x - r.left - NAV_HALO / 2, NAV_PAD),
+      Math.max(NAV_PAD, r.width - NAV_PAD - NAV_HALO),
+    );
+    ghost.style.left = Math.round(left) + 'px';
+  };
+
+  const showGhost = () => {
+    const src = items()[target >= 0 ? target : source];
+    if (!ghost) {
+      ghost = el('span', 'kl-nav-ghost');
+      nav.appendChild(ghost);
+    }
+    ghost.textContent = '';
+    const ico = src && src.querySelector('.kl-nav-halo .kl-icon');
+    if (ico) ghost.appendChild(ico.cloneNode(true));
+  };
+
+  const cleanup = () => {
+    dragging = false;
+    items().forEach((b) => b.classList.remove('kl-drag-source', 'kl-drag-target'));
+    if (ghost) {
+      ghost.remove();
+      ghost = null;
+    }
+    nav.classList.remove('kl-nav-dragging');
+  };
+
+  nav.addEventListener('pointerdown', (e) => {
+    if (e.button !== undefined && e.button !== 0) return;
+    const idx = nearest(e.clientX);
+    if (idx < 0) return;
+    dragging = true;
+    moved = false;
+    startX = e.clientX;
+    source = idx;
+    target = idx;
+    try {
+      nav.setPointerCapture(e.pointerId);
+    } catch {
+      /* 老 WebView 没有 pointer capture，不影响主流程 */
+    }
+  });
+
+  nav.addEventListener('pointermove', (e) => {
+    if (!dragging) return;
+    if (!moved) {
+      if (Math.abs(e.clientX - startX) < NAV_DRAG_SLOP) return;
+      moved = true;
+      nav.classList.add('kl-nav-dragging');
+      mark(source, 'kl-drag-source');
+      showGhost();
+    }
+    target = nearest(e.clientX);
+    paint();
+    showGhost();
+    placeGhost(e.clientX);
+  });
+
+  const finish = (e, commit) => {
+    if (!dragging) return;
+    const wasMoved = moved;
+    const to = target;
+    const from = source;
+    justDragged = wasMoved;
+    cleanup();
+    if (commit && wasMoved && to >= 0 && order[to] && to !== from) go(order[to]);
+    void e;
+  };
+
+  nav.addEventListener('pointerup', (e) => finish(e, true));
+  nav.addEventListener('pointercancel', (e) => finish(e, false));
+
+  /* 拖完那一下几乎总会再补一个 click（落在源格或目标格上），拦掉它免得跳两次 */
+  nav.addEventListener(
+    'click',
+    (e) => {
+      if (!justDragged) return;
+      justDragged = false;
+      e.preventDefault();
+      e.stopPropagation();
+    },
+    true,
+  );
 }
 
 function setActiveTab(tab) {
@@ -404,6 +542,9 @@ export async function boot() {
   if (loaded) return;
   loaded = true;
   theme.apply(theme.read());
+  /* 动态取色在首屏之前铺好，避免先画一版固定粉再跳色。 */
+
+  await applyDynamicColor();
   buildShell();
   const contract = await checkContract();
   if (state.contractError) {

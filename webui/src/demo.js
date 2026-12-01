@@ -156,7 +156,7 @@ const CONTRACT = {
     'keybox-pool', 'keybox-save', 'keybox-use', 'keybox-next', 'keybox-delete',
     'keybox-bind', 'keybox-bind-list', 'keybox-prune', 'keybox-verify',
     'keybox-fetch', 'keybox-sources', 'keybox-revoke-check', 'keys',
-    'doctor', 'pi', 'log', 'clear-log', 'auth-token', 'boot-source', 'autosync',
+    'doctor', 'pi', 'log', 'clear-log', 'auth-token', 'boot-source', 'autosync', 'theme',
   ].map((name) => ({ name, group: 'meta', summary: name, page: '', args: [], writes: [] })),
 };
 
@@ -169,6 +169,8 @@ const WRITES = {
 
 const MAP = {
   contract: CONTRACT,
+  /* 演示模式（没有管理器通道）时不做动态取色，保持固定色板 */
+  theme: { dynamic: false },
   status: STATUS,
   doctor: DOCTOR,
   targets: TARGETS,

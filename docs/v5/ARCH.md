@@ -68,12 +68,13 @@ schema/contract.json ──▶ 已取消：注册表手写在 core/src/registry.
   WebUI 启动时校验 `api` 并据此渲染；缺字段即报错，不再靠 `KV_REQUIRED` 手写表。
 - 参数只允许 `k=v` 形式（位置参数只保留 `contract`、`doctor` 这类无参命令），值里含空格的用 JSON 字符串。
 
-命令清单以 `keylens-core contract` 为准（注册表手写在 `core/src/registry.rs`），共 31 条，分六块：
+命令清单以 `keylens-core contract` 为准（注册表手写在 `core/src/registry.rs`），共 32 条，分六块：
 状态与契约（contract、status、doctor、pi、log、clear-log）、名单（targets、apps、restore-apps、
 remove-apps、autosync（mode=on/off））、身份（identity、identity-save、identity-scope、
 identity-refresh、props（mode=on/off/apply））、keybox（keybox-pool、keybox-save、keybox-use、
 keybox-next、keybox-delete、keybox-bind、keybox-bind-list、keybox-verify、keybox-prune、
-keybox-fetch、keybox-sources、keybox-revoke-check、keys）、两个策略开关（auth-token、boot-source）。
+keybox-fetch、keybox-sources、keybox-revoke-check、keys）、两个策略开关（auth-token、boot-source）、
+外观（theme：读系统动态取色的角色色）。
 
 2026-11-30 按 AlwaysStrong / OMK 的功能面对齐时删掉了 16 条诊断与便利命令
 （env、compat、store-check、rkp、audit、attest-log、boot-hash、backups 四条、update 两条、

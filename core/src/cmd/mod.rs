@@ -6,6 +6,7 @@ pub mod identity;
 pub mod keybox;
 pub mod props;
 pub mod settings;
+pub mod theme;
 pub mod status;
 pub mod targets;
 
@@ -151,6 +152,7 @@ pub fn dispatch(name: &str, mut args: Args, paths: &Paths) -> Result<J> {
             )
         }
         "autosync" => settings::run(name, args, paths),
+        "theme" => theme::run(paths),
         other => match registry::find(other) {
             // 已登记但还没迁移：返回 3，壳据此回落到 legacy 实现。
             Some(_) => Err(Error::NotImplemented(format!("{other} 尚未迁移到 v5 核心"))),
