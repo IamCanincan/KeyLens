@@ -216,7 +216,7 @@ const entryLabels = () => globalThis.document.querySelectorAll('.kl-entry-label'
   await tick(20);
   const before = globalThis.history.length;
   navItems()[1].click(); /* 功能 */
-  await until(() => viewText().includes('keybox 与出证'), 2000);
+  await until(() => bodyText().includes('keybox 与出证'), 2000);
   check('返回 · 底栏进功能会压历史', globalThis.history.length > before, before + ' → ' + globalThis.history.length);
 
   const row = globalThis.document.querySelectorAll('.kl-entry').find((n) => (n.textContent || '').includes('目标名单'));
@@ -225,7 +225,7 @@ const entryLabels = () => globalThis.document.querySelectorAll('.kl-entry-label'
     row.click();
     await until(() => viewText().includes('自动同步'), 2000);
     app.back();
-    const back1 = await until(() => viewText().includes('keybox 与出证') && viewText().includes('身份伪装'), 2000);
+    const back1 = await until(() => bodyText().includes('keybox 与出证') && bodyText().includes('身份伪装'), 2000);
     check('返回 · 二级页退回功能页（不是退出）', back1, viewText().slice(0, 24));
 
     app.back();
@@ -242,7 +242,7 @@ const entryLabels = () => globalThis.document.querySelectorAll('.kl-entry-label'
   await tick(20);
   const flat = globalThis.history.length;
   navItems()[1].click(); /* 功能 */
-  await until(() => viewText().includes('keybox 与出证'), 2000);
+  await until(() => bodyText().includes('keybox 与出证'), 2000);
   navItems()[2].click(); /* 日志 */
   await until(() => viewText().includes('boot late') || viewText().includes('日志'), 2000);
   check('返回 · 平级切换不涨历史', globalThis.history.length === flat + 1, flat + ' → ' + globalThis.history.length);
@@ -260,14 +260,14 @@ const entryLabels = () => globalThis.document.querySelectorAll('.kl-entry-label'
   check('返回 · 主页没有残留历史（一次就能退出）', globalThis.history.length === 1, 'len=' + globalThis.history.length);
 
   navItems()[1].click(); /* 功能 */
-  await until(() => viewText().includes('keybox 与出证'), 2000);
+  await until(() => bodyText().includes('keybox 与出证'), 2000);
   const deep = globalThis.document.querySelectorAll('.kl-entry').find((n) => (n.textContent || '').includes('身份伪装'));
   if (deep) {
     deep.click();
     await until(() => viewText().includes('出证时写进证词的设备信息'), 2000);
     check('返回 · 二级页时历史三格', globalThis.history.length === 3, 'len=' + globalThis.history.length);
     app.back();
-    const up1 = await until(() => viewText().includes('keybox 与出证'), 2000);
+    const up1 = await until(() => bodyText().includes('keybox 与出证'), 2000);
     check('返回 · 二级页一次退回功能页', up1, 'len=' + globalThis.history.length);
     app.back();
     const up2 = await until(() => viewText().includes('运行中'), 2000);
@@ -279,10 +279,10 @@ const entryLabels = () => globalThis.document.querySelectorAll('.kl-entry-label'
   /* 深链接：直接改 hash 必须真的翻页。真浏览器改 hash 会先 hashchange 再 popstate，
      以前 onPopState 把「落在更深的页」当成非法落点打回主页，于是深链接与浏览器前进全部失效。 */
   globalThis.location.hash = '#/features';
-  const deepLink = await until(() => viewText().includes('keybox 与出证'), 2000);
+  const deepLink = await until(() => bodyText().includes('keybox 与出证'), 2000);
   check('深链接 · 改 hash 真的翻页', deepLink, globalThis.location.hash + ' | ' + viewText().slice(0, 20));
   globalThis.location.hash = '#/targets';
-  const deepLink2 = await until(() => viewText().includes('目标名单'), 2000);
+  const deepLink2 = await until(() => bodyText().includes('目标名单'), 2000);
   check('深链接 · 换一处仍然翻页', deepLink2, globalThis.location.hash);
   await app.show('home');
   await tick(20);
@@ -295,7 +295,7 @@ await tick(20);
 check('demo · 首页渲染', viewText().includes('运行中'), viewText().length + ' 字');
 await app.show('features');
 await tick(20);
-check('demo · 功能页渲染', viewText().includes('目标名单'), viewText().slice(0, 24));
+check('demo · 功能页渲染', bodyText().includes('目标名单'), bodyText().slice(0, 24));
 
 /* ---------- 汇总 ---------- */
 

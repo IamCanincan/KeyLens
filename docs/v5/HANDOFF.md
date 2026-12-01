@@ -1458,3 +1458,28 @@ super_key / maintenance / metrics 一整层，5 万行级），不是像我们�
 - 布局体检同步加严：卡片（`.kl-page > .kl-section, .kl-page > .kl-card`）左右边缘必须只有一种值、
   相邻卡片竖向间距只允许两种且都在 8–32 之间、行首标签左边缘最多两种、字号不许出现非 0.5 的步进；
   每页输出「块 / 间距 / 行首」三个数字，跑通时不再是一句空话。
+
+### 27.8 界面保真度对齐 Opticon（2026-12-01）
+
+起因：「界面没学明白」——此前我只用几何探针和文本断言验证界面，从没看过渲染结果，也没读过
+Opticon 的源码。取到源码（`D:\Github Repositories\Opticon`，Kotlin/Compose）后按真实规格重做了一遍。
+
+- 色板：四个色块（`:root` / `prefers-color-scheme: dark` / `data-theme=light` / `data-theme=dark`）
+  全部换成 `ui/theme/Theme.kt` 的精确值（浅 `primary #9C4067`、`onSurface #031019`、
+  `surface #FFF8F8`；深 `primary #F9A8C4`、`surface #1A1114`）。
+- 字号：MD3 只有整数档，界面上所有 `13 / 13.5 / 12.5 / 11.5 / 15 / 17 / 19 / 26` 全部归一到
+  `11 / 12 / 14 / 16 / 22 / 28`（顶栏标题 28、折叠 22、页面标题 28、正文 16/14）。
+- 卡片不再描边：Opticon 全仓只有底栏药丸用 `BorderStroke`（`outlineVariant@0.38`），
+  卡片靠 `surfaceContainerHigh` 与背景区分；行分组用「28 dp 首行 / 8 dp 中间与末行」的
+  分段圆角，组内间距 2 dp。
+- 底栏改成 Opticon 的**展开式药丸**：未选中项只有 44 dp 圆形光晕 + 24 dp 图标（宽 52），
+  选中项横向展开显示 13 sp/600 文字（宽 100 = 52 + 8 + 28 + 12），药丸圆角 32、内边距 6、
+  项间距 4、阴影 elevation 4。
+- 顶栏成为**唯一标题源**：二级页标题（目标名单 / 身份伪装 / keybox 与出证）、返回箭头都由顶栏
+  提供，页内不再画大标题（原来一屏两个 26–28 sp 标题）。二级页不占底栏格子，但底栏停在父页
+  「功能」上（Opticon 进二级页时不切换 tab）。
+- 自检：`tools/ui-render.mjs` 的断言从 `viewText()` 改 `bodyText()`（标题已搬到顶栏之外），
+  新增 `build/nav-probe.mjs` 量药丸几何与展开状态；`ui-style-check` 159 js / 191 css 类。
+- 真机实测：主页面板项宽 `100 / 52 / 52 / 52`、halo 44、图标 24、圆角 26/32、选中背景
+  `#FFD8E6`；`#/targets` 顶栏标题「目标名单」、返回键可见、底栏「功能」高亮；
+  `ui-render` 53 项、`ui-layout-check` 7 页 × 412/320 × 浅深全过、`verify-device` 26 项。

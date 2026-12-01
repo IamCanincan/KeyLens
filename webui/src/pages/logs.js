@@ -15,7 +15,7 @@ export async function render(ctx) {
   const raw = r.data || {};
   const lines = Array.isArray(raw.text) ? raw.text : Array.isArray(raw.lines) ? raw.lines : [];
   const count = typeof raw.lines === 'number' ? raw.lines : lines.length;
-  page.appendChild(pageHead('日志', r.data ? count + ' 行' : '读取中'));
+  page.appendChild(pageHead('', r.data ? count + ' 行' : '读取中'));
   if (!r.data) {
     page.appendChild(card('kl-card-pad', el('p', 'kl-hint', '读不到日志：' + r.error)));
     return page;

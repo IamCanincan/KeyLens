@@ -14,19 +14,20 @@
 :root {
   color-scheme: light dark;
 
-  /* 品牌：樱粉 + 墨（Opticon 的品牌兜底色系，替代上一版的青色） */
-  --md-sys-color-primary: #a23a60;
+  /* 品牌：樱粉 + 墨 —— 与 Opticon `ui/theme/Theme.kt` 的固定兜底色系数值一致。
+   * 正文色不是黑的：Opticon 用「BrandInk」#031019（带一点冷的墨蓝），比纯黑柔和。 */
+  --md-sys-color-primary: #9c4067;
   --md-sys-color-on-primary: #ffffff;
-  --md-sys-color-primary-container: #ffd9e3;
-  --md-sys-color-on-primary-container: #3f0021;
-  --md-sys-color-secondary: #74565c;
+  --md-sys-color-primary-container: #ffd8e6;
+  --md-sys-color-on-primary-container: #3e0021;
+  --md-sys-color-secondary: #74565f;
   --md-sys-color-on-secondary: #ffffff;
-  --md-sys-color-secondary-container: #ffd9e1;
-  --md-sys-color-on-secondary-container: #2b151b;
-  --md-sys-color-tertiary: #7a5734;
+  --md-sys-color-secondary-container: #ffd8e6;
+  --md-sys-color-on-secondary-container: #2b151c;
+  --md-sys-color-tertiary: #7c5635;
   --md-sys-color-on-tertiary: #ffffff;
-  --md-sys-color-tertiary-container: #ffdcbe;
-  --md-sys-color-on-tertiary-container: #2b1700;
+  --md-sys-color-tertiary-container: #ffdcc2;
+  --md-sys-color-on-tertiary-container: #2e1500;
   --md-sys-color-error: #ba1a1a;
   --md-sys-color-on-error: #ffffff;
   --md-sys-color-error-container: #ffdad6;
@@ -40,19 +41,23 @@
 
   --md-sys-color-surface: #fff8f8;
   --md-sys-color-surface-dim: #e8d6da;
+  --md-sys-color-surface-bright: #fff8f8;
+  --md-sys-color-surface-variant: #f3dde3;
   --md-sys-color-surface-container-lowest: #ffffff;
   --md-sys-color-surface-container-low: #fff1f3;
   --md-sys-color-surface-container: #fcebef;
   --md-sys-color-surface-container-high: #f6e5e9;
   --md-sys-color-surface-container-highest: #f0e0e4;
-  --md-sys-color-on-surface: #201a1c;
-  --md-sys-color-on-surface-variant: #524347;
+  --md-sys-color-on-surface: #031019;
+  --md-sys-color-on-surface-variant: #524348;
   --md-sys-color-outline: #847377;
   --md-sys-color-outline-variant: #d6c2c6;
   --md-sys-color-inverse-surface: #362f31;
-  --md-sys-color-inverse-on-surface: #fbebee;
+  --md-sys-color-inverse-on-surface: #fbeef0;
   --md-sys-color-scrim: rgba(32, 26, 28, 0.44);
-  --kl-hairline: rgba(132, 115, 119, 0.38);
+  /* 全仓只有底栏药丸描边（Opticon：BorderStroke(1.dp, outlineVariant@38%)） */
+  --kl-pill-border: rgba(214, 194, 198, 0.38);
+  --kl-hairline: rgba(214, 194, 198, 0.38);
 
   /* 形状：Opticon 的 extraLarge 是卡片默认 */
   --md-sys-shape-xs: 8px;
@@ -84,23 +89,23 @@
   /* 底部导航让位 */
   --kl-nav-height: 64px;
   --kl-nav-inset: calc(24px + env(safe-area-inset-bottom, 0px));
-  --kl-nav-space: calc(var(--kl-nav-height) + var(--kl-nav-inset) + 28px);
+  --kl-nav-space: calc(var(--kl-nav-height) + var(--kl-nav-inset) + 32px);
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --md-sys-color-primary: #ffb1cb;
+    --md-sys-color-primary: #f9a8c4;
     --md-sys-color-on-primary: #5e1136;
-    --md-sys-color-primary-container: #7d2a4c;
-    --md-sys-color-on-primary-container: #ffd9e3;
-    --md-sys-color-secondary: #e3bdc4;
-    --md-sys-color-on-secondary: #42292f;
-    --md-sys-color-secondary-container: #5a3f46;
-    --md-sys-color-on-secondary-container: #ffd9e1;
-    --md-sys-color-tertiary: #e9be94;
-    --md-sys-color-on-tertiary: #452b0b;
-    --md-sys-color-tertiary-container: #5f4120;
-    --md-sys-color-on-tertiary-container: #ffdcbe;
+    --md-sys-color-primary-container: #7c294d;
+    --md-sys-color-on-primary-container: #ffd8e6;
+    --md-sys-color-secondary: #e3bdc7;
+    --md-sys-color-on-secondary: #422931;
+    --md-sys-color-secondary-container: #5a3f47;
+    --md-sys-color-on-secondary-container: #ffd8e6;
+    --md-sys-color-tertiary: #efbd94;
+    --md-sys-color-on-tertiary: #4a2800;
+    --md-sys-color-tertiary-container: #613f21;
+    --md-sys-color-on-tertiary-container: #ffdcc2;
     --md-sys-color-error: #ffb4ab;
     --md-sys-color-on-error: #690005;
     --md-sys-color-error-container: #93000a;
@@ -114,19 +119,22 @@
 
     --md-sys-color-surface: #1a1114;
     --md-sys-color-surface-dim: #1a1114;
-    --md-sys-color-surface-container-lowest: #140c0e;
+    --md-sys-color-surface-bright: #42373a;
+    --md-sys-color-surface-variant: #524348;
+    --md-sys-color-surface-container-lowest: #140c0f;
     --md-sys-color-surface-container-low: #221a1d;
     --md-sys-color-surface-container: #261e21;
     --md-sys-color-surface-container-high: #31282b;
     --md-sys-color-surface-container-highest: #3c3336;
-    --md-sys-color-on-surface: #efe0e3;
+    --md-sys-color-on-surface: #f0dee2;
     --md-sys-color-on-surface-variant: #d6c2c6;
     --md-sys-color-outline: #9e8c90;
-    --md-sys-color-outline-variant: #524347;
-    --md-sys-color-inverse-surface: #efe0e3;
+    --md-sys-color-outline-variant: #524348;
+    --md-sys-color-inverse-surface: #f0dee2;
     --md-sys-color-inverse-on-surface: #362f31;
     --md-sys-color-scrim: rgba(0, 0, 0, 0.62);
-    --kl-hairline: rgba(214, 194, 198, 0.20);
+    --kl-pill-border: rgba(82, 67, 72, 0.38);
+  --kl-hairline: rgba(82, 67, 72, 0.38);
 
     --md-sys-elevation-1: 0 1px 2px rgba(0, 0, 0, 0.5);
     --md-sys-elevation-2: 0 2px 8px rgba(0, 0, 0, 0.55);
@@ -137,14 +145,14 @@
 
 html[data-theme="light"] {
   color-scheme: light;
-  --md-sys-color-primary: #a23a60;
+  --md-sys-color-primary: #9c4067;
   --md-sys-color-on-primary: #ffffff;
-  --md-sys-color-primary-container: #ffd9e3;
-  --md-sys-color-on-primary-container: #3f0021;
-  --md-sys-color-secondary-container: #ffd9e1;
-  --md-sys-color-on-secondary-container: #2b151b;
-  --md-sys-color-tertiary-container: #ffdcbe;
-  --md-sys-color-on-tertiary-container: #2b1700;
+  --md-sys-color-primary-container: #ffd8e6;
+  --md-sys-color-on-primary-container: #3e0021;
+  --md-sys-color-secondary-container: #ffd8e6;
+  --md-sys-color-on-secondary-container: #2b151c;
+  --md-sys-color-tertiary-container: #ffdcc2;
+  --md-sys-color-on-tertiary-container: #2e1500;
   --md-sys-color-error: #ba1a1a;
   --md-sys-color-error-container: #ffdad6;
   --md-sys-color-on-error-container: #410002;
@@ -155,19 +163,23 @@ html[data-theme="light"] {
   --md-sys-color-warning-container: #ffe08b;
   --md-sys-color-on-warning-container: #261a00;
   --md-sys-color-surface: #fff8f8;
+  --md-sys-color-surface-dim: #e8d6da;
+  --md-sys-color-surface-bright: #fff8f8;
+  --md-sys-color-surface-variant: #f3dde3;
   --md-sys-color-surface-container-lowest: #ffffff;
   --md-sys-color-surface-container-low: #fff1f3;
   --md-sys-color-surface-container: #fcebef;
   --md-sys-color-surface-container-high: #f6e5e9;
   --md-sys-color-surface-container-highest: #f0e0e4;
-  --md-sys-color-on-surface: #201a1c;
-  --md-sys-color-on-surface-variant: #524347;
+  --md-sys-color-on-surface: #031019;
+  --md-sys-color-on-surface-variant: #524348;
   --md-sys-color-outline: #847377;
   --md-sys-color-outline-variant: #d6c2c6;
   --md-sys-color-inverse-surface: #362f31;
-  --md-sys-color-inverse-on-surface: #fbebee;
+  --md-sys-color-inverse-on-surface: #fbeef0;
   --md-sys-color-scrim: rgba(32, 26, 28, 0.44);
-  --kl-hairline: rgba(132, 115, 119, 0.38);
+  --kl-pill-border: rgba(214, 194, 198, 0.38);
+  --kl-hairline: rgba(214, 194, 198, 0.38);
   --md-sys-elevation-1: 0 1px 2px rgba(32, 26, 28, 0.10);
   --md-sys-elevation-2: 0 2px 6px rgba(32, 26, 28, 0.12), 0 1px 2px rgba(32, 26, 28, 0.10);
   --md-sys-elevation-3: 0 8px 20px rgba(32, 26, 28, 0.16), 0 2px 6px rgba(32, 26, 28, 0.10);
@@ -176,14 +188,14 @@ html[data-theme="light"] {
 
 html[data-theme="dark"] {
   color-scheme: dark;
-  --md-sys-color-primary: #ffb1cb;
+  --md-sys-color-primary: #f9a8c4;
   --md-sys-color-on-primary: #5e1136;
-  --md-sys-color-primary-container: #7d2a4c;
-  --md-sys-color-on-primary-container: #ffd9e3;
-  --md-sys-color-secondary-container: #5a3f46;
-  --md-sys-color-on-secondary-container: #ffd9e1;
-  --md-sys-color-tertiary-container: #5f4120;
-  --md-sys-color-on-tertiary-container: #ffdcbe;
+  --md-sys-color-primary-container: #7c294d;
+  --md-sys-color-on-primary-container: #ffd8e6;
+  --md-sys-color-secondary-container: #5a3f47;
+  --md-sys-color-on-secondary-container: #ffd8e6;
+  --md-sys-color-tertiary-container: #613f21;
+  --md-sys-color-on-tertiary-container: #ffdcc2;
   --md-sys-color-error: #ffb4ab;
   --md-sys-color-error-container: #93000a;
   --md-sys-color-on-error-container: #ffdad6;
@@ -194,19 +206,23 @@ html[data-theme="dark"] {
   --md-sys-color-warning-container: #4a3a00;
   --md-sys-color-on-warning-container: #ffe08b;
   --md-sys-color-surface: #1a1114;
-  --md-sys-color-surface-container-lowest: #140c0e;
+  --md-sys-color-surface-dim: #1a1114;
+  --md-sys-color-surface-bright: #42373a;
+  --md-sys-color-surface-variant: #524348;
+  --md-sys-color-surface-container-lowest: #140c0f;
   --md-sys-color-surface-container-low: #221a1d;
   --md-sys-color-surface-container: #261e21;
   --md-sys-color-surface-container-high: #31282b;
   --md-sys-color-surface-container-highest: #3c3336;
-  --md-sys-color-on-surface: #efe0e3;
+  --md-sys-color-on-surface: #f0dee2;
   --md-sys-color-on-surface-variant: #d6c2c6;
   --md-sys-color-outline: #9e8c90;
-  --md-sys-color-outline-variant: #524347;
-  --md-sys-color-inverse-surface: #efe0e3;
+  --md-sys-color-outline-variant: #524348;
+  --md-sys-color-inverse-surface: #f0dee2;
   --md-sys-color-inverse-on-surface: #362f31;
   --md-sys-color-scrim: rgba(0, 0, 0, 0.62);
-  --kl-hairline: rgba(214, 194, 198, 0.20);
+  --kl-pill-border: rgba(82, 67, 72, 0.38);
+  --kl-hairline: rgba(82, 67, 72, 0.38);
   --md-sys-elevation-1: 0 1px 2px rgba(0, 0, 0, 0.5);
   --md-sys-elevation-2: 0 2px 8px rgba(0, 0, 0, 0.55);
   --md-sys-elevation-3: 0 10px 24px rgba(0, 0, 0, 0.6);
@@ -309,17 +325,22 @@ a {
   width: 100%;
   max-width: var(--kl-max);
   margin: 0 auto;
-  padding: 18px var(--kl-gap-page) 10px;
-  background: color-mix(in srgb, var(--md-sys-color-surface) 82%, transparent);
-  backdrop-filter: blur(18px) saturate(140%);
-  transition: padding var(--kl-dur) var(--kl-ease), border-color var(--kl-dur) var(--kl-ease);
+  padding: 16px var(--kl-gap-page) 10px;
+  /* Opticon：TopAppBar 容器色 surfaceContainerLow（不透明，滚动内容不从标题后透出来） */
+  background: var(--md-sys-color-surface-container-low);
+  transition: padding var(--kl-dur) var(--kl-ease);
   border-bottom: 1px solid transparent;
 }
 
 .kl-topbar.compact {
-  padding-top: 10px;
-  padding-bottom: 8px;
-  border-bottom-color: var(--kl-hairline);
+  padding-top: 8px;
+  padding-bottom: 6px;
+}
+
+/* 顶栏返回箭头：Opticon navigationIcon 贴左边距（图标按钮自带 8 内边距，所以左移 8） */
+.kl-topbar-back {
+  margin-left: -8px;
+  flex: none;
 }
 
 .kl-topbar-lead {
@@ -331,13 +352,14 @@ a {
 }
 
 .kl-mark {
+  /* Opticon OpticonMark：圆底取主色、字形取 onPrimary（和桌面图标同一种渲染） */
   width: 40px;
   height: 40px;
-  border-radius: var(--md-sys-shape-sm);
+  border-radius: var(--md-sys-shape-full);
   display: grid;
   place-items: center;
-  background: var(--md-sys-color-primary-container);
-  color: var(--md-sys-color-on-primary-container);
+  background: var(--md-sys-color-primary);
+  color: var(--md-sys-color-on-primary);
   flex: none;
 }
 
@@ -353,7 +375,8 @@ a {
 }
 
 .kl-topbar-title {
-  font-size: 20px;
+  /* headlineMedium 28sp → 滚动折叠后 titleLarge 22sp */
+  font-size: 28px;
   line-height: 1.2;
   font-weight: 600;
   letter-spacing: -0.2px;
@@ -364,10 +387,11 @@ a {
 }
 
 .kl-topbar.compact .kl-topbar-title {
-  font-size: 17px;
+  font-size: 22px;
 }
 
 .kl-topbar-sub {
+  /* bodySmall 12sp */
   font-size: 12px;
   color: var(--md-sys-color-on-surface-variant);
   white-space: nowrap;
@@ -393,7 +417,7 @@ a {
   border-radius: var(--md-sys-shape-md);
   background: var(--md-sys-color-secondary-container);
   color: var(--md-sys-color-on-secondary-container);
-  font-size: 13px;
+  font-size: 14px;
 }
 
 .kl-banner-bad {
@@ -426,16 +450,18 @@ a {
   bottom: var(--kl-nav-inset);
   transform: translateX(-50%);
   z-index: 30;
-  width: min(calc(100% - 32px), 440px);
+  /* 药丸宽度跟着「选中项展开的文字」走（Opticon animateContentSize），所以不给固定宽度 */
+  width: fit-content;
+  max-width: min(calc(100% - 32px), 440px);
   height: var(--kl-nav-height);
   padding: 6px;
   display: flex;
-  align-items: stretch;
+  align-items: center;
   gap: 4px;
   border-radius: 32px;
   background: var(--md-sys-color-surface-container);
-  border: 1px solid var(--kl-hairline);
-  box-shadow: var(--md-sys-elevation-3);
+  border: 1px solid var(--kl-pill-border);
+  box-shadow: var(--md-sys-elevation-4);
   transition: transform 260ms var(--kl-ease), opacity 260ms var(--kl-ease);
 }
 
@@ -445,18 +471,20 @@ a {
   pointer-events: none;
 }
 
+/* 导航项 = 会展开的药丸：未选中只有 44dp 圆 halo + 图标；
+ * 选中那一格横向展开显示 13sp/600 文字（Opticon NavigationItem）。 */
 .kl-nav-item {
-  flex: 1;
-  min-width: 0;
+  flex: none;
   height: 52px;
+  padding: 4px;
   border: 0;
   background: transparent;
   border-radius: 26px;
   display: flex;
-  flex-direction: column;
+  flex-direction: row;
   align-items: center;
   justify-content: center;
-  gap: 1px;
+  gap: 0;
   color: var(--md-sys-color-on-surface-variant);
   cursor: pointer;
   transition: background var(--kl-dur) var(--kl-ease), color var(--kl-dur) var(--kl-ease),
@@ -471,33 +499,39 @@ a {
   display: grid;
   place-items: center;
   width: 44px;
-  height: 26px;
+  height: 44px;
   border-radius: var(--md-sys-shape-full);
   transition: background var(--kl-dur) var(--kl-ease);
 }
 
 .kl-nav-halo .kl-icon {
-  width: 22px;
-  height: 22px;
+  width: 24px;
+  height: 24px;
 }
 
 .kl-nav-label {
-  font-size: 11px;
+  /* 选中时横向展开：max-width 从 0 到 80px 做 animateContentSize 的等效动画 */
+  max-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  font-size: 14px;
   line-height: 1.2;
-  font-weight: 500;
-  letter-spacing: 0.1px;
+  font-weight: 600;
+  opacity: 0;
+  transition: max-width 260ms var(--kl-ease), opacity 180ms var(--kl-ease),
+    margin var(--kl-dur) var(--kl-ease);
 }
 
 .kl-nav-item.active {
-  color: var(--md-sys-color-on-primary-container);
-}
-
-.kl-nav-item.active .kl-nav-halo {
-  background: var(--md-sys-color-primary-container);
+  color: var(--md-sys-color-on-secondary-container);
+  background: var(--md-sys-color-secondary-container);
 }
 
 .kl-nav-item.active .kl-nav-label {
-  font-weight: 600;
+  max-width: 80px;
+  margin-left: 8px;
+  margin-right: 12px;
+  opacity: 1;
 }
 
 /* ---------- 页头 ---------- */
@@ -532,14 +566,16 @@ a {
 }
 
 .kl-page-title {
-  font-size: 26px;
+  /* headlineMedium：28sp */
+  font-size: 28px;
   line-height: 1.2;
   font-weight: 600;
   letter-spacing: -0.4px;
 }
 
 .kl-page-sub {
-  font-size: 13px;
+  /* bodyMedium：14sp */
+  font-size: 14px;
   color: var(--md-sys-color-on-surface-variant);
 }
 
@@ -559,11 +595,12 @@ a {
 }
 
 .kl-section-title {
-  font-size: 13px;
+  /* titleSmallEmphasized + 主色，只留左右 16（Opticon GroupTitle 没有上内边距） */
+  font-size: 14px;
   font-weight: 600;
-  letter-spacing: 0.2px;
+  letter-spacing: 0.1px;
   color: var(--md-sys-color-primary);
-  padding: 6px 16px 0;
+  padding: 0 16px;
 }
 
 .kl-section > .kl-card + .kl-card,
@@ -573,7 +610,8 @@ a {
 
 .kl-card {
   background: var(--md-sys-color-surface-container-high);
-  border: 1px solid var(--kl-hairline);
+  /* Opticon 的 OpticonCard 不描边：深色下阴影看不见，surfaceContainerHigh 已足够分层；
+   * 全仓只有底栏药丸画 1dp outlineVariant。 */
   border-radius: var(--md-sys-shape-xl);
   padding: 16px;
   display: flex;
@@ -622,7 +660,6 @@ a {
 
 .kl-listcard {
   background: var(--md-sys-color-surface-container-high);
-  border: 1px solid var(--kl-hairline);
   border-radius: var(--md-sys-shape-xl);
   display: flex;
   flex-direction: column;
@@ -630,10 +667,11 @@ a {
 }
 
 .kl-listcard > * + * {
-  border-top: 1px solid var(--kl-hairline);
+  border-top: 1px solid var(--md-sys-color-outline-variant);
 }
 
-/* 分组行：Opticon groupRowShape —— 首行上圆角、末行下圆角、中间 8px */
+/* 分组行：Opticon `groupRowShape` —— 首行上 28、末行下 28、组内行之间 8（用小圆角），
+ * 行与行之间留 2px 缝（`--kl-gap-group`）。行本身不描边（见 .kl-card 的说明）。 */
 .kl-entries {
   display: flex;
   flex-direction: column;
@@ -646,9 +684,8 @@ a {
   gap: 14px;
   width: 100%;
   min-height: 62px;
-  padding: 12px 14px;
-  border: 1px solid var(--kl-hairline);
-  border-radius: var(--md-sys-shape-sm);
+  padding: 12px 16px;
+  border-radius: var(--md-sys-shape-xs);
   background: var(--md-sys-color-surface-container-high);
   color: inherit;
   text-align: left;
@@ -675,7 +712,7 @@ a {
   transform: scale(0.995);
 }
 
-/* 图标砖：40dp、容器色，Opticon IconTile */
+/* 图标砖：40dp、容器色，Opticon IconTile（容器 surfaceContainerHighest、内容 onSurfaceVariant、图标 22dp） */
 .kl-entry-icon {
   width: 40px;
   height: 40px;
@@ -683,13 +720,18 @@ a {
   display: grid;
   place-items: center;
   background: var(--md-sys-color-surface-container-highest);
-  color: var(--md-sys-color-primary);
+  color: var(--md-sys-color-on-surface-variant);
   flex: none;
+}
+
+.kl-entry-icon .kl-icon {
+  width: 22px;
+  height: 22px;
 }
 
 .kl-card .kl-entry-icon,
 .kl-entry .kl-entry-icon {
-  background: var(--md-sys-color-surface-container);
+  background: var(--md-sys-color-surface-container-highest);
 }
 
 .kl-entry-text {
@@ -701,13 +743,15 @@ a {
 }
 
 .kl-entry-label {
-  font-size: 15px;
+  /* titleMedium：16sp / 500 */
+  font-size: 16px;
   font-weight: 500;
-  letter-spacing: -0.1px;
+  letter-spacing: 0.15px;
 }
 
 .kl-entry-desc {
-  font-size: 12.5px;
+  /* bodyMedium：14sp */
+  font-size: 14px;
   color: var(--md-sys-color-on-surface-variant);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -791,12 +835,12 @@ a {
 }
 
 .kl-hero-meta {
-  font-size: 13px;
+  font-size: 14px;
   opacity: 0.86;
 }
 
 .kl-hero-version {
-  font-size: 11.5px;
+  font-size: 12px;
   opacity: 0.72;
   font-family: var(--kl-mono);
 }
@@ -809,7 +853,7 @@ a {
   justify-content: space-between;
   gap: 12px;
   min-height: 26px;
-  font-size: 13.5px;
+  font-size: 14px;
 }
 
 .kl-row-label {
@@ -885,7 +929,7 @@ a {
 }
 
 .kl-stat-label {
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 600;
   letter-spacing: 0.2px;
   color: var(--md-sys-color-on-surface-variant);
@@ -901,7 +945,7 @@ a {
 }
 
 .kl-stat-hint {
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--md-sys-color-on-surface-variant);
 }
 
@@ -1046,7 +1090,7 @@ a {
 .kl-btn-compact {
   min-height: 32px;
   padding: 0 14px;
-  font-size: 13px;
+  font-size: 14px;
 }
 
 .kl-btn[disabled] {
@@ -1121,7 +1165,7 @@ a {
 }
 
 .kl-fold-hint {
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--md-sys-color-on-surface-variant);
   flex: 2;
   text-align: right;
@@ -1146,7 +1190,7 @@ a {
   background: var(--md-sys-color-surface-container);
   border: 1px solid var(--kl-hairline);
   color: var(--md-sys-color-on-surface-variant);
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 500;
   white-space: nowrap;
 }
@@ -1181,7 +1225,7 @@ a {
   gap: 5px;
   padding: 3px 10px 3px 7px;
   border-radius: var(--md-sys-shape-full);
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 600;
   background: var(--md-sys-color-surface-container);
   color: var(--md-sys-color-on-surface-variant);
@@ -1227,7 +1271,7 @@ a {
   display: flex;
   align-items: flex-start;
   gap: 8px;
-  font-size: 12.5px;
+  font-size: 12px;
 }
 
 .kl-problem-bad {
@@ -1261,7 +1305,7 @@ a {
 }
 
 .kl-field-hint {
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--md-sys-color-on-surface-variant);
 }
 
@@ -1355,7 +1399,7 @@ textarea.kl-input {
 }
 
 .kl-switch-hint {
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--md-sys-color-on-surface-variant);
 }
 
@@ -1482,7 +1526,7 @@ button.kl-kb-row {
 .kl-pkg-tags,
 .kl-kb-sub,
 .kl-kb-meta {
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--md-sys-color-on-surface-variant);
   overflow-wrap: anywhere;
 }
@@ -1495,7 +1539,7 @@ button.kl-kb-row {
 
 .kl-kb-line1,
 .kl-kb-line2 {
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--md-sys-color-on-surface-variant);
   font-family: var(--kl-mono);
   overflow-wrap: anywhere;
@@ -1522,13 +1566,13 @@ button.kl-kb-row {
 }
 
 .kl-check-name {
-  font-size: 13.5px;
+  font-size: 14px;
   font-weight: 500;
 }
 
 .kl-check-detail,
 .kl-check-hint {
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--md-sys-color-on-surface-variant);
 }
 
@@ -1540,7 +1584,7 @@ button.kl-kb-row {
 }
 
 .kl-chain-title {
-  font-size: 13.5px;
+  font-size: 14px;
   font-weight: 500;
 }
 
@@ -1560,19 +1604,19 @@ button.kl-kb-row {
 }
 
 .kl-chain-text {
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--md-sys-color-on-surface-variant);
   overflow-wrap: anywhere;
 }
 
 .kl-chain-cn {
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--md-sys-color-on-surface-variant);
 }
 
 .kl-fingerprint {
   font-family: var(--kl-mono);
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--md-sys-color-on-surface-variant);
   overflow-wrap: anywhere;
   line-height: 1.5;
@@ -1607,7 +1651,7 @@ button.kl-kb-row {
   border-radius: var(--md-sys-shape-full);
   min-height: 36px;
   padding: 0 16px;
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 500;
   cursor: pointer;
   display: inline-flex;
@@ -1625,7 +1669,7 @@ button.kl-kb-row {
 }
 
 .kl-seg-label {
-  font-size: 13px;
+  font-size: 14px;
 }
 
 .kl-tab-count {
@@ -1675,7 +1719,7 @@ button.kl-kb-row {
 .kl-table {
   width: 100%;
   border-collapse: collapse;
-  font-size: 12.5px;
+  font-size: 12px;
 }
 
 .kl-table th,
@@ -1707,7 +1751,7 @@ button.kl-kb-row {
   background: var(--md-sys-color-surface-container-lowest);
   border: 1px solid var(--kl-hairline);
   font-family: var(--kl-mono);
-  font-size: 11.5px;
+  font-size: 12px;
   line-height: 1.65;
 }
 
@@ -1752,7 +1796,7 @@ button.kl-kb-row {
 }
 
 .kl-empty-text {
-  font-size: 13.5px;
+  font-size: 14px;
   font-weight: 500;
 }
 
@@ -1768,7 +1812,7 @@ button.kl-kb-row {
   gap: 10px;
   padding: 40px 16px;
   color: var(--md-sys-color-on-surface-variant);
-  font-size: 13px;
+  font-size: 14px;
 }
 
 .kl-spinner {
@@ -1794,7 +1838,7 @@ button.kl-kb-row {
   border-radius: var(--md-sys-shape-lg);
   background: var(--md-sys-color-error-container);
   color: var(--md-sys-color-on-error-container);
-  font-size: 13px;
+  font-size: 14px;
 }
 
 .kl-error-text {
@@ -1868,7 +1912,8 @@ button.kl-kb-row {
 .kl-sheet-title {
   flex: 1;
   min-width: 0;
-  font-size: 19px;
+  /* titleLarge 22sp */
+  font-size: 22px;
   font-weight: 600;
   letter-spacing: -0.2px;
   overflow-wrap: anywhere;
@@ -1913,7 +1958,7 @@ button.kl-kb-row {
   border-radius: var(--md-sys-shape-md);
   background: var(--md-sys-color-inverse-surface);
   color: var(--md-sys-color-inverse-on-surface);
-  font-size: 13.5px;
+  font-size: 14px;
   box-shadow: var(--md-sys-elevation-3);
   animation: kl-toast-in 200ms var(--kl-ease-emph);
   max-width: 100%;
@@ -1949,7 +1994,7 @@ button.kl-kb-row {
 }
 
 .kl-mono.kl-input {
-  font-size: 13px;
+  font-size: 14px;
 }
 
 ::selection {

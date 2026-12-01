@@ -87,7 +87,7 @@ export async function render(ctx) {
   const systemSet = new Set((appsSystem.data && appsSystem.data.packages) || []);
 
   const page = el('div', 'kl-page');
-  page.appendChild(pageHead('目标名单', '选中的应用走模块内软件 KeyMint，其余交给真 TEE', [iconBtn('back', { label: '返回', onClick: () => ctx.back() })]));
+  page.appendChild(pageHead('', '选中的应用走模块内软件 KeyMint，其余交给真 TEE'));
 
   page.appendChild(toolbar(targets, ctx));
 

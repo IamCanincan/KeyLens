@@ -28,6 +28,15 @@ const TABS = [
 
 const TAB_BY_ID = Object.fromEntries(TABS.map((t) => [t.id, t]));
 
+/* 顶栏标题就是「这一页叫什么」（Opticon LargeFlexibleTopAppBar 的单一标题源）：
+ * 底栏四页用底栏的名字，二级页用自己更具体的名字 —— 页内不再重复画大标题。 */
+const SUB_TITLES = {
+  targets: '目标名单',
+  identity: '身份伪装',
+  evidence: 'keybox 与出证',
+  doctor: '体检',
+};
+
 const shell = {
   root: null,
   bar: null,
@@ -190,6 +199,12 @@ function buildShell() {
   root.textContent = '';
 
   const bar = el('header', 'kl-topbar');
+  /* 顶栏左侧返回箭头：凡「退得回去」的页面都画（二级页 → 它的一级页）。
+   * 页内不再各画一个，免得同一个动作出现两个入口。 */
+  const barBack = iconBtn('back', { label: '返回', onClick: () => back() });
+  barBack.classList.add('kl-topbar-back');
+  barBack.style.display = 'none';
+  bar.appendChild(barBack);
   const lead = el('div', 'kl-topbar-lead');
   const mark = el('span', 'kl-mark');
   mark.appendChild(icon('key'));
@@ -236,6 +251,7 @@ function buildShell() {
   shell.root = root;
   shell.bar = bar;
   shell.barTitle = t;
+  shell.barBack = barBack;
   shell.barSub = s;
   shell.view = view;
   shell.nav = nav;
@@ -296,9 +312,15 @@ async function apply(next, force) {
   const same = !force && next.tab === current.tab && next.sub === current.sub && next.param === current.param;
   current = next;
   const tab = TAB_BY_ID[next.tab];
-  setActiveTab(next.tab);
+  /* 二级页不占底栏格子，但底栏要停在它的父页上（Opticon：进二级页时当前 tab 不变）。 */
+  setActiveTab(tab.nav === false ? 'features' : next.tab);
 
-  if (shell.barTitle) shell.barTitle.textContent = tab.label;
+  /* 顶栏标题与返回箭头：标题只有一个出处（这里），页内不再重复画。
+   * 底栏四页用底栏的短名字；不在底栏的页（名单 / 身份 / 证据 / 体检）用自己的全名。 */
+  const offBar = tab.nav === false;
+  const barText = offBar ? SUB_TITLES[next.tab] || tab.label : tab.label;
+  if (shell.barTitle) shell.barTitle.textContent = barText;
+  if (shell.barBack) shell.barBack.style.display = offBar ? '' : 'none';
 
   if (same && !force) return;
 

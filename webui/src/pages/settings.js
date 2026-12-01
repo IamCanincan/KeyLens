@@ -32,7 +32,7 @@ async function aboutSection(st) {
 export async function render(ctx) {
   const st = await load('status');
   const page = el('div', 'kl-page');
-  page.appendChild(pageHead('设置', '主题、伪装开关与环境'));
+  page.appendChild(pageHead('', '主题、伪装开关与环境'));
 
   const th = card('kl-card-pad');
   const modes = el('div', 'kl-segmented');
