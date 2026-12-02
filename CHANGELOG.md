@@ -24,7 +24,10 @@
 - 修掉一个只有真机才暴露的 bug：`deny-apps` 登记了却没进 `dispatch`，真机回
   `E_NOT_IMPLEMENTED`，界面夹具回放抓不到；补了 `every_registered_command_has_a_dispatch_branch`
   回归测试，注册表里任何命令没有分发分支都会在 `cargo test` 里炸。
-- 自检：`cargo test` 94 项、`ui-render` 79 项、`ui-layout-check` 21 项、`ui-style-check`
+- `keybox-fetch` 改为在多份来源里取叶证书到期**最晚**的一箱（原先是第一个可用即停），
+  与「换下一份」的取箱口径一致，渠道不会因为先试到短命箱而提前掉；`publish-release.ps1`
+  也接受不带 `v` 前缀的版本号（`-Version 5.0.0` 与 `v5.0.0` 等价）。
+- 自检：`cargo test` 97 项、`ui-render` 79 项、`ui-layout-check` 21 项、`ui-style-check`
   162 js / 202 css、`doc-check` 203 处引用；`build.sh` 出 `dist/KeyLens-v5.0.0.zip`；
   真机 `verify-device` 26 项 fail=0，`contract` 回 35 条命令。
 

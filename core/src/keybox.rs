@@ -422,10 +422,12 @@ pub fn use_name(paths: &Paths, name: &str, force: bool) -> Result<J> {
 }
 
 /// Download candidates from `keybox.sources` (or one explicit URL) and import the
-/// first one that really chains to a live Google root.
+/// one that really chains to a live Google root *and* expires last.
 ///
 /// The module never trusts a downloaded file: `x509::analyze_xml` has to accept it,
-/// otherwise the entry is rejected and the current keybox stays untouched.
+/// otherwise the entry is rejected and the current keybox stays untouched. A list can
+/// hold several usable boxes; taking the first would keep the channel alive only for
+/// the shorter life, so every source is checked and the longest-lived one wins.
 pub fn fetch_sources(paths: &Paths, url: Option<&str>) -> Result<J> {
     let urls: Vec<String> = match url {
         Some(u) => vec![u.to_string()],
@@ -437,10 +439,11 @@ pub fn fetch_sources(paths: &Paths, url: Option<&str>) -> Result<J> {
             .collect(),
     };
     let tmp = paths.home.join(".keybox.fetch");
+    let tmp_best = paths.home.join(".keybox.fetch.best");
     let mut tried: Vec<String> = Vec::new();
     let mut rejected: Vec<String> = Vec::new();
     let mut imported = J::obj();
-    let mut got = false;
+    let mut best: Option<(String, i64, Vec<u8>)> = None;
 
     for u in &urls {
         tried.push(u.clone());
@@ -480,17 +483,37 @@ pub fn fetch_sources(paths: &Paths, url: Option<&str>) -> Result<J> {
             rejected.push(format!("{u}: {reason}"));
             continue;
         }
-        match save_file(paths, &tmp.to_string_lossy(), None) {
-            Ok(body) => {
-                imported = body;
-                imported.str("source", u);
-                got = true;
-                break;
+        // 同一份清单里可能有好几个可用箱：取叶证书到期最晚的那个。
+        if should_replace(best.as_ref().map(|b| b.1), chain.not_after) {
+            match std::fs::read(&tmp) {
+                Ok(bytes) => best = Some((u.clone(), chain.not_after, bytes)),
+                Err(e) => rejected.push(format!("{u}: 读下载文件失败（{e}）")),
             }
-            Err(e) => rejected.push(format!("{u}: 保存失败（{e}）")),
         }
     }
+
+    let got = match &best {
+        None => false,
+        Some((u, _not_after, bytes)) => match fs::write(&tmp_best, bytes) {
+            Err(e) => {
+                rejected.push(format!("{u}: 写临时文件失败（{e}）"));
+                false
+            }
+            Ok(()) => match save_file(paths, &tmp_best.to_string_lossy(), None) {
+                Err(e) => {
+                    rejected.push(format!("{u}: 保存失败（{e}）"));
+                    false
+                }
+                Ok(body) => {
+                    imported = body;
+                    imported.str("source", u);
+                    true
+                }
+            },
+        },
+    };
     let _ = std::fs::remove_file(&tmp);
+    let _ = std::fs::remove_file(&tmp_best);
 
     let mut d = J::obj();
     d.boolean("imported", got)
@@ -504,6 +527,11 @@ pub fn fetch_sources(paths: &Paths, url: Option<&str>) -> Result<J> {
 
 /// 候选清单最多几行：够多来源，又不至于让一轮管家拿几十个链接去试。
 const MAX_SOURCES: usize = 32;
+
+/// 候选之间怎么选：叶证书到期更晚的胜出；还没有候选时第一个直接留下。
+fn should_replace(best: Option<i64>, candidate: i64) -> bool {
+    best.map(|b| candidate > b).unwrap_or(true)
+}
 
 /// 解析 `keybox.sources` 的正文：一行一个 http(s) 链接，空行与 `#` 注释忽略。
 /// 纯函数，方便单测（不碰文件系统）。
@@ -942,6 +970,15 @@ mod tests {
         ];
         assert_eq!(pick_next(cands).as_deref(), Some("b.xml"));
         assert_eq!(pick_next(Vec::new()), None);
+    }
+
+    #[test]
+    fn fetch_keeps_the_longest_lived_candidate() {
+        // 和「换下一份」同一个取舍：清单里好几个可用箱时，别让先到的短命箱占位。
+        assert!(should_replace(None, 1_700_000_000));
+        assert!(should_replace(Some(1_700_000_000), 1_800_000_000));
+        assert!(!should_replace(Some(1_800_000_000), 1_700_000_000));
+        assert!(!should_replace(Some(1_800_000_000), 1_800_000_000));
     }
 
     fn paths(tag: &str) -> Paths {
