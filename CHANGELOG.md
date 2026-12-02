@@ -7,6 +7,8 @@
 - 导入弹层加「从文件选择」：`<input type="file">` 拉起系统文件选择器，读成文本后
   填进 XML 输入框（UTF-8 / UTF-16 按 BOM 或首字节判断），文件名自动填进「文件名」；
   确认后仍走 `keybox-save data=<b64>`，设备路径与链接两种入口保留。
+  **不设 `accept`**：Android 的选择器按 MIME 过滤，`.xml` 常被标成
+  `application/octet-stream` 而被置灰；改成列全部文件，选完再按内容判断是不是 keybox。
 - 修输入框焦点光圈左右被裁：弹层内容贴着 `.kl-sheet-body` 的横向裁剪边，
   `:focus-visible` 的 2px outline 与 `box-shadow` 外发光在左右各被切掉；改成
   `outline: none` + 内描边（`inset 0 0 0 1px primary`），任何容器里都不会被裁。

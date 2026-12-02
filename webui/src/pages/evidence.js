@@ -156,7 +156,9 @@ function importSheet(ctx) {
   });
   const pick = el('input');
   pick.type = 'file';
-  pick.accept = '.xml,text/xml,application/xml';
+  /* 不设 accept：Android 的文件选择器按 MIME 过滤，.xml 常被标成
+   * application/octet-stream 或干脆没有 MIME，加了 text/xml 反而全被置灰。
+   * 选完由下面读到的内容自己判断是不是 keybox。 */
   pick.hidden = true;
   const pickBtn = btn('从文件选择', {
     icon: 'download',
@@ -182,9 +184,12 @@ function importSheet(ctx) {
       pick.value = '';
     }
   });
+  const pickWrap = el('div', 'kl-field');
+  pickWrap.appendChild(pickBtn);
+  pickWrap.appendChild(el('p', 'kl-field-hint', '文件管理器会把所有文件都列出来（不按扩展名过滤），找到 keybox 的 .xml 选中即可。'));
   wrap.appendChild(name);
   wrap.appendChild(data);
-  wrap.appendChild(pickBtn);
+  wrap.appendChild(pickWrap);
   wrap.appendChild(pick);
   wrap.appendChild(source);
   return {
