@@ -117,7 +117,7 @@ await tick(10);
 
 const CASES = [
   ['home', ['运行中', '模块已加载']],
-  ['targets', ['第三方', '自动同步', '已选', '排除']],
+  ['targets', ['第三方', '系统', '自动同步']],
   ['identity', ['指纹', '安全补丁', '保存并生效']],
   ['evidence', ['keybox', '启用', '导入 keybox']],
   ['features', ['目标名单', 'keybox 与出证', '设备身份']],
@@ -216,9 +216,18 @@ await tick(20);
     check('targets · 全选一次写入多个包', ok && /^restore-apps [a-z0-9_.]+,[a-z0-9_.]+/.test(line), line.slice(0, 48));
   }
 
-  /* 第三态「排除」：强制走真 TEE。写入必须是 deny-apps add <pkg>（位置参数）。 */
-  const denyTab = globalThis.document.getElementById('kl-view').querySelectorAll('button').find((b) => (b.textContent || '').startsWith('排除'));
-  check('targets · 有排除 tab', !!denyTab);
+  /* 只留「第三方 / 系统」两档：已选与排除用行内标记表达，不单独列页签。 */
+  const tabLabels = [...globalThis.document.querySelectorAll('.kl-tabs button')].map((b) => (b.textContent || '').trim());
+  check('targets · 只有第三方/系统两档', !tabLabels.some((t) => t.startsWith('已选') || t.startsWith('排除')), tabLabels.join('/'));
+
+  /* 已选应用排在前面：列表里不允许「未选行夹在已选行之间」。 */
+  const pkgRows = [...globalThis.document.querySelectorAll('.kl-pkg')];
+  const onFlags = pkgRows.map((r) => r.classList.contains('kl-pkg-on'));
+  const lastOn = onFlags.lastIndexOf(true);
+  const firstOff = onFlags.indexOf(false);
+  check('targets · 已选排在前面', pkgRows.length > 0 && (firstOff === -1 || lastOn < firstOff), onFlags.map((x) => (x ? '1' : '0')).join('').slice(0, 24));
+
+  /* 排除仍是行尾第三态：写入必须是 deny-apps add <pkg>（位置参数）。 */
   const denyBtn = globalThis.document.getElementById('kl-view').querySelectorAll('button').find((b) => (b.getAttribute('aria-label') || '').startsWith('排除 com.android.settings'));
   check('targets · 每行有排除按钮', !!denyBtn);
   if (denyBtn) {
@@ -226,12 +235,6 @@ await tick(20);
     const ok = await until(() => bodyText().includes('已排除'), 2000);
     const line = EXEC_LOG.filter((l) => l.startsWith('deny-apps')).pop() || '';
     check('targets · deny-apps 用位置参数', ok && /^deny-apps add,[a-z0-9_.]+$/.test(line), line);
-  }
-  if (denyTab) {
-    const tab = globalThis.document.getElementById('kl-view').querySelectorAll('button').find((b) => (b.textContent || '').startsWith('排除'));
-    if (tab) tab.click();
-    const ok = await until(() => viewText().includes('com.tencent.tmgp.pubgmhd'), 2000);
-    check('targets · 排除 tab 列出被排除项', ok, viewText().slice(0, 40));
   }
 }
 

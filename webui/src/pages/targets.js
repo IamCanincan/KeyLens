@@ -1,6 +1,6 @@
 /* 名单：谁能走软件 TA。
- * 三态：已选（走模块软件 TA）/ 未选（走真 TEE）/ 排除（强制走真 TEE，压过固定目标与自动同步）。
- * 「第三方 / 系统 / 已选 / 排除」四档 + 搜索；勾选立刻生效（restore-apps / remove-apps / deny-apps）。
+ * 两态：已选（走模块软件 TA）/ 未选（走真 TEE）；「排除」是行内第三态（强制走真 TEE，压过固定目标与自动同步）。
+ * 只有「第三方 / 系统」两档 + 搜索；已选应用排在前面，勾选立刻生效。
  */
 
 import { load, write } from '../api.js';
@@ -9,8 +9,6 @@ import { el, field, chip, btn, icon, iconBtn, toast, empty, errorBox, debounce, 
 const FILTERS = [
   { id: 'third', label: '第三方', cmd: 'apps', args: { mode: 'user' } },
   { id: 'system', label: '系统', cmd: 'apps', args: { mode: 'system' } },
-  { id: 'selected', label: '已选', cmd: null, args: {} },
-  { id: 'deny', label: '排除', cmd: null, args: {} },
 ];
 
 const view = { tab: 'third', q: '' };
@@ -156,11 +154,15 @@ export async function render(ctx) {
   page.appendChild(listHost);
 
   function currentPackages() {
-    if (view.tab === 'selected') return [...selected];
-    if (view.tab === 'deny') return [...denied];
     const src = view.tab === 'system' ? appsSystem.data : appsThird.data;
     if (!src) return [];
     return src.packages || [];
+  }
+
+  /* 已选在最上，其次普通应用，被排除的沉到最底（仍留在列表里，方便取消）。 */
+  function rank(pkg) {
+    if (selected.has(pkg)) return 0;
+    return denied.has(pkg) ? 2 : 1;
   }
 
   function renderList() {
@@ -169,32 +171,20 @@ export async function render(ctx) {
     let list = currentPackages();
     if (q) list = list.filter((p) => p.toLowerCase().includes(q));
     if (!list.length) {
-      listHost.appendChild(empty(
-        q ? '没有匹配的包名' : view.tab === 'selected' ? '名单还是空的' : view.tab === 'deny' ? '还没有排除任何应用' : '读不到应用列表',
-        view.tab === 'selected' ? '去「第三方」里挑几个' : view.tab === 'deny' ? '在应用行末尾点「排除」' : '',
-      ));
+      listHost.appendChild(empty(q ? '没有匹配的包名' : '读不到应用列表'));
       return;
     }
+    list = [...list].sort((a, b) => rank(a) - rank(b) || a.localeCompare(b));
     /* 批量操作只作用于「当前页签 + 当前搜索词」看到的这批包。 */
     const bar = el('div', 'kl-bulk');
-    if (view.tab === 'third' || view.tab === 'system') {
-      const toAdd = list.filter((p) => !selected.has(p));
-      const toRemove = list.filter((p) => selected.has(p));
-      bar.appendChild(btn('全选' + (toAdd.length ? ' ' + toAdd.length : ''), {
-        variant: 'text', onClick: () => bulk(toAdd, 'add', ctx),
-      }));
-      bar.appendChild(btn('全不选' + (toRemove.length ? ' ' + toRemove.length : ''), {
-        variant: 'text', onClick: () => bulk(toRemove, 'remove', ctx),
-      }));
-    } else if (view.tab === 'selected') {
-      bar.appendChild(btn('全部移出 ' + list.length, {
-        variant: 'text', onClick: () => bulk([...list], 'remove', ctx),
-      }));
-    } else if (view.tab === 'deny') {
-      bar.appendChild(btn('全部取消排除 ' + list.length, {
-        variant: 'text', onClick: () => bulk([...list], 'undeny', ctx),
-      }));
-    }
+    const toAdd = list.filter((p) => !selected.has(p) && !denied.has(p));
+    const toRemove = list.filter((p) => selected.has(p));
+    bar.appendChild(btn('全选' + (toAdd.length ? ' ' + toAdd.length : ''), {
+      variant: 'tonal', onClick: () => bulk(toAdd, 'add', ctx),
+    }));
+    bar.appendChild(btn('全不选' + (toRemove.length ? ' ' + toRemove.length : ''), {
+      variant: 'tonal', onClick: () => bulk(toRemove, 'remove', ctx),
+    }));
     listHost.appendChild(bar);
 
     /* 每个包是一块独立的窄缝板块（2px 缝、首末块外角 28、中间块 8），
