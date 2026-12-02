@@ -83,6 +83,16 @@ export async function render(ctx) {
     iconBtn('refresh', { label: '重读', onClick: ctx.refresh }),
   ]));
 
+  /* 按应用覆盖：给单个应用换机型/指纹/补丁，不影响别人。放最上面，别让它藏在推导卡下面。 */
+  page.appendChild(panelGroup('按应用', [
+    menuRow({
+      icon: 'identity',
+      label: '按应用覆盖',
+      desc: '只给一个应用换机型、指纹或补丁级别',
+      onClick: () => ctx.go('identity/profiles'),
+    }),
+  ]));
+
   /* 当前身份：只读，值全部由指纹推导。 */
   const cur = card('kl-hero kl-hero-ok');
   const top = el('div', 'kl-hero-top');
@@ -132,16 +142,6 @@ export async function render(ctx) {
   derived.appendChild(row('品牌 / 产品 / 设备', [id.data.brand, id.data.product, id.data.device].filter(Boolean).join(' · ') || '—'));
   derived.appendChild(row('系统版本号', id.data.os_version || '—'));
   page.appendChild(derived);
-
-  /* 按应用覆盖：给单个应用换机型/指纹/补丁，不影响别人。 */
-  page.appendChild(panelGroup('按应用', [
-    menuRow({
-      icon: 'identity',
-      label: '按应用覆盖',
-      desc: '只给一个应用换机型、指纹或补丁级别',
-      onClick: () => ctx.go('identity/profiles'),
-    }),
-  ]));
 
   return page;
 }
