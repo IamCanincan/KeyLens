@@ -1,5 +1,9 @@
 # KeyLens
 
+> **存档说明（2026-12-03）**：这个版本（v5.0.0）到此冻结，不再继续开发。
+> 代码、文档、构建链与真机验证都留在仓库里，tag `archive-v5.0.0` 对应这一版；
+> 后续方向调整为「给密钥模块做插件」，不在这个仓库里继续迭代主模块。
+
 [![Build CI Module](https://github.com/IamCanincan/KeyLens/actions/workflows/build_ci.yml/badge.svg)](https://github.com/IamCanincan/KeyLens/actions/workflows/build_ci.yml)
 [![Latest Release](https://img.shields.io/github/v/release/IamCanincan/KeyLens?label=release&color=green)](https://github.com/IamCanincan/KeyLens/releases/latest)
 [![License](https://img.shields.io/github/license/IamCanincan/KeyLens?color=green)](LICENSE)
