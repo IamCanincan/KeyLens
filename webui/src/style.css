@@ -1095,8 +1095,9 @@ a {
   height: 40px;
   border: 0;
   border-radius: 50%;
-  /* 图标按钮同样要有底色板块，否则只有一个裸字形，看不出可点。 */
-  background: var(--md-sys-color-surface-container-high);
+  /* 图标本身可能已经是实心圆（如「排除」的 ✕ 盘），再垫一层底会套成两圈，
+     所以默认透明；悬停和按下时才浮出底色。 */
+  background: transparent;
   color: var(--md-sys-color-on-surface-variant);
   cursor: pointer;
   transition: background 140ms var(--kl-ease), transform 140ms var(--kl-ease);
@@ -1104,7 +1105,7 @@ a {
 }
 
 .kl-icon-btn:hover {
-  background: var(--md-sys-color-surface-container-highest);
+  background: var(--md-sys-color-surface-container-high);
 }
 
 .kl-icon-btn:active {
@@ -1447,13 +1448,15 @@ textarea.kl-input {
 
 /* ---------- 选择器 / 列表 ---------- */
 
-/* 批量操作条：只作用于「当前页签 + 当前搜索词」这一批包，靠右放，不抢标题。 */
+/* 批量操作条：只作用于「当前页签 + 当前搜索词」这一批包。
+   和页签、搜索框同一条左边线，不做成贴右边缘的一串按钮。 */
 .kl-bulk {
   display: flex;
-  justify-content: flex-end;
+  justify-content: flex-start;
   flex-wrap: wrap;
-  gap: 2px;
-  margin: 2px 2px -4px;
+  gap: 6px;
+  margin: 0;
+  padding: 0 2px;
 }
 
 .kl-bulk:empty {
