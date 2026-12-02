@@ -1060,10 +1060,15 @@ a {
 }
 
 .kl-btn-text {
-  background: transparent;
+  /* 文字按钮也要看得出「这是一块可点的区域」，不给纯裸文字。 */
+  background: var(--md-sys-color-surface-container-high);
   color: var(--md-sys-color-primary);
   padding: 0 12px;
   min-height: 40px;
+}
+
+.kl-btn-text:hover {
+  background: var(--md-sys-color-surface-container-highest);
 }
 
 .kl-btn-outline {
@@ -1090,11 +1095,16 @@ a {
   height: 40px;
   border: 0;
   border-radius: 50%;
-  background: transparent;
+  /* 图标按钮同样要有底色板块，否则只有一个裸字形，看不出可点。 */
+  background: var(--md-sys-color-surface-container-high);
   color: var(--md-sys-color-on-surface-variant);
   cursor: pointer;
   transition: background 140ms var(--kl-ease), transform 140ms var(--kl-ease);
   flex: none;
+}
+
+.kl-icon-btn:hover {
+  background: var(--md-sys-color-surface-container-highest);
 }
 
 .kl-icon-btn:active {
@@ -1448,6 +1458,13 @@ textarea.kl-input {
 
 .kl-bulk:empty {
   display: none;
+}
+
+/* 批量按钮是「可点的块」，给底色，不做成纯文字；高度仍保持 40px 触控下限。 */
+.kl-bulk .kl-btn {
+  min-height: 40px;
+  padding: 0 16px;
+  font-size: 13px;
 }
 
 .kl-picker,
