@@ -697,19 +697,6 @@ a {
   border-top: 1px solid var(--kl-hairline);
 }
 
-.kl-listcard {
-  background: var(--kl-content-surface);
-  border-radius: var(--kl-content-radius);
-  display: flex;
-  flex-direction: column;
-  padding: 0;
-  overflow: hidden;
-}
-
-.kl-listcard > * + * {
-  border-top: 1px solid var(--kl-hairline);
-}
-
 .kl-entry {
   display: flex;
   align-items: center;
@@ -1471,7 +1458,8 @@ textarea.kl-input {
   align-items: center;
   gap: 12px;
   padding: 12px 14px;
-  border-radius: var(--md-sys-shape-sm);
+  /* 相邻板块之间只有 2px 缝：中间块用小圆角，首末块的外角由下面两条规则放大到 28。 */
+  border-radius: var(--kl-panel-inner-radius);
   background: var(--md-sys-color-surface-container-high);
   border: 1px solid var(--kl-hairline);
   min-width: 0;
@@ -1557,7 +1545,6 @@ button.kl-kb-row {
   overflow: clip;
 }
 
-.kl-listcard > .kl-pkg,
 .kl-kb-list > .kl-kb,
 .kl-kb-list > .kl-kb-row {
   padding-inline: var(--kl-content-inset);
@@ -1566,13 +1553,11 @@ button.kl-kb-row {
   background: transparent;
 }
 
-.kl-listcard > .kl-pkg + .kl-pkg,
 .kl-kb-list > .kl-kb + .kl-kb,
 .kl-kb-list > .kl-kb-row + .kl-kb-row {
   border-top: 1px solid var(--kl-hairline);
 }
 
-.kl-listcard > .kl-pkg-on,
 .kl-kb-list > .kl-kb-active {
   background: color-mix(in srgb, var(--md-sys-color-primary-container) 38%, var(--kl-content-surface));
 }

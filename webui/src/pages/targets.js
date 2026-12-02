@@ -4,7 +4,7 @@
  */
 
 import { load, write } from '../api.js';
-import { el, card, field, chip, btn, icon, iconBtn, toast, empty, errorBox, debounce, pageHead, switchRow } from '../ui.js';
+import { el, field, chip, btn, icon, iconBtn, toast, empty, errorBox, debounce, pageHead, switchRow } from '../ui.js';
 
 const FILTERS = [
   { id: 'third', label: '第三方', cmd: 'apps', args: { mode: 'user' } },
@@ -152,7 +152,9 @@ export async function render(ctx) {
       ));
       return;
     }
-    const cardBox = card('kl-card-pad kl-listcard');
+    /* 每个包是一块独立的窄缝板块（2px 缝、首末块外角 28、中间块 8），
+       不再塞进一张大卡再用 1px 分隔线切开。 */
+    const cardBox = el('div', 'kl-pkg-list');
     for (const pkg of list) {
       cardBox.appendChild(pkgRow(pkg, {
         selected: selected.has(pkg),
