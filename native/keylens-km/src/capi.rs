@@ -11,7 +11,7 @@ use std::sync::Mutex;
 use kmr_ta::KeyMintTa;
 use kmr_wire::cbor::value::{Integer, Value};
 use kmr_wire::keymint::{
-    BootInfo, DateTime, HardwareAuthToken, HardwareAuthenticatorType, KeyCharacteristics,
+    DateTime, HardwareAuthToken, HardwareAuthenticatorType, KeyCharacteristics,
     KeyCreationResult, KeyFormat, KeyParam, KeyPurpose, SecurityLevel,
 };
 use kmr_wire::secureclock::{TimeStampToken, Timestamp};
@@ -22,8 +22,7 @@ use kmr_wire::types::{
 };
 use kmr_wire::AsCborValue;
 
-use crate::build_ta_parts;
-use kmr_ta::HalInfo;
+use crate::build_ta;
 
 // Per-install keyblob magic, derived from the seed and set by kl_km_new.
 static BLOB_MAGIC: Mutex<Vec<u8>> = Mutex::new(Vec::new());
@@ -81,9 +80,6 @@ struct KlTa {
     not_after_ms: i64,
     attest_version: i32,
     attest_ids: i32,
-    // 出证时按调用者 uid 改写的两个结构；`set_patch_levels` 只动副本，再推回 TA。
-    hal: HalInfo,
-    boot: BootInfo,
 }
 
 static TA_LOCK: Mutex<()> = Mutex::new(());
@@ -332,16 +328,14 @@ pub unsafe extern "C" fn kl_km_new(keybox: *const u8, len: usize) -> *mut c_void
     let Some(bytes) = slice(keybox, len) else { return std::ptr::null_mut() };
     let Ok(xml) = std::str::from_utf8(bytes) else { return std::ptr::null_mut() };
     let _g = lock();
-    match build_ta_parts(xml) {
-        Ok((ta, hal, boot, not_after_ms, marker, attest_version, attest_ids)) => {
+    match build_ta(xml) {
+        Ok((ta, not_after_ms, marker, attest_version, attest_ids)) => {
             *BLOB_MAGIC.lock().unwrap_or_else(|e| e.into_inner()) = marker.to_vec();
             Box::into_raw(Box::new(KlTa {
                 ta,
                 not_after_ms,
                 attest_version,
                 attest_ids,
-                hal,
-                boot,
             })) as *mut c_void
         }
         Err(_) => std::ptr::null_mut(),
@@ -356,13 +350,11 @@ pub unsafe extern "C" fn kl_km_reload(handle: *mut c_void, keybox: *const u8, le
     let Some(bytes) = slice(keybox, len) else { return 1 };
     let Ok(xml) = std::str::from_utf8(bytes) else { return 1 };
     let _g = lock();
-    match build_ta_parts(xml) {
-        Ok((ta, hal, boot, not_after_ms, marker, attest_version, attest_ids)) => {
+    match build_ta(xml) {
+        Ok((ta, not_after_ms, marker, attest_version, attest_ids)) => {
             *BLOB_MAGIC.lock().unwrap_or_else(|e| e.into_inner()) = marker.to_vec();
             let state = &mut *(handle as *mut KlTa);
             state.ta = ta;
-            state.hal = hal;
-            state.boot = boot;
             state.not_after_ms = not_after_ms;
             state.attest_version = attest_version;
             state.attest_ids = attest_ids;
@@ -372,8 +364,7 @@ pub unsafe extern "C" fn kl_km_reload(handle: *mut c_void, keybox: *const u8, le
     }
 }
 
-/// 按调用者 uid 设置出证时的补丁级别。`os_version` 为 0 表示不改 OS 版本；
-/// 三个补丁级别按 0 = 不改、非 0 = 覆盖处理，返回 0 成功。
+/// 按调用者 uid 设置出证时的补丁级别。0 表示该项不改，返回 0 成功。
 #[no_mangle]
 pub unsafe extern "C" fn kl_km_set_patch_levels(
     handle: *mut c_void,
@@ -386,28 +377,11 @@ pub unsafe extern "C" fn kl_km_set_patch_levels(
         return 1;
     }
     let state = &mut *(handle as *mut KlTa);
-    let mut hal = state.hal;
-    if os_version != 0 {
-        hal.os_version = os_version;
-    }
-    if os_patch != 0 {
-        hal.os_patchlevel = os_patch;
-    }
-    if vendor_patch != 0 {
-        hal.vendor_patchlevel = vendor_patch;
-    }
-    let mut boot = state.boot.clone();
-    if boot_patch != 0 {
-        boot.boot_patchlevel = boot_patch;
-    }
     let _g = lock();
-    state.hal = hal;
-    state.boot = boot.clone();
-    state.ta.set_hal_info(hal);
-    match state.ta.set_boot_info(boot) {
-        Ok(()) => 0,
-        Err(_) => 1,
-    }
+    state
+        .ta
+        .override_patch_levels(os_version, os_patch, vendor_patch, boot_patch);
+    0
 }
 
 #[no_mangle]

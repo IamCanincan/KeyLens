@@ -708,6 +708,39 @@ impl KeyMintTa {
         }
     }
 
+    /// KeyLens: override the patch levels per caller.
+    ///
+    /// The upstream setters only accept values during boot: [`Self::set_hal_info`]
+    /// ignores a second call and [`Self::set_boot_info`] rejects a different boot
+    /// info with `RootOfTrustAlreadySet`. KeyLens needs one TA whose patch levels
+    /// follow the calling app each time a certificate is minted, so this rewrites
+    /// the two structures in place. A zero argument keeps the current value.
+    /// The root of trust (verified boot key/state/locked) is left untouched.
+    pub fn override_patch_levels(
+        &mut self,
+        os_version: u32,
+        os_patch: u32,
+        vendor_patch: u32,
+        boot_patch: u32,
+    ) {
+        if let Some(hal) = &mut self.hal_info {
+            if os_version != 0 {
+                hal.os_version = os_version;
+            }
+            if os_patch != 0 {
+                hal.os_patchlevel = os_patch;
+            }
+            if vendor_patch != 0 {
+                hal.vendor_patchlevel = vendor_patch;
+            }
+        }
+        if let Some(boot) = &mut self.boot_info {
+            if boot_patch != 0 {
+                boot.boot_patchlevel = boot_patch;
+            }
+        }
+    }
+
     /// Configure the version of the HAL that this TA should act as.
     /// Set the version reported in the attestation record, independently of the
     /// HAL AIDL version used for keyblobs.

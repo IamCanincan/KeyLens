@@ -378,15 +378,6 @@ pub fn mint_chain(
 }
 
 pub fn build_ta(keybox_xml: &str) -> Result<(KeyMintTa, i64, [u8; 8], i32, i32), String> {
-    let (ta, _hal, _boot, not_after, magic, version, ids) = build_ta_parts(keybox_xml)?;
-    Ok((ta, not_after, magic, version, ids))
-}
-
-/// 和 `build_ta` 一样，但把当时生效的 HalInfo / BootInfo 一起交给调用方：
-/// hook 需要据此在每次出证前按调用者 uid 改写补丁级别，再还原成全局值。
-pub fn build_ta_parts(
-    keybox_xml: &str,
-) -> Result<(KeyMintTa, HalInfo, BootInfo, i64, [u8; 8], i32, i32), String> {
     let keybox = parse_keybox(keybox_xml)?;
     let keybox_not_after = keybox.not_after_ms;
     let signer = KeyboxSigner { keybox };
@@ -471,9 +462,9 @@ pub fn build_ta_parts(
         verified_boot_hash: rot.as_ref().map(|r| r.hash.to_vec()).unwrap_or(boot_hash),
         boot_patchlevel: boot_patch,
     };
-    ta.set_boot_info(boot.clone())
+    ta.set_boot_info(boot)
         .map_err(|e| format!("set_boot_info: {e:?}"))?;
-    Ok((ta, hal, boot, keybox_not_after, magic, attest_version, ids_count))
+    Ok((ta, keybox_not_after, magic, attest_version, ids_count))
 }
 
 fn generate_params(keybox_not_after_ms: i64) -> Vec<KeyParam> {

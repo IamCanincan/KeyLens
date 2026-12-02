@@ -1617,8 +1617,12 @@ fingerprint）native 已实现（`identity.cpp:313-324`、`:1036-1042`），只�
   `profiles/<包名>.prop` 里显式写过的 `OS_VERSION / OS_PATCH / VENDOR_PATCH / BOOT_PATCH`；
   只写 `SECURITY_PATCH` 时按全局同一套规则推导 os/vendor/boot 三个值；没装的包不落行。
   和 `.kl-target-uids`、keybox 绑定表一样放在 keystore 私有目录——hook 读不到 `/data/adb`。
-- TA 侧新增 `kl_km_set_patch_levels(handle, osv, osp, vp, bp)`：只改 TA 持有的
-  `HalInfo`/`BootInfo` 副本并推回，参数 0 表示该项不改。
+- TA 侧新增 `kl_km_set_patch_levels(handle, osv, osp, vp, bp)`，参数 0 表示该项不改。
+  上游 `KeyMintTa::set_hal_info` 只在第一次设置时生效、`set_boot_info` 第二次会报
+  `RootOfTrustAlreadySet`，所以不能靠它「每次出证换值」——第一版就是这么写的，真机上完全
+  没有效果（证书里永远是全局值）。现在 `native/third_party/keymint/ta/src/lib.rs` 加了
+  `override_patch_levels`，原地改写 `HalInfo` / `BootInfo` 里的补丁字段（ROT 的
+  verified boot key / state / locked 不动），C API 只是它的薄包装。
 - hook 在 generate / import / upgrade 三条出证路径上、紧贴 TA 调用之前按调用 uid 查表并推给 TA，
   推值与出证放在同一个互斥段里（`g_attest_mu`），两个应用并发出证不会互相串值；转发真 TEE 的
   分支不查表。
@@ -1626,6 +1630,15 @@ fingerprint）native 已实现（`identity.cpp:313-324`、`:1036-1042`），只�
 语义与 TrickyStore 一致的地方：按调用者 uid 生效、只影响证词、不改系统属性。
 不一致但刻意保留的：没有 `no` / `device_default` 两个特殊值——留空即「沿用全局」，
 比多一套字面量更好解释；`OS_VERSION` 的缺省仍是种子派生的 170000，不回落到真机值。
+
+真机验证（XQ-DQ72 / Android 17，热换 `libkeylens.so` 后只重启 keystore2）：
+
+- `.kl-uid-patch` 写成 `default 170000 202510 20251005 20251005` +
+  `10099 170000 202401 20240101 20240101` 时，Play 商店（uid 10099）重新出证后
+  attestation record 里读到 `osPatchLevel=202401`、`vendor/bootPatchLevel=20240101`；
+- 只留 `default … 202510 20251005` 时，同一把 key 出证读到 `202510 / 20251005`；
+- 删掉 profile 后文件自动回到全局 `202611 / 20261105`，`pi-play` 仍 3/3、
+  `verify-device` 26 项 fail=0。
 
 ### 28.9 卸载自检（`check-uninstall.mjs`）
 

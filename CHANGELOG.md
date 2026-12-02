@@ -13,7 +13,9 @@
   身份页底部「按应用覆盖」直接增删改。
 - 按应用补丁级别真正生效：`profile` 里写 `SECURITY_PATCH`（或 `OS_VERSION` / `OS_PATCH` /
   `VENDOR_PATCH` / `BOOT_PATCH`）后，core 摊平出 `.kl-uid-patch`，hook 在每次出证前按调用者
-  uid 推给 TA，只影响该应用证词里的补丁级别，不改系统属性、不动全局值。
+  uid 推给 TA，只影响该应用证词里的补丁级别，不改系统属性、不动全局值。上游
+  `KeyMintTa::set_hal_info` 只认第一次设置、`set_boot_info` 第二次直接报错，所以补丁值改在
+  `override_patch_levels` 里原地覆盖；真机上已确认 uid 行与 default 行都能反映到证书里。
 - 身份页把 native 早就实现的两项接到界面上：「商店指纹（进程）」与「商店 SDK」，
   默认关，说明写清开了之后商店会按旧版行为工作（返回手势、登录、下载可能受影响）。
 - 新增 `import-ts`：从 TrickyStore 迁移时一次性拷贝 `target.txt` 与 `keybox.xml`，只拷贝不
