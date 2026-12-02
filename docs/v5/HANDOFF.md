@@ -1754,6 +1754,30 @@ fingerprint）native 早已实现，当时只是把 `webui/src/pages/identity.js
 21 项、`doc-check` 通过；真机 `app-meta` 回 `微信/ChatGPT/DeepSeek` 与真实图标，`contract`
 回 33 条，`verify-device` 27 项 fail=0，`pi-play` 3/3。
 
+## 30. 按应用绑定改成三级页：复用名单模板（2026-12-03）
 
+原来的「绑定应用…」是弹层里两个 `<select>`：应用只能从 `targets` 的 rows 里挑（也就是只能绑定
+已经在名单里的应用），没有图标、没有搜索，uid 和包名的对应关系看不出来。
 
+- **页面**：新增 `webui/src/pages/bind.js`，路由 `#/evidence/bind`，是 WebUI 第一个三级页。
+  列表直接复用目标名单的板块行：38px 图标、显示名主标题、包名/已绑定信息副标题，第三方与系统两档，
+  搜索同时匹配显示名与包名；已绑定的行有主色底、排在最前。
+- **选箱子**：顶部把池里的 keybox 竖排成单选（文件名长，横向 segmented 放不下，会溢出卡片），
+  选中项加主色描边与「已选」chip。
+- **动作**：行内「绑定」写 `keybox-bind uid=<uid> name=<箱子>`，「解除」只带 `uid`；
+  写成功后本地更新 `bindOf` 并重画列表，不整页刷新。
+- **core**：`apps` 的返回里新增 `rows: [{pkg, uid}]`。界面要用 uid 下命令，原来只有 `packages`
+  就得再查一遍 `targets`；`packages` 保留给只关心包名的调用方。`core/src/cmd/targets.rs` 的
+  `apps()` 在同一份 `installed_mode()` 结果上同时产出两者，不多扫一次包表。
+- **路由**：`webui/src/app.js` 的 `depthOf()` 从「按 tab 定层级」改成「tab 层级 + `sub` 再加一层」，
+  `seedHistory()` 在 depth ≥ 3 时补一格父页（否则深链接进来按返回会直接回主页），
+  `updateHeader()` 接受 sub 并查 `SUB_TITLES['evidence/bind'] = '绑定应用'`。
+- **解绑**：`keybox-bind` 只带 uid 时，核心会把该 uid 从映射表里删掉，hook 下一次就回落到当前
+  生效的那份（`.kl-keybox-map` 按 uid 逐行存）。
 
+自检：`ui-render` **88 项**（新增 7 项：顶栏标题、两档、keybox 选择、搜索框、应用行、绑定按钮、
+写入 uid 与箱子名）；夹具新增 `apps-system.json`（真机 231 个系统包）与
+`corejson-writes/keybox-bind.json`，`apps.json` 用新 core 重新生成（带 rows）。
+
+已知限制：显示名与图标来自一次 `app-meta`（约 1 秒），先出列表、图标后到；绑定记的是 uid，
+同一应用在不同用户下 uid 不同，要按用户分别绑。

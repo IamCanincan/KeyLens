@@ -54,10 +54,12 @@ const EXEC_LOG = [];
 function fixtureExec(full) {
   EXEC_LOG.push(String(full).replace(/^sh \S+webui\.sh /, ''));
   const { cmd, args } = argvOf(full);
-  /* 夹具只有第三方列表（apps.json 是 user 档）；系统档用演示数据，避免两档一样 */
-  const fixture = cmd === 'apps' && (args.mode === 'system' || args.filter === 'system')
-    ? null
-    : readFixture(WRITE_FIXTURES, cmd) || readFixture(FIXTURES, cmd);
+  /* apps 两档各一份夹具（apps.json 是第三方，apps-system.json 是系统），
+   * 都没有时回落到演示数据。 */
+  const system = cmd === 'apps' && (args.mode === 'system' || args.filter === 'system');
+  const fixture = readFixture(WRITE_FIXTURES, cmd)
+    || (system ? readFixture(FIXTURES, cmd + '-system') : null)
+    || readFixture(FIXTURES, cmd);
   const text = fixture || demo.demoJson(cmd, args);
   if (text) return { errno: 0, stdout: text, stderr: '' };
   return { errno: 3, stdout: '', stderr: '没有夹具：' + cmd };
@@ -178,6 +180,30 @@ await tick(20);
     await tick(30);
   }
 }
+/* 按应用绑定：三级页，列表复用名单那套板块行（分档 + 搜索 + 行内动作）。 */
+await app.show('evidence/bind');
+await tick(60);
+{
+  const title = globalThis.document.querySelector('.kl-topbar-title');
+  check('bind · 顶栏标题是绑定应用', !!title && title.textContent === '绑定应用', title ? title.textContent : 'no title');
+  check('bind · 有第三方/系统两档', viewText().includes('第三方') && viewText().includes('系统'));
+  const box = globalThis.document.querySelector('.kl-bind-box');
+  check('bind · 顶部可选 keybox', !!box && box.textContent.includes('用哪份 keybox 绑定'), box ? box.textContent.slice(0, 24) : 'no box');
+  const search = globalThis.document.querySelector('.kl-input');
+  check('bind · 有搜索框', !!search && (search.getAttribute('placeholder') || '').includes('搜索应用名'), search ? search.getAttribute('placeholder') : 'no input');
+  const rows = globalThis.document.querySelectorAll('.kl-pkg');
+  check('bind · 列出应用行', rows.length > 0 && viewText().includes('ai.x.grok'), rows.length + ' 行');
+  const bindBtn = globalThis.document.getElementById('kl-view').querySelectorAll('button')
+    .find((b) => b.textContent.trim() === '绑定');
+  check('bind · 行内有绑定按钮', !!bindBtn);
+  if (bindBtn) {
+    bindBtn.click();
+    const ok = await until(() => bodyText().includes('已绑定'), 2000);
+    const wrote = EXEC_LOG.filter((l) => l.startsWith('keybox-bind')).pop() || '';
+    check('bind · 绑定写入 uid 与 keybox 名', ok && wrote.includes('uid=10246') && wrote.includes('name='), wrote);
+  }
+}
+
 /* 身份页：只剩指纹与安全补丁两项，保存的载荷里不能出现推导键或伪装开关。 */
 await app.show('identity');
 await tick(20);

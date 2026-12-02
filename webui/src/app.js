@@ -36,6 +36,7 @@ const SUB_TITLES = {
   targets: '目标名单',
   identity: '设备身份',
   evidence: 'keybox 与出证',
+  'evidence/bind': '绑定应用',
 };
 
 const shell = {
@@ -83,7 +84,9 @@ let pendingRoute = null;
 function depthOf(state) {
   if (!state || state.tab === 'home') return 0;
   const tab = TAB_BY_ID[state.tab];
-  return tab && tab.nav === false ? 2 : 1;
+  const base = tab && tab.nav === false ? 2 : 1;
+  /* 二级页下面还能再挂一层（比如证据 → 按应用绑定），层级跟着 sub 走。 */
+  return base + (state.sub ? 1 : 0);
 }
 
 /** 上一层页面：二级页回「功能」，底栏其余三页回主页，主页回主页（交给管理器退出）。 */
@@ -188,8 +191,8 @@ function createScreen() {
   return { screen, bar, barTitle: t, barBack, view };
 }
 
-function updateHeader(pane, tab) {
-  pane.barTitle.textContent = SUB_TITLES[tab.id] || tab.label;
+function updateHeader(pane, tab, sub) {
+  pane.barTitle.textContent = (sub && SUB_TITLES[tab.id + '/' + sub]) || SUB_TITLES[tab.id] || tab.label;
   pane.barBack.style.display = tab.nav ? 'none' : '';
   pane.view.classList.toggle('kl-view-secondary', !tab.nav);
 }
@@ -418,7 +421,8 @@ function renderPage(next) {
 function previewScreen(id) {
   if (!id) return null;
   const pane = createScreen();
-  updateHeader(pane, TAB_BY_ID[id]);
+  const st = splitPath(id);
+  updateHeader(pane, TAB_BY_ID[st.tab], st.sub);
   pane.screen.classList.add('kl-screen-preview');
   pane.screen.setAttribute('aria-hidden', 'true');
   pane.screen.inert = true;
@@ -447,7 +451,7 @@ async function apply(next, force) {
   current = next;
   const tab = TAB_BY_ID[next.tab];
   setActiveTab(tab.nav ? next.tab : 'features');
-  updateHeader(shell, tab);
+  updateHeader(shell, tab, next.sub);
   if (changed) {
     renderedPath = '';
     shell.screen.scrollTop = 0;
@@ -482,7 +486,10 @@ function seedHistory() {
   try {
     history.scrollRestoration = 'manual';
     history.replaceState(null, '', hashFor('home'));
-    if (depthOf(current) === 2) history.pushState(null, '', hashFor('features'));
+    const depth = depthOf(current);
+    if (depth >= 2) history.pushState(null, '', hashFor('features'));
+    /* 三级页（二级页 + sub）还要在中间补一格它的父页。 */
+    if (depth >= 3) history.pushState(null, '', hashFor(current.tab));
     if (here !== 'home') history.pushState(null, '', hashFor(here));
   } catch (e) { /* 不允许改地址就保持原样 */ }
 }

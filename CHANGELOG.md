@@ -2,6 +2,17 @@
 
 ---
 
+#### 2026-12-03 按应用绑定 keybox 改成三级页
+
+- 新增 `#/evidence/bind`（`webui/src/pages/bind.js`）：列表复用目标名单的板块行（图标、显示名、
+  包名、第三方/系统两档、搜索），顶部竖排选池里的 keybox，行内直接「绑定/解除」；已绑定的行有
+  主色底并排在最前。
+- `core/src/cmd/targets.rs` 的 `apps` 返回新增 `rows: [{pkg,uid}]`（`packages` 保留），
+  绑定页不用再为 uid 查一遍 `targets`。
+- 路由：`depthOf()` 支持「二级页 + sub」的三级页，`seedHistory()` 补中间格，
+  `SUB_TITLES` 加 `evidence/bind → 绑定应用`；顶栏返回从绑定页落回「keybox 与出证」。
+- 原来「绑定应用…」弹层里的两个 `<select>` 删除（只能从名单里挑应用、没有搜索与图标）。
+
 #### 2026-12-03 密钥池列表统一成分离式板块
 
 - 「keybox 池」和「按应用绑定」原来是「一张大卡 + 1px 分隔线」，和名单页的

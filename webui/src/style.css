@@ -1191,6 +1191,66 @@ a {
   border-top: 1px solid var(--kl-hairline);
 }
 
+/* 「绑定应用」三级页顶部：用哪份 keybox 的选项条，和其它卡片同底同内边距。 */
+.kl-bind-box {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px var(--kl-content-inset);
+  border-radius: var(--kl-content-radius);
+  background: var(--kl-content-surface);
+}
+
+/* keybox 文件名很长：一行只放一个，名称占满、超长省略。 */
+.kl-box-choices {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.kl-box-choice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 44px;
+  padding: 10px 14px;
+  border-radius: 14px;
+  border: 1px solid var(--kl-hairline);
+  background: var(--md-sys-color-surface-container-high);
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.kl-box-choice-on {
+  border-color: var(--md-sys-color-primary);
+  background: color-mix(in srgb, var(--md-sys-color-primary) 12%, var(--md-sys-color-surface-container));
+}
+
+.kl-box-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--kl-mono);
+  font-size: 13px;
+}
+
+/* 行内标题只占一行，包名/已绑定信息放副标题。 */
+.kl-pkg-name,
+.kl-pkg-id {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 已绑定的行给一点底色，扫一眼就知道哪些被单独处理过。 */
+.kl-pkg-bound {
+  background: color-mix(in srgb, var(--md-sys-color-primary) 8%, var(--md-sys-color-surface-container-high));
+}
+
 /* ---------- 芯片 / 徽章 ---------- */
 
 .kl-chip {

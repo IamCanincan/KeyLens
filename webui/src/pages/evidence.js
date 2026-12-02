@@ -7,6 +7,7 @@ import {
   el, card, section, row, chip, badge, btn, icon, iconBtn, toast, field, sheet, closeDialog,
   fmtDays, fmtTime, fmtBytes, empty, disclosure,
 } from '../ui.js';
+import { render as bindPage } from './bind.js';
 
 /* 文件选择拿到的只是浏览器的 File 对象，读成文本后再走 data= 导入；
  * keybox XML 可能是 UTF-16（记事本另存），按 BOM 或首字节判断。 */
@@ -269,10 +270,10 @@ function sourcesSheet(ctx, current) {
 }
 
 /* 按应用绑定 keybox：给检测类应用单独用一份箱子 */
-function bindRow(b, ctx) {
+function bindRow(b, ctx, pkgOf) {
   const r = el('div', 'kl-kb-row');
   const left = el('div', 'kl-kb-main');
-  left.appendChild(el('div', 'kl-kb-name', 'uid ' + b.uid));
+  left.appendChild(el('div', 'kl-kb-name', pkgOf.get(String(b.uid)) || 'uid ' + b.uid));
   left.appendChild(el('div', 'kl-kb-sub', b.name));
   r.appendChild(left);
   r.appendChild(btn('解除', {
@@ -287,60 +288,9 @@ function bindRow(b, ctx) {
   return r;
 }
 
-function bindSheet(ctx, poolNames) {
-  const uidSel = el('select', 'kl-input');
-  const kbSel = el('select', 'kl-input');
-  const status = el('p', 'kl-hint', '载入应用列表…');
-  const content = el('div', null);
-  content.appendChild(el('p', 'kl-hint', '选一个应用和一份 keybox：它在 Keystore 里的新密钥会用这份箱子签名，其他应用不受影响。'));
-  content.appendChild(uidSel);
-  content.appendChild(kbSel);
-  content.appendChild(status);
-  for (const n of poolNames) {
-    const o = el('option', null, n);
-    o.setAttribute('value', n);
-    kbSel.appendChild(o);
-  }
-  load('targets', {}, { noCache: true }).then((r) => {
-    const rows = (r.data && (r.data.rows || r.data.packages)) || [];
-    for (const row of rows) {
-      const pkg = row.pkg || row.name || '';
-      const uid = row.uid || '';
-      if (!pkg || !uid) continue;
-      const o = el('option', null, pkg + ' · uid ' + uid);
-      o.setAttribute('value', String(uid));
-      uidSel.appendChild(o);
-    }
-    status.textContent = rows.length ? '' : '名单是空的，先到「拦截名单」加应用';
-  }).catch(() => {
-    status.textContent = '应用列表读不到';
-  });
-  return {
-    content,
-    actions: [
-      btn('取消', { variant: 'text', onClick: closeDialog }),
-      btn('绑定', {
-        variant: 'filled',
-        onClick: async () => {
-          if (!uidSel.value || !kbSel.value) {
-            toast('先选应用和 keybox', 'bad');
-            return false;
-          }
-          const r = await write('keybox-bind', { uid: uidSel.value, name: kbSel.value });
-          if (!r.ok) {
-            toast('绑定失败：' + r.error, 'bad');
-            return false;
-          }
-          toast('已绑定 uid ' + uidSel.value, 'ok');
-          ctx.refresh();
-          return true;
-        },
-      }),
-    ],
-  };
-}
-
 export async function render(ctx) {
+  /* 三级页：按应用绑定。列表与目标名单共用一套板块行。 */
+  if (ctx && ctx.sub === 'bind') return bindPage(ctx);
   const [pool, verify] = await Promise.all([
     load('keybox-pool', {}, { noCache: true }),
     load('keybox-verify', {}, { noCache: true }),
@@ -385,18 +335,25 @@ export async function render(ctx) {
   page.appendChild(section('keybox 池 · ' + (poolData.count || 0) + ' 份', poolBox));
 
   /* 按应用绑定 */
-  const binds = await load('keybox-bind-list', {}, { noCache: true });
+  const [binds, userApps, sysApps] = await Promise.all([
+    load('keybox-bind-list', {}, { noCache: true }),
+    load('apps', { mode: 'user' }, { noCache: true }),
+    load('apps', { mode: 'system' }, { noCache: true }),
+  ]);
+  const pkgOf = new Map();
+  for (const row of [...((userApps.data && userApps.data.rows) || []), ...((sysApps.data && sysApps.data.rows) || [])]) {
+    if (row && row.uid) pkgOf.set(String(row.uid), row.pkg);
+  }
   const bindBox = el('div', 'kl-kb-list');
-  const names = (poolData.entries || []).map((e) => e.name).filter(Boolean);
-  for (const b of (binds.data && binds.data.binds) || []) bindBox.appendChild(bindRow(b, ctx));
+  for (const b of (binds.data && binds.data.binds) || []) bindBox.appendChild(bindRow(b, ctx, pkgOf));
   if (!((binds.data && binds.data.binds) || []).length) {
     bindBox.appendChild(empty('没有按应用绑定：所有应用都用当前生效的那份'));
   }
   const bindActs = el('div', 'kl-actions');
-  bindActs.appendChild(btn('绑定应用…', {
+  bindActs.appendChild(btn('管理绑定…', {
     icon: 'key',
     variant: 'tonal',
-    onClick: () => sheet(Object.assign({ title: '按应用绑定 keybox' }, bindSheet(ctx, names))),
+    onClick: () => ctx.go('evidence/bind'),
   }));
   bindBox.appendChild(bindActs);
 

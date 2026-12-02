@@ -118,20 +118,25 @@ fn deny_apps(args: &Args, paths: &Paths) -> Result<J> {
 fn apps(args: &Args) -> Result<J> {
     let mode = args.get("mode").unwrap_or("user");
     let q = args.get("q");
-    let mut list: Vec<String> = targets::installed_mode(mode)
-        .unwrap_or_default()
-        .into_iter()
-        .map(|(p, _)| p)
-        .collect();
+    let mut pairs: Vec<(String, i32)> = targets::installed_mode(mode).unwrap_or_default();
     if let Some(q) = q {
         let q = q.to_lowercase();
-        list.retain(|p| p.to_lowercase().contains(&q));
+        pairs.retain(|(p, _)| p.to_lowercase().contains(&q));
     }
-    list.sort();
-    list.dedup();
+    pairs.sort_by(|a, b| a.0.cmp(&b.0));
+    pairs.dedup_by(|a, b| a.0 == b.0);
+    let list: Vec<String> = pairs.iter().map(|(p, _)| p.clone()).collect();
     let mut d = J::obj();
     d.str("mode", mode).uint("count", list.len() as u64);
     d.arr_str("packages", &list);
+    /* `rows` 带 uid：按应用绑定 keybox 要用 uid 下命令，界面又不想为一屏列表再查一遍 targets。 */
+    d.arr_with("rows", |arr| {
+        for (pkg, uid) in &pairs {
+            let mut o = J::obj();
+            o.str("pkg", pkg).int("uid", *uid as i64);
+            arr.push_raw(&o.finish());
+        }
+    });
     Ok(d)
 }
 

@@ -97,7 +97,13 @@ profile 三条），理由与替代路径见 `docs/v5/HANDOFF.md` §24。
 
 2026-12-03 名单页要显示应用名与图标，补回一条 `app-meta`（`bin/klapps.dex` + `app_process`
 问 PackageManager 要 label 与 64px WebP，界面自己回填），命令面回到 **33 条**。它是纯读命令，
-不进路由、不改名单。
+不进路由、不改名单。同一天 `apps` 的返回里多了 `rows`（`[{pkg,uid}]`）：按应用绑定 keybox 要
+用 uid 下命令，界面不想为一屏列表再查一遍 `targets`；`packages` 保留给只关心包名的调用方。
+
+同一轮 WebUI 多了第一个三级页 `#/evidence/bind`（按应用绑定）：列表复用名单页那套板块行
+（图标 + 显示名 + 包名、第三方/系统两档、搜索），顶部选一份池里的 keybox，行内「绑定/解除」
+直接写 `keybox-bind`。路由层 `depthOf` 从「按 tab 定层级」改成「tab 层级 + `sub` 再加一层」，
+`seedHistory` 相应补中间格，返回键才落得对。
 
 联网只有一个出口：`core/src/net.rs` 的 `net::command()`（设备上没有 HTTP 库，一律调系统 curl）。
 它统一带 `--connect-timeout 5 --retry 2 --retry-delay 1 --retry-all-errors`——真机实测到
