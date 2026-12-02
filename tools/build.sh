@@ -73,6 +73,8 @@ if [ ! -f native/out/keylens-km-selftest ]; then
     exit 1
 fi
 cp -f native/out/keylens-km-selftest "$MOD/bin/keylens-km-selftest"
+# 应用显示名 + 图标旁路工具（dex，由 tools/build-klapps.ps1 在 Windows 侧编译，随仓库提交）。
+cp -f native/klapps/klapps.dex "$MOD/bin/klapps.dex"
 for t in inject watch keys; do
     printf '#!/system/bin/sh\nexec "$(dirname "$0")/keylens-toolbox" %s "$@"\n' "$t" \
         > "$MOD/bin/keylens-$t"
@@ -88,12 +90,12 @@ cp -f build/webroot/index.html "$MOD/webroot/index.html"
 mkdir -p "$MOD/zygisk"
 cp -f native/out/libkeylens_identity.so "$MOD/zygisk/arm64-v8a.so"
 chmod 0755 "$MOD/bin/"* "$MOD"/*.sh
-chmod 0644 "$MOD/lib/"*.so "$MOD/zygisk/arm64-v8a.so" "$MOD/identity.prop" "$MOD/webroot/index.html"
+chmod 0644 "$MOD/lib/"*.so "$MOD/zygisk/arm64-v8a.so" "$MOD/identity.prop" "$MOD/webroot/index.html" "$MOD/bin/klapps.dex"
 
 echo "== 结构校验"
 for f in module.prop customize.sh post-fs-data.sh service.sh uninstall.sh webui.sh \
          identity.prop sepolicy.rule bin/keylens-core bin/keylens-inject bin/keylens-watch \
-         bin/keylens-keys bin/keylens-toolbox \
+         bin/keylens-keys bin/keylens-toolbox bin/klapps.dex \
          lib/libkeylens.so zygisk/arm64-v8a.so webroot/index.html; do
     [ -f "$MOD/$f" ] || { echo "build: 缺 $f" >&2; exit 1; }
 done

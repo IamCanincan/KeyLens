@@ -1,6 +1,7 @@
 //! 命令分发与参数解析。命令名与元数据在 `registry`，实现按组拆在子模块里。
 
 pub mod contract;
+pub mod appmeta;
 pub mod diag;
 pub mod identity;
 pub mod import;
@@ -122,6 +123,7 @@ pub fn dispatch(name: &str, mut args: Args, paths: &Paths) -> Result<J> {
             identity::run(name, args, paths)
         }
         "import-ts" => import::run(name, args, paths),
+        "app-meta" => appmeta::run(name, args, paths),
         n if n.starts_with("keybox-") => keybox::run(name, args, paths),
         "log" | "clear-log" | "doctor" | "auth-token" | "boot-source" => {
             diag::run(name, args, paths)

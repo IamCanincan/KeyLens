@@ -2,6 +2,17 @@
 
 ---
 
+#### 2026-12-03 名单页显示应用名与图标
+
+- 新增 `app-meta` 命令（`core/src/cmd/appmeta.rs`）：用 `bin/klapps.dex` 走 `app_process`，
+  反射 `ActivityThread.systemMain()` 取 `PackageManager`，一次问最多 400 个包的
+  `getApplicationLabel` 与 64px WebP 图标；挑 `labelRes` 是拿不到文本的，自己解析
+  `resources.arsc` 不值当。
+- `native/klapps/src/com/keylens/KlApps.java` + `tools/build-klapps.ps1`（JDK 21 + d8，
+  `--min-api 30`），产物 `native/klapps/klapps.dex`（约 4.7 KB）随仓库提交，构建与 CI 不需要 JDK。
+- 名单页行首加 38px 图标（没有图标时用显示名首字），主标题显示名、副标题包名，搜索同时匹配
+  两者；`app-meta` 回来只重画列表，不整页刷新。命令面 32 → 33。
+
 #### 2026-12-03 名单页三档页签：第三方 / 系统 / 排除
 
 - 页签固定为「第三方 / 系统 / 排除」。「已选」不单独占档，改成行内 `已选` 药丸 + 行尾

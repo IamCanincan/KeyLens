@@ -59,7 +59,7 @@ docs/v5/     ARCH.md（决策与现状）、PI-DEBUG.md（三绿根因）、DUCK
 - **命令契约**：`keylens-core <命令> k=v …`，输出单个 JSON：
   成功 `{"ok":true,"api":5,"version":"5.0.0","data":{…}}`；
   失败 `{"ok":false,…,"error":{"code":"E_…","message":"…"}}`。
-  退出码 0 成功 / 1 运行时 / 2 参数 / 3 未知或未实现。共 **32 条命令**，注册表在
+  退出码 0 成功 / 1 运行时 / 2 参数 / 3 未知或未实现。共 **33 条命令**，注册表在
   `core/src/registry.rs`（`contract` 命令输出全表，界面按它做契约对拍）。2026-11-30
   按 AlwaysStrong / OMK 的功能面对齐收口了一次，删掉 16 条诊断与便利命令（见 §24）；
   2026-12-02 先补回三条按应用粒度的能力（`deny-apps`、`profile`、`import-ts`，见 §28），
@@ -1724,6 +1724,32 @@ fingerprint）native 早已实现，当时只是把 `webui/src/pages/identity.js
   `tools/build-native.sh` 在 keys 之后串一步；`tools/build.sh` 只拷 toolbox 与 selftest，
   并生成三个包装脚本。真机验证：重启后 `status` 显示 `injected:true`、`lib_bytes:1819688`，
   `pidof keylens-toolbox` 有值（watch 在跑），`keylens-keys list 10099` 正常。
+
+### 29.6 名单页的应用名与图标（2026-12-03）
+
+名单页原来只有包名。显示名与图标拿不到，是因为 `pm` / `dumpsys package` 只给字符串引用
+（`labelRes` / `icon`），没有现成文本，而 core 自己解析 `resources.arsc` + 二进制 XML 的代价
+（800–1200 行、361 个包）不值得。最终走系统自己的入口：
+
+- `native/klapps/src/com/keylens/KlApps.java`：用 `app_process` 起一个小 dex，反射
+  `ActivityThread.systemMain().getSystemContext()` 拿 `PackageManager`，对每个包取
+  `getApplicationLabel` 与 `getApplicationIcon`（缩到 64px，`WEBP_LOSSY` 80 编码成 base64）。
+  `Looper.prepareMainLooper()` 必须先调，否则 `systemMain()` 直接抛「thread has not called
+  Looper.prepare()」。
+- `tools/build-klapps.ps1` 用 JDK 21 + `android.jar` + `d8 --min-api 30` 编出
+  `native/klapps/klapps.dex`（约 4.7 KB，**产物入库**，CI 不依赖 JDK）。
+- `core/src/cmd/appmeta.rs` 是 `app-meta` 命令：`pkgs=` 逗号分隔（最多 400 个），
+  `Command::new("/system/bin/app_process").env("CLASSPATH", paths.file("bin_klapps"))`，
+  stdout 必须以 `[` 开头才算成功。它是纯读命令，不进路由、不改名单。
+- `webui/src/pages/targets.js`：先把行画出来，`app-meta` 回来后只重画列表；行首 38px 图标
+  （没有图标时用显示名首字），主标题显示名、副标题包名（两者不同才显示），搜索同时匹配包名
+  与显示名。三档页签共用这份 `meta`。
+- 命令面 32 → **33**（`contract` 同步）；`schema/paths.json` 加 `bin_klapps`，`gen` 重新生成，
+  `tools/build.sh` 拷 `bin/klapps.dex`（0644）并加入结构校验。
+
+验证：`cargo test` 93 项、`ui-render` 77 项（新增「显示应用名与图标」）、`ui-layout-check`
+21 项、`doc-check` 通过；真机 `app-meta` 回 `微信/ChatGPT/DeepSeek` 与真实图标，`contract`
+回 33 条，`verify-device` 27 项 fail=0，`pi-play` 3/3。
 
 
 

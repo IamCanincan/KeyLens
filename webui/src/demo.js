@@ -123,10 +123,20 @@ const LOG = {
 
 
 
+const APP_META = {
+  count: 4,
+  apps: [
+    { pkg: 'com.tencent.mm', label: '微信', icon: '' },
+    { pkg: 'com.openai.chatgpt', label: 'ChatGPT', icon: '' },
+    { pkg: 'com.reddit.frontpage', label: 'Reddit', icon: '' },
+    { pkg: 'com.android.settings', label: '设置', icon: '' },
+  ],
+};
+
 const CONTRACT = {
   api: 5, binary: 'keylens-core', version: '5.0.0',
   commands: [
-    'contract', 'status', 'targets', 'apps', 'restore-apps', 'remove-apps', 'deny-apps',
+    'contract', 'status', 'targets', 'apps', 'restore-apps', 'remove-apps', 'deny-apps', 'app-meta',
     'identity', 'identity-save', 'identity-refresh',
     'keybox-pool', 'keybox-save', 'keybox-use', 'keybox-next', 'keybox-delete',
     'keybox-bind', 'keybox-bind-list', 'keybox-prune', 'keybox-verify',
@@ -150,6 +160,7 @@ const MAP = {
   doctor: DOCTOR,
   targets: TARGETS,
   apps: APPS,
+  'app-meta': APP_META,
   identity: IDENTITY,
   'keybox-pool': KEYBOX_POOL,
   'keybox-verify': KEYBOX_VERIFY,

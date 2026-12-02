@@ -37,6 +37,7 @@ pub const COMMANDS: &[Cmd] = &[
     Cmd { name: "restore-apps", group: "targets", summary: "把新装应用补进名单", args: &[], writes: &["targets", "installed_last"], page: "targets" },
     Cmd { name: "remove-apps", group: "targets", summary: "把已卸载应用移出名单", args: &[], writes: &["targets", "installed_last"], page: "targets" },
     Cmd { name: "deny-apps", group: "targets", summary: "排除名单：强制这些应用走真 TEE，优先于固定目标与自动同步", args: &[arg("action", true, "list / add / del，后跟逗号分隔包名")], writes: &["deny", "targets"], page: "targets" },
+    Cmd { name: "app-meta", group: "targets", summary: "按包名取应用显示名与图标（界面显示用）", args: &[arg("pkgs", false, "逗号分隔的包名，一次最多 400 个")], writes: &[], page: "targets" },
 
     Cmd { name: "identity", group: "identity", summary: "当前伪装身份（brand/device/…）", args: &[], writes: &[], page: "identity" },
     Cmd { name: "identity-save", group: "identity", summary: "保存身份并应用到证词与属性", args: &[arg("data", false, "b64 的 KEY=VALUE；也可直接 FINGERPRINT=… MODEL=…")], writes: &["identity", "hal_info", "attest_ids"], page: "identity" },
@@ -90,7 +91,7 @@ mod tests {
             assert!(seen.insert(c.name), "重复命令 {}", c.name);
             assert!(!c.summary.is_empty());
         }
-        assert_eq!(COMMANDS.len(), 32, "命令数变了就同步这行（WebUI/文档按它核对）");
+        assert_eq!(COMMANDS.len(), 33, "命令数变了就同步这行（WebUI/文档按它核对）");
     }
 
     #[test]

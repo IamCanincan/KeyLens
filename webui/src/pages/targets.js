@@ -25,7 +25,30 @@ function badgeFor(pkg, isSelected, isDenied, systemSet) {
 function pkgRow(pkg, opts) {
   const r = el('div', 'kl-pkg' + (opts.selected ? ' kl-pkg-on' : '') + (opts.denied ? ' kl-pkg-off' : ''));
   const main = el('div', 'kl-pkg-main');
-  main.appendChild(el('span', 'kl-pkg-name', pkg));
+  const head = el('div', 'kl-pkg-head');
+
+  /* 图标与显示名由 core 的 app-meta 提供；拿不到时用首字母占位，界面不至于空一块。 */
+  const info = opts.info || {};
+  const label = info.label || pkg;
+  const avatar = el('span', 'kl-app-icon' + (info.icon ? ' kl-app-icon-img' : ''));
+  if (info.icon) {
+    const img = el('img', 'kl-app-pic');
+    img.src = 'data:image/webp;base64,' + info.icon;
+    img.alt = '';
+    img.loading = 'lazy';
+    avatar.appendChild(img);
+  } else {
+    avatar.textContent = label.slice(0, 1).toUpperCase();
+  }
+
+  const names = el('div', 'kl-pkg-names');
+  names.appendChild(el('span', 'kl-pkg-name', label));
+  /* 显示名和包名不同时把包名保留成副标题，方便核实到底动了哪个包。 */
+  if (label !== pkg) names.appendChild(el('span', 'kl-pkg-id', pkg));
+
+  head.appendChild(avatar);
+  head.appendChild(names);
+  main.appendChild(head);
   main.appendChild(badgeFor(pkg, opts.selected, opts.denied, opts.systemSet));
   r.appendChild(main);
   const actions = el('div', 'kl-pkg-actions');
@@ -115,6 +138,23 @@ export async function render(ctx) {
   const denied = new Set(targets.deny || []);
   const systemSet = new Set((appsSystem.data && appsSystem.data.packages) || []);
 
+  /* 显示名与图标：core 用 app_process 跑 klapps.dex，问 PackageManager 要 label 与 64px WebP。
+     先按包名把列表画出来，拿到结果后只重画列表，不整页刷新。 */
+  const meta = new Map();
+  const metaPkgs = [...new Set([
+    ...((appsThird.data && appsThird.data.packages) || []),
+    ...systemSet,
+    ...denied,
+  ])].slice(0, 400);
+  if (metaPkgs.length) {
+    load('app-meta', { pkgs: metaPkgs.join(',') }).then((r) => {
+      const found = r.data && r.data.apps;
+      if (!Array.isArray(found) || !found.length) return;
+      for (const a of found) meta.set(a.pkg, a);
+      renderList();
+    });
+  }
+
   const page = el('div', 'kl-page');
   page.appendChild(pageHead('', '选中的应用走模块内软件 KeyMint；排除的应用强制走真 TEE'));
 
@@ -171,7 +211,12 @@ export async function render(ctx) {
     listHost.textContent = '';
     const q = view.q.trim().toLowerCase();
     let list = currentPackages();
-    if (q) list = list.filter((p) => p.toLowerCase().includes(q));
+    if (q) {
+      list = list.filter((p) => {
+        const label = (meta.get(p) || {}).label || '';
+        return p.toLowerCase().includes(q) || label.toLowerCase().includes(q);
+      });
+    }
     if (!list.length) {
       listHost.appendChild(empty(
         q ? '没有匹配的包名' : view.tab === 'deny' ? '还没有排除任何应用' : '读不到应用列表',
@@ -206,6 +251,7 @@ export async function render(ctx) {
         selected: selected.has(pkg),
         denied: denied.has(pkg),
         systemSet,
+        info: meta.get(pkg),
         onToggle: (p, on) => toggle(p, on, ctx),
         onDeny: (p, on) => setDeny(p, on, ctx),
       }));

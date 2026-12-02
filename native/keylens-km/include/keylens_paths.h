@@ -48,6 +48,7 @@
 #define KL_FILE_BIN_WATCH KL_ROOT_MODDIR "/bin/keylens-watch"
 #define KL_FILE_BIN_KEYS KL_ROOT_MODDIR "/bin/keylens-keys"
 #define KL_FILE_BIN_SELFTEST KL_ROOT_MODDIR "/bin/keylens-km-selftest"
+#define KL_FILE_BIN_KLAPPS KL_ROOT_MODDIR "/bin/klapps.dex"
 #define KL_FILE_LIB_KEYLENS KL_ROOT_MODDIR "/lib/libkeylens.so"
 #define KL_FILE_WEBROOT KL_ROOT_MODDIR "/webroot/index.html"
 

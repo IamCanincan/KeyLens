@@ -229,6 +229,23 @@ await tick(20);
   const firstOff = onFlags.indexOf(false);
   check('targets · 已选排在前面', pkgRows.length > 0 && (firstOff === -1 || lastOn < firstOff), onFlags.map((x) => (x ? '1' : '0')).join('').slice(0, 24));
 
+  /* 显示名与图标：core 的 app-meta 回填后，行里要有应用名（不是包名）和图标。 */
+  const thirdTab = [...globalThis.document.querySelectorAll('.kl-tab')].find((b) => (b.textContent || '').trim().startsWith('第三方'));
+  if (thirdTab) {
+    thirdTab.click();
+    await until(() => bodyText().includes('com.tencent.mm'), 2000);
+  }
+  const labelOk = await until(() => bodyText().includes('微信'), 2500);
+  const iconOk = !!globalThis.document.querySelector('.kl-app-pic');
+  check('targets · 显示应用名与图标', labelOk && iconOk, (labelOk ? '' : '没有应用名 ') + (iconOk ? '' : '没有图标'));
+
+  /* 回到系统档，后面两条断言按系统应用（com.android.settings）取样。 */
+  const systemTab = [...globalThis.document.querySelectorAll('.kl-tab')].find((b) => (b.textContent || '').trim().startsWith('系统'));
+  if (systemTab) {
+    systemTab.click();
+    await until(() => bodyText().includes('com.android.settings'), 2000);
+  }
+
   /* 排除仍是行尾第三态：写入必须是 deny-apps add <pkg>（位置参数）。 */
   const denyBtn = globalThis.document.getElementById('kl-view').querySelectorAll('button').find((b) => (b.getAttribute('aria-label') || '').startsWith('排除 com.android.settings'));
   check('targets · 每行有排除按钮', !!denyBtn);

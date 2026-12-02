@@ -21,6 +21,7 @@ Play Integrity 三绿（BASIC / DEVICE / STRONG）+ 体检 `bad=0` + 全部闸�
 module/                 运行时树，原样刷入 /data/adb/modules/keylens
   module.prop  customize.sh  post-fs-data.sh  service.sh  uninstall.sh
   bin/      keylens-core  keylens-toolbox（watch / inject / keys 三合一）  keylens-km-selftest
+            klapps.dex（应用名/图标旁路，app_process 跑）
             keylens-inject / keylens-watch / keylens-keys 是 exec 包装脚本，仍指向 toolbox
   lib/      libkeylens.so（身份库只发一份，在 zygisk/arm64-v8a.so）
   webroot/  index.html（构建产物，不入库）
@@ -54,7 +55,7 @@ schema/contract.json ──▶ 已取消：注册表手写在 core/src/registry.
 
 依赖只能向下：`webui → contract.json → core`，`native ← paths.h`。
 **禁止**再出现同一常量在 C++/Rust TA/Rust core/shell 各写一遍（现状 4 份），也禁止命令层与 shell
-双实现（现状 17/32 条双实现）。
+双实现（现状 17/33 条双实现）。
 
 ## 4. 命令契约
 
@@ -69,9 +70,10 @@ schema/contract.json ──▶ 已取消：注册表手写在 core/src/registry.
   WebUI 启动时校验 `api` 并据此渲染；缺字段即报错，不再靠 `KV_REQUIRED` 手写表。
 - 参数只允许 `k=v` 形式（位置参数只保留 `contract`、`doctor` 这类无参命令），值里含空格的用 JSON 字符串。
 
-命令清单以 `keylens-core contract` 为准（注册表手写在 `core/src/registry.rs`），共 32 条，分六块：
+命令清单以 `keylens-core contract` 为准（注册表手写在 `core/src/registry.rs`），共 33 条，分六块：
 状态与契约（contract、status、doctor、pi、log、clear-log）、名单（targets、apps、restore-apps、
-remove-apps、deny-apps（action=list/add/del，排除名单）、import-ts（一次性导入 TrickyStore 的
+remove-apps、deny-apps（action=list/add/del，排除名单）、app-meta（按包名取应用显示名与图标，
+给名单页用）、import-ts（一次性导入 TrickyStore 的
 target.txt + keybox.xml）、autosync（mode=on/off））、身份（identity、identity-save、
 identity-refresh）、
 keybox（keybox-pool、keybox-save、keybox-use、keybox-next、keybox-delete、keybox-bind、
@@ -92,6 +94,10 @@ profile 三条），理由与替代路径见 `docs/v5/HANDOFF.md` §24。
 `spoofSignature` 不再暴露给界面，native 代码保留（精简 native 的尝试因真机不注入已回滚）。
 命令面 35 → 32，详见 `docs/v5/HANDOFF.md` §29。按应用补丁级别的 native 查表机制保留，
 `.kl-uid-patch` 只剩全局行。
+
+2026-12-03 名单页要显示应用名与图标，补回一条 `app-meta`（`bin/klapps.dex` + `app_process`
+问 PackageManager 要 label 与 64px WebP，界面自己回填），命令面回到 **33 条**。它是纯读命令，
+不进路由、不改名单。
 
 联网只有一个出口：`core/src/net.rs` 的 `net::command()`（设备上没有 HTTP 库，一律调系统 curl）。
 它统一带 `--connect-timeout 5 --retry 2 --retry-delay 1 --retry-all-errors`——真机实测到
@@ -364,7 +370,7 @@ v5 判定顺序（`route.cpp`，纯函数，主机可单测）：
 
 | 维度 | v4 现状 | v5 |
 | --- | --- | --- |
-| 命令层 | shell 861 行 + Rust 11 条，17/32 双实现，api 三处不一致 | Rust 单实现，contract 生成，api=5 |
+| 命令层 | shell 861 行 + Rust 11 条，17/33 双实现，api 三处不一致 | Rust 单实现，contract 生成，api=5 |
 | 常量 | 路径 4 份、派生 4 份 | `schema/paths.json` 生成 |
 | 目标判定 | isolated fail-open、uid 0/2000 恒真、读失败降级 | 显式 deny、按包名、fail-closed |
 | 认证 | token 丢弃、deleteAllKeys 分裂 | 策略化 + TA 状态同步 |
