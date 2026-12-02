@@ -771,7 +771,7 @@ a {
   display: flex;
   flex-direction: column;
   /* 徽章行、标题、药丸行、按钮是四种不同重量的东西，12px 会挤在一起。 */
-  gap: 16px;
+  gap: 18px;
   padding: 20px var(--kl-content-inset);
   border-radius: var(--kl-content-radius);
   background: var(--md-sys-color-primary-container);
@@ -802,6 +802,8 @@ a {
   align-items: center;
   gap: 6px;
   align-self: flex-start;
+  /* 状态行和下面的标题之间再多让一点，标题是这张卡的主角。 */
+  margin-bottom: 2px;
   font-size: 12px;
   font-weight: 600;
   letter-spacing: 0.1px;
@@ -1738,7 +1740,14 @@ button.kl-kb-row {
   align-items: center;
   gap: 8px;
   /* 药丸和下面的卡片之间再垫一点，别贴死。 */
-  margin-bottom: 4px;
+  margin-bottom: 6px;
+}
+
+/* 弹层内容是自己包的一层，不吃 .kl-sheet-body 的 gap，这里补同样的列间距。 */
+.kl-chain-body {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
 }
 
 .kl-chain-title {
@@ -2117,7 +2126,7 @@ button.kl-kb-row {
   overflow: auto;
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 20px;
   padding-bottom: 4px;
 }
 

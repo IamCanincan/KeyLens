@@ -56,7 +56,7 @@ async function delKeybox(e, ctx) {
 }
 
 function chainSheet(data) {
-  const wrap = el('div');
+  const wrap = el('div', 'kl-chain-body');
   const top = el('div', 'kl-chain-top');
   const ok = !!data.strong_ready;
   top.appendChild(badge(ok ? 'ok' : 'bad'));
