@@ -180,11 +180,14 @@ export function disclosure(label, build, opts = {}) {
   const box = el('div', 'kl-fold');
   const head = el('button', 'kl-fold-head');
   head.type = 'button';
+  /* 标题和说明竖排、靠左，展开箭头放最右——和卡片里的「标题 + 副标题」保持同一套读法。 */
+  const text = el('div', 'kl-fold-text');
+  text.appendChild(el('span', 'kl-fold-label', label));
+  if (opts.hint) text.appendChild(el('span', 'kl-fold-hint', opts.hint));
   const caret = el('span', 'kl-fold-caret');
   caret.appendChild(icon('chevron'));
+  head.appendChild(text);
   head.appendChild(caret);
-  head.appendChild(el('span', 'kl-fold-label', label));
-  if (opts.hint) head.appendChild(el('span', 'kl-fold-hint', opts.hint));
   const body = el('div', 'kl-fold-body');
   let built = false;
   let open = !!opts.open;

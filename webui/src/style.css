@@ -1129,14 +1129,15 @@ a {
 .kl-fold {
   border-radius: var(--kl-content-radius);
   background: var(--kl-content-surface);
+  overflow: hidden;
 }
 
 .kl-fold-head {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 12px;
   width: 100%;
-  min-height: 58px;
+  min-height: 64px;
   padding: 14px var(--kl-content-inset);
   border: 0;
   background: transparent;
@@ -1145,15 +1146,24 @@ a {
   cursor: pointer;
 }
 
+/* 标题 + 副标题竖排；箭头推到最右，展开时向下。 */
+.kl-fold-text {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  flex: 1;
+  min-width: 0;
+}
+
 .kl-fold-caret {
   display: grid;
   place-items: center;
-  order: 1;
   width: 20px;
   height: 20px;
   color: var(--md-sys-color-on-surface-variant);
   transition: transform 180ms var(--kl-ease);
   flex: none;
+  margin-left: auto;
 }
 
 .kl-fold-caret .kl-icon {
@@ -1164,16 +1174,13 @@ a {
 .kl-fold-label {
   font-size: 14px;
   font-weight: 500;
-  flex: 1;
-  min-width: 0;
+  line-height: 1.35;
 }
 
 .kl-fold-hint {
   font-size: 12px;
+  line-height: 1.5;
   color: var(--md-sys-color-on-surface-variant);
-  flex: 1.5;
-  text-align: right;
-  min-width: 0;
 }
 
 .kl-fold-body {
@@ -1181,6 +1188,7 @@ a {
   flex-direction: column;
   gap: 10px;
   padding: 2px var(--kl-content-inset) var(--kl-content-inset);
+  border-top: 1px solid var(--kl-hairline);
 }
 
 /* ---------- 芯片 / 徽章 ---------- */
