@@ -118,11 +118,11 @@ await tick(10);
 const CASES = [
   ['home', ['运行中', '模块已加载']],
   ['targets', ['第三方', '自动同步', '已选', '排除']],
-  ['identity', ['指纹', '指纹伪装', '属性伪装']],
+  ['identity', ['指纹', '安全补丁', '保存并生效']],
   ['evidence', ['keybox', '启用', '导入 keybox']],
-  ['features', ['目标名单', 'keybox 与出证', '身份伪装']],
+  ['features', ['目标名单', 'keybox 与出证', '设备身份']],
   ['logs', ['boot late']],
-  ['settings', ['主题', '动态取色', '关于', '高级设置']],
+  ['settings', ['主题', '动态取色', '关于']],
 ];
 
 for (const [route, needles] of CASES) {
@@ -148,56 +148,25 @@ await tick(20);
   }
 }
 
-/* 身份页：商店进程的两项伪装默认关，开了之后保存要真的写进 payload。 */
+/* 身份页：只剩指纹与安全补丁两项，保存的载荷里不能出现推导键或伪装开关。 */
 await app.show('identity');
 await tick(20);
 {
-  const sws = [...globalThis.document.querySelectorAll('.kl-switch-control')];
-  const sdk = sws.find((b) => (b.getAttribute('aria-label') || '') === '商店 SDK');
-  const finger = sws.find((b) => (b.getAttribute('aria-label') || '') === '商店指纹（进程）');
-  check('identity · 有商店 SDK 开关', !!sdk);
-  check('identity · 有商店指纹（进程）开关', !!finger);
-  check('identity · 商店两项默认关',
-    !!sdk && sdk.getAttribute('aria-checked') === 'false' && !!finger && finger.getAttribute('aria-checked') === 'false');
-  if (sdk && finger) {
-    sdk.click();
-    finger.click();
+  check('identity · 显示当前补丁', viewText().includes('补丁 2026-11-05'));
+  check('identity · 显示推导的机型', viewText().includes('Pixel 10') && viewText().includes('由上面的值推导'));
+  const saveBtn = globalThis.document.getElementById('kl-view').querySelectorAll('button').find((b) => b.textContent.trim() === '保存并生效');
+  check('identity · 有保存按钮', !!saveBtn);
+  if (saveBtn) {
     const before = EXEC_LOG.length;
-    const saveBtn = globalThis.document.getElementById('kl-view').querySelectorAll('button').find((b) => b.textContent.trim() === '保存并生效');
-    check('identity · 有保存按钮', !!saveBtn);
-    if (saveBtn) {
-      saveBtn.click();
-      const ok = await until(() => bodyText().includes('身份已保存'), 2000);
-      const line = EXEC_LOG.slice(before).find((l) => l.startsWith('identity-save')) || '';
-      const b64 = (line.match(/data=(\S+)/) || [])[1] || '';
-      const text = b64 ? Buffer.from(b64, 'base64').toString('utf8') : '';
-      check('identity · 保存带 spoofVendingSdk=true', ok && /spoofVendingSdk=true/.test(text), line.slice(0, 40));
-      check('identity · 保存带 spoofVendingFinger=true', /spoofVendingFinger=true/.test(text));
-    }
-  }
-}
-
-/* 身份页：按应用覆盖。新建 → 保存必须走 profile pkg=… data=<b64>。 */
-await app.show('identity');
-await tick(20);
-{
-  const tags = viewText();
-  check('identity · 有按应用覆盖', tags.includes('按应用覆盖') && tags.includes('com.tencent.mm'));
-  const newBtn = [...globalThis.document.getElementById('kl-view').querySelectorAll('button')].find((b) => b.textContent.trim() === '新建覆盖');
-  check('identity · 有新建覆盖按钮', !!newBtn);
-  if (newBtn) {
-    newBtn.click();
-    const okSheet = await until(() => bodyText().includes('保存覆盖'), 2000);
-    check('identity · 覆盖编辑器打开', okSheet);
-    const saveBtn = [...globalThis.document.querySelectorAll('button')].find((b) => b.textContent.trim() === '保存覆盖');
-    const before = EXEC_LOG.length;
-    if (saveBtn) saveBtn.click();
-    const done = await until(() => bodyText().includes('覆盖已保存'), 2000);
-    const line = EXEC_LOG.slice(before).find((l) => l.startsWith('profile ')) || '';
+    saveBtn.click();
+    const ok = await until(() => bodyText().includes('身份已保存'), 2000);
+    const line = EXEC_LOG.slice(before).find((l) => l.startsWith('identity-save')) || '';
     const b64 = (line.match(/data=(\S+)/) || [])[1] || '';
     const text = b64 ? Buffer.from(b64, 'base64').toString('utf8') : '';
-    check('identity · 覆盖写入 profile pkg=… data=…',
-      done && /pkg=[A-Za-z0-9_.]+/.test(line) && /FINGERPRINT=/.test(text), line.slice(0, 60));
+    const keys = text.split('\n').filter(Boolean).map((l) => l.split('=')[0]).sort();
+    check('identity · 保存只写 FINGERPRINT 与 SECURITY_PATCH',
+      ok && keys.length === 2 && keys[0] === 'FINGERPRINT' && keys[1] === 'SECURITY_PATCH', keys.join(','));
+    check('identity · 载荷没有伪装开关', !/spoof|PROP_OVERRIDES|OS_PATCH/.test(text));
   }
 }
 
@@ -266,7 +235,7 @@ const entryLabels = () => globalThis.document.querySelectorAll('.kl-entry-label'
   check('首页 · 无异常时只显示状态', !/需要处理|关键指标|都设置好了/.test(viewText()), viewText());
   check('首页 · 不展示本地完整性预检', !/BASIC|DEVICE|STRONG|完整性判定/.test(viewText()));
   check('首页 · 不调用 pi 或 doctor', !EXEC_LOG.some((line) => /^(pi|doctor)(?:\s|$)/.test(line)));
-  check('首页 · 不再给功能入口', !viewText().includes('快捷操作') && !viewText().includes('身份伪装'), viewText().slice(0, 40));
+  check('首页 · 不再给功能入口', !viewText().includes('快捷操作') && !viewText().includes('设备身份'), viewText().slice(0, 40));
   check('首页 · 功能入口只有功能页有', globalThis.document.getElementById('kl-view').querySelectorAll('.kl-entry-label').length === 0);
 
   api.setTransport((full) => {
@@ -285,7 +254,7 @@ const entryLabels = () => globalThis.document.querySelectorAll('.kl-entry-label'
   await app.show('features');
   await tick(20);
   const entries = entryLabels();
-  check('功能 · 三个入口', ['目标名单', 'keybox 与出证', '身份伪装'].every((x) => entries.includes(x)), entries.join('/'));
+  check('功能 · 三个入口', ['目标名单', 'keybox 与出证', '设备身份'].every((x) => entries.includes(x)), entries.join('/'));
   check('功能 · 没有体检入口', !entries.includes('体检'), entries.join('/'));
 
   await app.show('identity');
@@ -325,7 +294,7 @@ const entryLabels = () => globalThis.document.querySelectorAll('.kl-entry-label'
     row.click();
     await until(() => viewText().includes('自动同步'), 2000);
     app.back();
-    const back1 = await until(() => bodyText().includes('keybox 与出证') && bodyText().includes('身份伪装'), 2000);
+    const back1 = await until(() => bodyText().includes('keybox 与出证') && bodyText().includes('设备身份'), 2000);
     check('返回 · 二级页退回功能页（不是退出）', back1, viewText().slice(0, 24));
 
     app.back();
@@ -361,7 +330,7 @@ const entryLabels = () => globalThis.document.querySelectorAll('.kl-entry-label'
 
   navItems()[1].click(); /* 功能 */
   await until(() => bodyText().includes('keybox 与出证'), 2000);
-  const deep = globalThis.document.querySelectorAll('.kl-entry').find((n) => (n.textContent || '').includes('身份伪装'));
+  const deep = globalThis.document.querySelectorAll('.kl-entry').find((n) => (n.textContent || '').includes('设备身份'));
   if (deep) {
     deep.click();
     await until(() => viewText().includes('出证时写进证词的设备信息'), 2000);

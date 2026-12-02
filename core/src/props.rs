@@ -243,24 +243,6 @@ pub fn refresh_cache(paths: &Paths) -> usize {
     mismatch
 }
 
-/// props-on / props-off：开关文件 + `identity.prop` 的 `spoofProps` 一起改
-/// （两处记录同一件事，历史原因各存一份；不同步就会出现「关了一个另一个还在生效」）。
-/// 真正的应用在下次 props-apply 或开机。
-pub fn set_masking(paths: &Paths, on: bool) -> Result<J> {
-    let flag = paths.file("props_off");
-    if on {
-        let _ = std::fs::remove_file(&flag);
-    } else if !flag.exists() {
-        state::write_atomic(&flag, b"1\n", "root:root", 0o600, None)
-            .map_err(|e| Error::io("写 props_off", e))?;
-    }
-    let _ = crate::identity::set_flag_quiet(paths, "spoofProps", if on { "true" } else { "false" });
-    let mut d = J::obj();
-    d.str("props_masking", if on { "on" } else { "off" });
-    invalidate(paths);
-    Ok(d)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

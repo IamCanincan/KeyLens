@@ -5,8 +5,6 @@ pub mod diag;
 pub mod identity;
 pub mod import;
 pub mod keybox;
-pub mod profiles;
-pub mod props;
 pub mod settings;
 pub mod theme;
 pub mod status;
@@ -120,12 +118,10 @@ pub fn dispatch(name: &str, mut args: Args, paths: &Paths) -> Result<J> {
         "targets" | "apps" | "restore-apps" | "remove-apps" | "deny-apps" => {
             targets::run(name, args, paths)
         }
-        "identity" | "identity-save" | "identity-scope" | "identity-refresh" => {
+        "identity" | "identity-save" | "identity-refresh" => {
             identity::run(name, args, paths)
         }
-        "profile" => profiles::run(name, args, paths),
         "import-ts" => import::run(name, args, paths),
-        "props" => props::run(name, args, paths),
         n if n.starts_with("keybox-") => keybox::run(name, args, paths),
         "log" | "clear-log" | "doctor" | "auth-token" | "boot-source" => {
             diag::run(name, args, paths)

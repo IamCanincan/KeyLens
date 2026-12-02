@@ -24,7 +24,7 @@ if (!m) {
 
 /* 夹具：真机上采到的 core JSON（读命令）。 */
 const fixtures = new Map();
-for (const name of ['status', 'contract', 'targets', 'apps', 'props', 'doctor', 'identity', 'keybox-pool', 'keybox-verify', 'log', 'pi']) {
+for (const name of ['status', 'contract', 'targets', 'apps', 'identity', 'doctor', 'keybox-pool', 'keybox-verify', 'log', 'pi']) {
   try {
     fixtures.set(name, readFileSync(join(repo, 'tests/fixtures/corejson', name + '.json'), 'utf8').trim());
   } catch {

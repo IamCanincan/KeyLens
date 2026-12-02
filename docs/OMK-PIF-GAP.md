@@ -25,14 +25,14 @@ IKeystoreService 层逐方法拦截），照抄没有意义。本表只回答「
 
 | 能力 | PIFork | TrickyStore | OMK | KeyLens |
 |---|---|---|---|---|
-| 整机机型/属性伪装 | 有（`*.prop`） | 不做（只动证词） | 有（TOML） | `identity` / `identity-save` / `props` |
-| 按应用身份覆盖 | 不做 | 不做 | 有（每应用配置） | `profile`（`profiles/<包名>.prop`），**profile > 全局 > 作用域**；证词仍由全局身份决定 |
-| 指纹数据自动更新 | 云端清单 + 任务 | 不做 | 不做 | `identity-refresh` + `IDENTITY_REFRESH_URL/DAYS`，设备上每日检查 |
-| 商店指纹（只改商店进程） | `spoofVendingFinger` | 不做 | 不做 | `spoofVendingFinger`（身份页开关，默认关） |
-| 商店 SDK 版本 | `spoofVendingSdk`（32） | 不做 | 不做 | `spoofVendingSdk`（身份页开关，默认关；开了商店会按旧版行为工作） |
-| 签名伪装 | `spoofSignature` | 不做 | 不做 | `spoofSignature`（`SPOOF_SIG_SCOPE=play|all`，见 HANDOFF §11.1） |
+| 整机机型/属性伪装 | 有（`*.prop`） | 不做（只动证词） | 有（TOML） | 只填指纹 + 安全补丁，机型/品牌/构建号/补丁级别全部推导；伪装固定作用于 GMS（DroidGuard）与 Play 商店两个进程，不铺整机属性 |
+| 按应用身份覆盖 | 不做 | 不做 | 有（每应用配置） | **不做**（2026-12-02 删除 `profile`；按应用 keybox 保留） |
+| 指纹数据自动更新 | 云端清单 + 任务 | 不做 | 不做 | `identity-refresh` + `IDENTITY_REFRESH_URL/DAYS`，设备上每日检查，只写指纹与安全补丁 |
+| 商店指纹（只改商店进程） | `spoofVendingFinger` | 不做 | 不做 | 固定行为：vending 进程换 `Build.*`；不提供开关 |
+| 商店 SDK 版本 | `spoofVendingSdk`（32） | 不做 | 不做 | **不做**（2026-12-02 删除） |
+| 签名伪装 | `spoofSignature` | 不做 | 不做 | **不做**（2026-12-02 删除 `sig_spoof`，见 HANDOFF §29） |
 | `spoofProvider` | 有 | 不做 | 不做 | **按设计不做**：它让 DroidGuard 拿不到证书链，与本模块「用真 keybox 链过 STRONG」的路线冲突（§11.2） |
-| 作用域开关 | 不适用 | 不适用 | 不适用 | `identity-scope play|targets|all` |
+| 作用域开关 | 不适用 | 不适用 | 不适用 | **不做**（固定 GMS unstable + vending 两个包） |
 
 ## 3. 证词、密钥与生命周期
 
@@ -65,8 +65,9 @@ IKeystoreService 层逐方法拦截），照抄没有意义。本表只回答「
 3. **keybox 供应**：唯一可用的 Google 根叶证书 2026-12-04 到期，successor 未知。这不是功能问题，
    但会直接决定 STRONG 还能维持多久（见 HANDOFF §8）。
 
-（按应用 patchlevel 已于 2026-12-02 补上：`profiles/<包名>.prop` 里写补丁键后，core 摊平成
-`.kl-uid-patch`，hook 按调用 uid 在出证前推给 TA；见 HANDOFF §28.8。）
+（按应用 patchlevel 曾于 2026-12-02 补上：`profile` 写补丁键 → core 摊平成 `.kl-uid-patch` →
+hook 按 uid 在出证前推给 TA。当晚随 `profile` 一起删除入口，`.kl-uid-patch` 只剩全局 `default`
+行，native 的查表机制保留（HANDOFF §28.8、§29）。）
 
 ## 对照来源
 

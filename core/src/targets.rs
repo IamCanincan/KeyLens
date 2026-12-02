@@ -195,11 +195,6 @@ fn installed_index() -> Option<Vec<(String, i32)>> {
     crate::sys::packages_index().map(|m| m.iter().map(|(k, v)| (k.clone(), *v)).collect())
 }
 
-/// 给 `.kl-uid-patch` 用：已安装包 → uid。和 `installed_index` 同一来源，只是对外可见。
-pub(crate) fn installed_pairs() -> Option<Vec<(String, i32)>> {
-    installed_index()
-}
-
 /// 工作资料 / 副用户的 uid：主用户的 uid 在 packages.list 里，副用户只能问 `pm`。
 /// 只在真的存在副用户时才会多 fork（多数机器只有一个用户）。
 fn other_user_uids(want: &[String]) -> Vec<i32> {

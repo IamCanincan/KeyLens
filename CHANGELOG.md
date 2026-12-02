@@ -2,6 +2,26 @@
 
 ---
 
+#### 2026-12-02 身份精简：界面只填指纹与安全补丁
+
+- 身份页从「九个输入框 + 六个伪装开关 + 按应用覆盖」缩成两项：`FINGERPRINT` 与
+  `SECURITY_PATCH`。保存时 core 按指纹去随包目录（`webroot/identities.json`）找同一条目，
+  把厂商、机型、各级补丁级别与 `DEVICE_INITIAL_SDK_INT` 一起补进 `identity.prop`；
+  目录里没有的指纹按字符串推导厂商/机型，首次 API 留空。
+- 真机验证发现 **`DEVICE_INITIAL_SDK_INT` 必需且要精确**：缺这一项（或改成真机的 37）时
+  Play 完整性从 3/3 掉到只剩 BASIC；写成「从指纹目录带出的 36」即恢复三绿。这是本次精简
+  最重要的一条约束，`identity.prop` 里现在由 core 自动补。
+- 命令面 35 → 32：删除 `profile`（按应用身份覆盖）、`identity-scope`（身份作用域）、
+  `props`（属性伪装开关）。`identity-refresh` 保留，只写两项。
+- native 身份层**保持原样**：曾试过把 `identity.cpp` 从 1064 行精简到 712 行并删掉
+  `spoofSignature`，但精简后的 `.so` 在真机上没有被 Zygisk 注入（Play 完整性掉到 1/3），
+  已整体回滚。界面与命令面不再暴露 `spoofSignature`、商店 SDK/指纹等开关，代码仍保留，
+  需要时可直接写 `identity.prop`。
+- 按应用补丁级别入口随 `profile` 删除，`native` 里按 uid 查 `.kl-uid-patch` 的机制保留，
+  文件只剩全局 `default` 行；将来要恢复只需 core 再写 uid 行。
+- 设置页去掉「全局启动属性覆盖」开关；功能页入口改名「设备身份」。自检：`cargo test` 93、
+  `ui-render` 73、`ui-layout-check` 21，构建出包，真机 `pi-play` 3/3。
+
 #### 2026-12-02 按主流方案补齐能力面：排除名单、按应用覆盖、迁移入口
 
 - 目标名单多了「排除」：`deny-apps` 与名单页的「排除」页签能把指定应用钉死走真 TEE，

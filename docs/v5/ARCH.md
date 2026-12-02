@@ -53,7 +53,7 @@ schema/contract.json ──▶ 已取消：注册表手写在 core/src/registry.
 
 依赖只能向下：`webui → contract.json → core`，`native ← paths.h`。
 **禁止**再出现同一常量在 C++/Rust TA/Rust core/shell 各写一遍（现状 4 份），也禁止命令层与 shell
-双实现（现状 17/35 条双实现）。
+双实现（现状 17/32 条双实现）。
 
 ## 4. 命令契约
 
@@ -68,11 +68,11 @@ schema/contract.json ──▶ 已取消：注册表手写在 core/src/registry.
   WebUI 启动时校验 `api` 并据此渲染；缺字段即报错，不再靠 `KV_REQUIRED` 手写表。
 - 参数只允许 `k=v` 形式（位置参数只保留 `contract`、`doctor` 这类无参命令），值里含空格的用 JSON 字符串。
 
-命令清单以 `keylens-core contract` 为准（注册表手写在 `core/src/registry.rs`），共 35 条，分六块：
+命令清单以 `keylens-core contract` 为准（注册表手写在 `core/src/registry.rs`），共 32 条，分六块：
 状态与契约（contract、status、doctor、pi、log、clear-log）、名单（targets、apps、restore-apps、
 remove-apps、deny-apps（action=list/add/del，排除名单）、import-ts（一次性导入 TrickyStore 的
-target.txt + keybox.xml）、autosync（mode=on/off））、身份（identity、identity-save、identity-scope、
-identity-refresh、profile（pkg=/data=/del=，按应用覆盖）、props（mode=on/off/apply））、
+target.txt + keybox.xml）、autosync（mode=on/off））、身份（identity、identity-save、
+identity-refresh）、
 keybox（keybox-pool、keybox-save、keybox-use、keybox-next、keybox-delete、keybox-bind、
 keybox-bind-list、keybox-verify、keybox-prune、keybox-fetch、keybox-sources、keybox-revoke-check、
 keys）、两个策略开关（auth-token、boot-source）、外观（theme：读系统动态取色的角色色）。
@@ -83,8 +83,14 @@ profile 三条），理由与替代路径见 `docs/v5/HANDOFF.md` §24。
 
 2026-12-02 按 PIF / TrickyStore / OMK 的能力面补了三条：`deny-apps` 把应用**排除**出拦截
 （强制走真 TEE，优先于固定目标与自动同步）、`profile` 写按应用身份覆盖、`import-ts` 一次性
-搬 TrickyStore 的名单与钥匙箱。三条都是「已有实现补入口」，没有改路由架构；`spoofVendingSdk` /
-`spoofVendingFinger` 两个开关本来就是 native 支持的键，这次一并接到身份页。
+搬 TrickyStore 的名单与钥匙箱。三条都是「已有实现补入口」，没有改路由架构。
+
+当天晚些又按用户的「只留必要的」做了减法：身份白名单缩到 `FINGERPRINT` 与 `SECURITY_PATCH`
+两项（界面只填这两项，厂商/机型/各级补丁/首次 API 由 core 按随包目录补进 `identity.prop`，
+见 §29.2），并删掉 `profile`、`identity-scope`、`props` 三条命令；`spoof*` 开关与
+`spoofSignature` 不再暴露给界面，native 代码保留（精简 native 的尝试因真机不注入已回滚）。
+命令面 35 → 32，详见 `docs/v5/HANDOFF.md` §29。按应用补丁级别的 native 查表机制保留，
+`.kl-uid-patch` 只剩全局行。
 
 联网只有一个出口：`core/src/net.rs` 的 `net::command()`（设备上没有 HTTP 库，一律调系统 curl）。
 它统一带 `--connect-timeout 5 --retry 2 --retry-delay 1 --retry-all-errors`——真机实测到
@@ -96,13 +102,13 @@ profile 三条），理由与替代路径见 `docs/v5/HANDOFF.md` §24。
 唯一真源 `schema/paths.json`，生成三份常量。运行时目录不变（保持与 v4 设备状态兼容）：
 
 - `/data/adb/keylens/`：`targets`、`deny`（排除名单：这些应用强制走真 TEE）、`ever`、`identity.prop`、
-  `identity.cache`（identity-refresh 的清单缓存）、`props.json`、`profiles/`（按应用身份覆盖，
-  `<包名>.prop`，目录 0700 / 文件 0600）、`keyboxes/{manifest.tsv,selected,*.xml}`、
+  `identity.cache`（identity-refresh 的清单缓存）、`props.json`、`keyboxes/{manifest.tsv,selected,*.xml}`、
   `backups/`、`autosync_off`、`keylens.log`、`env.cache`、`boot.cache`、`.lock`。
 - `/data/misc/keystore/`（`keystore:keystore 0600`，label `keystore_data_file`）：`.kl-seed`、
   `.kl-keybox.xml`、`.kl-hal-info`、`.kl-attest-ids`、`.kl-target-uids`、`.kl-uid-patch`、`.kl-status`、
   `.kl-attest.log`、`.kl-early-boot`、`.kl-keylens.so`。`.kl-uid-patch` 是「uid → 补丁级别」的摊平表
-  （首行 `default` 全局值，其余行来自 `profiles/<包名>.prop`），hook 出证前按调用 uid 推给 TA。
+  （首行 `default` 全局值，其余行留给按应用覆盖；2026-12-02 精简后只写 default 行），hook 出证前
+  按调用 uid 查表再推给 TA。
 - 写盘统一走 `write_atomic(path, bytes, owner, mode)`：同目录 tmp → chmod → **chown** → rename →
   fsync(dir)。顺序是踩坑换来的：`chown` 在 `rename` 前，否则 hook 收不到 `IN_MOVED_TO`（见
   v4 的 `common.sh` 2026-11-17（文件已随单树收口删除） 三红事故注释）。
@@ -297,7 +303,7 @@ v5 判定顺序（`route.cpp`，纯函数，主机可单测）：
 - 构建：`node tools/webui-build.mjs`（esbuild iife + CSS/图标内联）→ `module/webroot/index.html` 与
   `build/webroot/index.html`；`--check` 供 CI 与 `tools/build.sh` 断言产物不过期。
 - 闸门：`cargo test` 的 `ui_calls_are_declared` / `ui_expects_current_api` 核对「界面 `load()`/`write()`
-  用到的命令都在注册表、`API_EXPECTED == API`」；`node tools/ui-render.mjs` 在假 DOM 里渲染 79 项断言；
+  用到的命令都在注册表、`API_EXPECTED == API`」；`node tools/ui-render.mjs` 在假 DOM 里渲染 73 项断言；
   `node tools/ui-style-check.mjs` 断言 JS 里出现的每个 `kl-*` 类在 `style.css` 里都有规则（挂在
   `tools/build.sh` 上）；`node tools/ui-layout-check.mjs` 用无头浏览器 + CDP 真排版一遍，量横向溢出、
   导航位置、点击目标尺寸、最小字号与对比度，`--shot/--dark/--width` 可出截图与深色/窄屏（不进构建，
@@ -327,7 +333,7 @@ v5 判定顺序（`route.cpp`，纯函数，主机可单测）：
 | 层 | 位置 | 内容 | 门槛 |
 | --- | --- | --- | --- |
 | 单元 | `core/src/**` 的 `#[cfg(test)]` | 命令 schema、paths、JSON、X.509/ROT、keybox 池、update 渠道、`packages.list`/`getprop` 解析、界面契约对拍 | `cargo test` 60 项全绿 |
-| 界面 | `tools/ui-render.mjs` | 最小 DOM 影子 + 真机夹具渲染每个页面并断言关键文字 | 79 项全过 |
+| 界面 | `tools/ui-render.mjs` | 最小 DOM 影子 + 真机夹具渲染每个页面并断言关键文字 | 73 项全过 |
 | 健壮性 | `tools/check-robust.sh` | 坏 targets/identity/keybox/manifest/日志、只读 HOME 下 19 条命令不许 panic | 全部 rc 0..3 + 单行 JSON |
 | 吊销 | `tools/check-revoke.sh` | 自签 keybox 池 + 假吊销名单，命中即隔离、缓存新鲜不联网、生效项只标不挪 | 全绿 |
 | TA | `tools/check-km-tests.sh` | `native/keylens-km` 交叉编译单测（需 aarch64 libcrypto，缺则跳过） | 全绿 |
@@ -356,7 +362,7 @@ v5 判定顺序（`route.cpp`，纯函数，主机可单测）：
 
 | 维度 | v4 现状 | v5 |
 | --- | --- | --- |
-| 命令层 | shell 861 行 + Rust 11 条，17/35 双实现，api 三处不一致 | Rust 单实现，contract 生成，api=5 |
+| 命令层 | shell 861 行 + Rust 11 条，17/32 双实现，api 三处不一致 | Rust 单实现，contract 生成，api=5 |
 | 常量 | 路径 4 份、派生 4 份 | `schema/paths.json` 生成 |
 | 目标判定 | isolated fail-open、uid 0/2000 恒真、读失败降级 | 显式 deny、按包名、fail-closed |
 | 认证 | token 丢弃、deleteAllKeys 分裂 | 策略化 + TA 状态同步 |
@@ -378,7 +384,7 @@ v5 判定顺序（`route.cpp`，纯函数，主机可单测）：
 | 运行时接线 | 完成 | `boot early/late`、lib 同步、注入、watch 守护、固定目标自愈 |
 | 构建 / 发布链 | 完成 | `tools/build.sh` 单入口（含原生层，可复现：两次构建 ZIP sha256 相同）；`tools/release.ps1` 默认仅打包，`-Install` 启用热更新与验收；CI 两条 job（core+界面、native） |
 | 证词 ROT | 完成 | 优先 keybox 叶证书的 attestation 扩展（`.kl-rot`），缺失回落 seed；真机那份 keybox 无扩展，`rot_present=false` |
-| 界面过渡 | 完成（11-28 替换） | 旧的 `native/webui/` 与 `compat.js` 已删除；新界面 `webui/src/**` 直接吃 JSON 契约，`tools/webui-build.mjs` 出单文件产物，`ui-render` 79 项渲染断言 + 两条跨层单测 |
+| 界面过渡 | 完成（11-28 替换） | 旧的 `native/webui/` 与 `compat.js` 已删除；新界面 `webui/src/**` 直接吃 JSON 契约，`tools/webui-build.mjs` 出单文件产物，`ui-render` 73 项渲染断言 + 两条跨层单测 |
 | 真机三绿 | 完成 | 2026-11-28 实测 Play 商店「检查完整性」返回 `MEETS_BASIC_INTEGRITY, MEETS_DEVICE_INTEGRITY, MEETS_STRONG_INTEGRITY`。根因是 TA 拒绝 ID 证词（`CANNOT_ATTEST_IDS`：GMS 按真实机型请求、模块预置伪装身份），改成回显调用方请求后通过；验收 `node tools/pi-play.mjs`，细节见 `docs/v5/PI-DEBUG.md` |
 | 三绿就绪自检 | 完成 | `keylens-core pi` 把「链到 Google 根 / 叶证书剩几天 / 是否命中吊销 / TA 是否接管 / 名单有没有 GMS·Vending / 池里有没有更晚的 Google 根」汇成一行 JSON；`verify-device.ps1` 第 26 项硬断言，WebUI 首页「三绿就绪」卡片带一键复检 |
 | P2 原生深水区 | 进行中 | 已完成：认证绑定密钥 fail-closed、keybox 池去重/过期锁/摘要修错、看门狗自愈与 keystore2 重启重注入实测、证词 ROT 跟 keybox 走、多模块 GOT（2026-11-30）。「注入提前到 keystore2 启动前」按 RELAY-PLAN M0 结论不做（入口 B 已覆盖全部调用、零 miss）。待做：真机 UI 手点。`chars_` 只是进程内缓存，未命中会从 TA 重算，**不算缺口** |

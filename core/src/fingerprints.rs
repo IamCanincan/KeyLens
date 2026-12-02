@@ -22,18 +22,9 @@ pub const DEFAULT_DAYS: i64 = 7;
 /// 缓存文件第一行记下来源，换了 URL 就不会误用旧来源的清单。
 const CACHE_HEADER: &str = "# keylens identity source: ";
 
-/// 写回身份时只认这些键（与 `identity::ALLOWED` 对齐）。
-const WRITE_KEYS: &[&str] = &[
-    "FINGERPRINT",
-    "MANUFACTURER",
-    "MODEL",
-    "SECURITY_PATCH",
-    "OS_VERSION",
-    "OS_PATCH",
-    "VENDOR_PATCH",
-    "BOOT_PATCH",
-    "DEVICE_INITIAL_SDK_INT",
-];
+/// 写回身份时只认这些键（与 `identity::ALLOWED` 对齐）。机型与补丁级别由
+/// 指纹和 SECURITY_PATCH 推导，不再单独落盘。
+const WRITE_KEYS: &[&str] = &["FINGERPRINT", "SECURITY_PATCH"];
 
 /// 身份指纹拆出来的字段：brand/product/device 与系统版本段。
 ///
@@ -176,7 +167,14 @@ fn walk_value(b: &[u8], start: usize, out: &mut Vec<BTreeMap<String, String>>) -
                                     i = walk_value(b, k, out);
                                     continue;
                                 }
-                                i = skip_scalar(b, k);
+                                // 数字/布尔（`"DEVICE_INITIAL_SDK_INT": 36`）也收成字符串，
+                                // 指纹目录里首次 API 就是数字。
+                                let end = skip_scalar(b, k);
+                                let raw = String::from_utf8_lossy(&b[k..end]).trim().to_string();
+                                if !raw.is_empty() && raw != "null" {
+                                    map.insert(key.to_ascii_uppercase(), raw);
+                                }
+                                i = end;
                                 continue;
                             }
                         }

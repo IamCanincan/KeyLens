@@ -594,7 +594,7 @@ fn doctor(paths: &Paths) -> Result<J> {
     rows.push(Row::ok("版本", version));
 
     // 身份层作用域：开关开着却没有 Zygisk 时，per-app 伪装其实没生效（只剩全局属性）。
-    let scope = crate::identity::scope(paths);
+
     let spoof_on = crate::identity::get(paths, "spoofBuild").as_deref() == Some("true")
         || crate::identity::get(paths, "spoofProps").as_deref() == Some("true");
     let zygisk_on = crate::sys::find_process("zygiskd64").is_some()
@@ -602,7 +602,7 @@ fn doctor(paths: &Paths) -> Result<J> {
     if !spoof_on {
         rows.push(Row::ok("身份层", "per-app 伪装关着，只有全局属性"));
     } else if zygisk_on {
-        rows.push(Row::ok("身份层", &format!("Zygisk 在跑 · 作用域 {scope}")));
+        rows.push(Row::ok("身份层", "Zygisk 在跑 · 只服务 Play 的 DroidGuard 与商店"));
     } else {
         rows.push(Row::warn(
             "身份层",

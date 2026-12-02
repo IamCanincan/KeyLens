@@ -40,8 +40,7 @@ module/      运行时树：module.prop、post-fs-data.sh、service.sh、webui.s
 core/        Rust 唯一命令实现（bin = keylens-core），零依赖；根目录 fingerprints.json
              是随包的种子指纹清单（identity-refresh 的离线兜底）
 native/      TA 与注入层：keylens-km/（Rust TA）、keymint_hook.cpp、keymint_local.cpp、
-             inject.cpp、keylens-watch.cpp、keylens-identity/（identity.cpp、
-             sig_spoof.{h,cpp}、sig_spoof_test.cpp、play_cert.h）、
+             inject.cpp、keylens-watch.cpp、keylens-identity/（identity.cpp）、
              third_party/keymint/（AOSP 参考 TA）
 webui/       MD3 界面源码（app/api/ui/screens…），构建成单文件 index.html
 schema/      paths.json：所有运行时路径的唯一来源
@@ -59,10 +58,11 @@ docs/v5/     ARCH.md（决策与现状）、PI-DEBUG.md（三绿根因）、DUCK
 - **命令契约**：`keylens-core <命令> k=v …`，输出单个 JSON：
   成功 `{"ok":true,"api":5,"version":"5.0.0","data":{…}}`；
   失败 `{"ok":false,…,"error":{"code":"E_…","message":"…"}}`。
-  退出码 0 成功 / 1 运行时 / 2 参数 / 3 未知或未实现。共 **35 条命令**，注册表在
+  退出码 0 成功 / 1 运行时 / 2 参数 / 3 未知或未实现。共 **32 条命令**，注册表在
   `core/src/registry.rs`（`contract` 命令输出全表，界面按它做契约对拍）。2026-11-30
   按 AlwaysStrong / OMK 的功能面对齐收口了一次，删掉 16 条诊断与便利命令（见 §24）；
-  2026-12-02 补回三条按应用粒度的能力（`deny-apps`、`profile`、`import-ts`，见 §28）。
+  2026-12-02 先补回三条按应用粒度的能力（`deny-apps`、`profile`、`import-ts`，见 §28），
+  当天晚些又按「只留必要的」砍掉 `profile`、`identity-scope`、`props`（见 §29）。
 - **开机**：`post-fs-data.sh` → `core boot early`（种子、属性）；`service.sh` 等
   `sys.boot_completed` → `core boot late`（HAL/IDENT/选箱/名单/同步库/注入），再起
   `keylens-watch` 与六小时一轮的管家（prune 过期池项、吊销检查、重跑 boot late）。
@@ -85,10 +85,9 @@ docs/v5/     ARCH.md（决策与现状）、PI-DEBUG.md（三绿根因）、DUCK
   （权限位、属性泄漏、注入库越界）现在由 `tools/verify-device.ps1` 在构建验收里跑。
 - **身份自动更新**：`identity-refresh` 从 `IDENTITY_REFRESH_URL` 拉指纹清单（PIF 风格 JSON
   或 `KEY=VALUE` 清单），按「补丁最新 → 同设备 → 字典序」挑一条，只写
-  `FINGERPRINT / MANUFACTURER / MODEL / SECURITY_PATCH / OS_VERSION / OS_PATCH /
-  VENDOR_PATCH / BOOT_PATCH / DEVICE_INITIAL_SDK_INT` 九个键，然后走 `identity::save`
-  的同一套校验与 GMS 重启。清单缓存在 `identity.cache`（0600），`IDENTITY_REFRESH_DAYS`
-  天内不联网；拉取失败退回旧缓存并标 `stale`。详见 §12。
+  `FINGERPRINT` 与 `SECURITY_PATCH` 两个键（厂商、机型、各级补丁与首次 API 由 core 按随包目录补全，见 §29.2），
+  然后走 `identity::save` 的同一套校验与 GMS 重启。清单缓存在 `identity.cache`（0600），
+  `IDENTITY_REFRESH_DAYS` 天内不联网；拉取失败退回旧缓存并标 `stale`。详见 §12。
 
 ## 5. 构建与装机（都在 WSL 里跑）
 
@@ -125,11 +124,9 @@ node tools/pi-play.mjs --wait 40                                             # �
 | `tools/check-robust.sh` | 18 项坏输入健壮性自检（构建里跑） |
 | `tools/check-revoke.sh` | 吊销自动化自检（构建里跑） |
 | `tools/check-km-tests.sh` | TA 交叉编译单测（需设备 libcrypto） |
-| `tools/check-sig-spoof.sh` | spoofSignature 的主机单测（9 个用例，不用设备） |
 | `tools/host-tests.sh` | KeyMint 侧 host 单测，离线可跑（自动补 `hex` 替身，56 项） |
-| `tools/play-cert.py` | 从原版 base.apk 的签名块生成 `native/keylens-identity/play_cert.h` |
 | `tools/webui-build.mjs` | 界面打包成单文件，`--check` 供 CI 断言不过期 |
-| `tools/ui-render.mjs` | 79 项界面渲染自检（假 DOM，无浏览器） |
+| `tools/ui-render.mjs` | 73 项界面渲染自检（假 DOM，无浏览器） |
 | `tools/ui-style-check.mjs` | JS 里出现的每个 `kl-*` 类都必须在 `style.css` 里有规则（挂在构建里） |
 | `tools/ui-layout-check.mjs` | 无头浏览器 + CDP 真排版：溢出/导航/点击目标/字号/对比度，`--shot --dark --width` |
 | `tools/gen.mjs` | schema → Rust / C 头生成，`--check` 校验 |
@@ -233,7 +230,11 @@ adb shell tail -20 /data/adb/keylens/keylens.log
 adb shell cat /data/misc/keystore/.kl-hook-state
 ```
 
-## 11. spoofSignature：已实现并上机验证；spoofProvider：论证后不做（2026-11-30）
+## 11. spoofSignature：已实现并上机验证（2026-12-02 起界面不再暴露，代码保留）；spoofProvider：论证后不做（2026-11-30）
+
+> 2026-12-02 的身份精简只动了界面与命令面：`spoofSignature` 开关不再出现在 WebUI、
+> `identity-save` 也不再接受这个键，但 `native/keylens-identity/sig_spoof.*` 与 native 的
+> 配置读取都还在，`identity.prop` 里手写 `spoofSignature=true` 仍然有效（见 §29.3）。
 
 ### 11.1 spoofSignature
 
@@ -270,17 +271,16 @@ getPackageInfo / getPackageInfoVersioned / getPackageInfoFlags，也覆盖
 官方证书：current（v3 signer，1484 字节）与 legacy（v2 signer，轮换前证书，1095 字节）
 都当真实证书原样保留，其它来源的证书替换成 current。注意 `dumpsys package` 的
 `signatures=[98deb0ca]` 是 `Hex(Arrays.hashCode(DER))`，不是 SHA-256 前缀。证书取自
-本机原版 base.apk 的签名块，由 `tools/play-cert.py` 生成
-`native/keylens-identity/play_cert.h`。
+本机原版 base.apk 的签名块；当时用一个生成脚本把两本证书写成常量头文件，脚本与头文件都在
+2026-12-02 晚一并删除。
 
-文件：
+文件（2026-12-02 晚回滚后仍在仓库里，只是界面不再暴露）：
 
-- `native/keylens-identity/sig_spoof.{h,cpp}`：定位/替换逻辑，纯 C++、不接 Android 头。
-- `native/keylens-identity/sig_spoof_test.cpp` + `tools/check-sig-spoof.sh`：主机单测
-  （9 个用例：真证书不动、假证书替换、legacy 保留、signingInfo 历史、非商店包、
-  异常/短缓冲不越界、非证书 byte-array、幂等）。`sh tools/check-sig-spoof.sh` 输出
+- `sig_spoof` 的 `.h/.cpp`（定位/替换逻辑，纯 C++、不接 Android 头）。
+- 主机单测 9 个用例（真证书不动、假证书替换、legacy 保留、signingInfo 历史、非商店包、
+  异常/短缓冲不越界、非证书 byte-array、幂等）；当时输出
   `sig_spoof: all checks passed (current 1484 bytes, legacy 1095 bytes)`。
-- `native/keylens-identity/play_cert.h`：官方证书常量（生成文件，别手改）。
+- 官方证书常量头文件 `play_cert.h`（生成文件，别手改）。
 - `native/keylens-identity/identity.cpp`：InstallSigHook / SigTransact / PatchReply。
 
 安全阀：dataSize < 16 或 > 8MB 直接跳过；每张证书都有边界检查；解析失败只记日志不改写；
@@ -388,9 +388,9 @@ keylens-core identity-refresh url=<http(s)> [force=1] [dry_run=1]
   必须是 `YYYY-MM-DD` 且不晚于今天（UTC）；代号版（`:CANARY/`）只接受与当前身份同一个代号。
 - 选中顺序：补丁最新 → 同设备 → 指纹字典序（稳定）。缺 `OS_VERSION` 时按大版本补
   `{rel}0000`（17 → `170000`），预览包不补。
-- 只写 `WRITE_KEYS` 九个键（见 §4），不碰 `PROP_OVERRIDES`、不碰 `IDENTITY_SCOPE` /
-  `SPOOF_SIG_SCOPE`；`changed` 为空时 `applied=false, reason=身份已是最新`，不写盘。
-- 写入走 `identity::save`：合并旧键、校验、0600 写盘 + `.prop.bak`、刷新 HAL 信息、
+- 只写 `FINGERPRINT` 与 `SECURITY_PATCH` 两个键（见 §4/§29）；`changed` 为空时
+  `applied=false, reason=身份已是最新`，不写盘。
+- 写入走 `identity::save`：按指纹补全目录字段、校验、0600 写盘 + `.prop.bak`、刷新 HAL 信息、
   重启 GMS unstables 与商店。
 - 缓存：`identity.cache`（0600，首行 `# keylens identity source: <url>` 让来源可追溯）。
   新鲜度按 mtime 算；`source=cache` 时完全不联网。
@@ -821,7 +821,9 @@ KeyLensKeyMint` 里没有 `setAdditionalAttestationInfo: stored`），所以记�
 Zygisk 本身与 root 方案自身的痕迹，那属于 KernelSU/Magisk 的隐藏职责；在模块内做
 mount 层伪装既没有对应挂载点可藏，也容易把自己搞坏。
 
-### 18.4 `spoofVendingFinger`
+### 18.4 `spoofVendingFinger`（2026-12-02 晚已删除）
+
+> 历史记录：这两个开关及其 native 配置项已在 §29 的精简里删掉，现在商店进程的伪装是固定行为。
 
 PIFork 的 `spoofVendingFinger` 与 `spoofVendingBuild` 不等价：前者只换商店进程看到的
 `Build.FINGERPRINT`，后者整套换。本轮把前者补上（`native/keylens-identity/identity.cpp`
@@ -1160,7 +1162,7 @@ HAL 版本与门禁、keybox 剩余天数、名单条数，全部来自 `status`
 | `attest-log` / `boot-hash` | 出证审计与启动度量摘要，排障时才看 | 运行日志（`log`）+ `keybox-verify` |
 | `backups` / `backup-create` / `backup-restore` / `backup-delete` | 备份 `/data/adb/keylens` 的便利功能，与「出证能不能成」无关 | 手动 `adb pull`（模块目录 0700，本来就要 root） |
 | `update-fetch` / `update-install` | 应用内更新器；参照方案都交给 root 管理器就地更新 | 重新刷模块压缩包 |
-| `profile-list` / `profile-save` / `profile-delete` | 按应用覆盖身份字段。**按应用 keybox（`keybox-bind`）保留**，身份按应用覆盖去掉 | 全局 `identity-save`（2026-12-02 以一条 `profile` 命令部分回补，见 §28） |
+| `profile-list` / `profile-save` / `profile-delete` | 按应用覆盖身份字段。**按应用 keybox（`keybox-bind`）保留**，身份按应用覆盖去掉 | 全局 `identity-save`（2026-12-02 曾以一条 `profile` 命令部分回补，当晚又删除，见 §29） |
 
 保留的 31 条分成六块：状态与契约（contract、status、doctor、pi、log、clear-log）、
 名单（targets、apps、restore-apps、remove-apps、autosync）、身份（identity、identity-save、
@@ -1536,26 +1538,24 @@ Opticon 的源码。取到源码（`D:\Github Repositories\Opticon`，Kotlin/Com
 - 单测 3 个：`deny_moves_package_out_of_targets`、`denied_uid_never_reaches_the_hook_snapshot`、
   `denying_everything_leaves_only_root`。
 
-### 28.2 按应用身份覆盖（`profile`）
+### 28.2 按应用身份覆盖（`profile`，2026-12-02 晚已删除）
 
-- native 早就支持 `profiles/<包名>.prop`（`native/keylens-identity/identity.cpp:47` 目录、
-  `:233-263` 读取上限 64 个文件/16KB、`:79-86` 用 profile 覆盖全局 `values`），但 core 与界面没有
-  写入口——这是审计里「架构已有、入口没有」的典型。
-- 新 `core/src/profiles.rs`：16 个身份键 + 8 个派生键的白名单；包名校验；保存时用指纹推导
+- native 早就支持 `profiles/<包名>.prop`，但 core 与界面没有写入口——这是审计里
+  「架构已有、入口没有」的典型。当晚按用户「只留必要的」把整条链路删除，见 §29。
+- 当时新增的白名单模块：16 个身份键 + 8 个派生键；包名校验；保存时用指纹推导
   BRAND/PRODUCT/DEVICE/RELEASE/ID/INCREMENTAL/TYPE/TAGS；写前把旧文件备份成 `*.prop.bak`；
   目录 0700、文件 0600。单测 3 个（往返、指纹派生、拒绝坏包名与未知键）。
-- 新 `core/src/cmd/profiles.rs`：`profile` 一条命令同时承担 list / show / save / delete
+- 当时新增的命令实现：`profile` 一条命令同时承担 list / show / save / delete
   （`pkg=` 且无 `data`/`del` 是单查，`data=<b64>` 是写，`del=1` 是删）。
 - 界面：身份页「按应用覆盖」分组，可新建（从已装应用里选）、编辑、删除；保存后提示重启该应用生效。
-- 原则：**profile > 全局 > 作用域**；证词仍由全局身份决定（`identity-scope` 不进 profile，
-  写进去会报 `profile 不支持的键`）。
+- 原则：**profile > 全局 > 作用域**；证词仍由全局身份决定。
 
-### 28.3 商店两项伪装接到身份页
+### 28.3 商店两项伪装接到身份页（2026-12-02 晚已随身份精简删除）
 
 `spoofVendingSdk`（把商店进程的 SDK_INT 报成 32）与 `spoofVendingFinger`（只换商店进程的
-fingerprint）native 已实现（`identity.cpp:313-324`、`:1036-1042`），只是 `webui/src/pages/identity.js`
-的 `SPOOFS` 表没列。这次补进「伪装项」组，默认关，并加一句警示：开了以后商店按旧版行为工作，
-返回手势/登录/下载都可能变。
+fingerprint）native 早已实现，当时只是把 `webui/src/pages/identity.js` 的 `SPOOFS` 表补进
+「伪装项」组（当时还写了「开了以后商店按旧版行为工作，返回手势/登录/下载都可能变」的警示）。
+当晚这两个开关连同上表的其它伪装项一起删除，native 侧改为固定行为，见 §29。
 
 ### 28.4 一次性迁移（`import-ts`）
 
@@ -1607,7 +1607,10 @@ fingerprint）native 已实现（`identity.cpp:313-324`、`:1036-1042`），只�
 它抓不住「分支存在但行为错」，但能抓住「注册了却没接」，这正是最贵的那类漏——
 命令面现在是 35 条，而 shell 壳、WebUI、文档三处都按 `contract` 对拍，唯一没对拍的就是 dispatch 自己。
 
-### 28.8 按应用补丁级别（`profiles` 里的补丁键）
+### 28.8 按应用补丁级别（2026-12-02 晚随 `profile` 删除，机制保留）
+
+> 当晚删掉 `profile` 命令后，`.kl-uid-patch` 只剩全局 `default` 一行；hook 仍按 uid 查表，
+> 未来若要恢复按应用补丁，只需 core 再写出 `<uid>` 行，native 无需改动。下面是落地时的记录。
 
 主流实现里 TrickyStore 的 `security_patch.txt` 能按包分块；此前 KeyLens 只能全局设四类补丁级别，
 `profile` 写了 `SECURITY_PATCH` 也只影响用户态属性，证词里仍是全局值。现在补上了出证侧：
@@ -1656,5 +1659,54 @@ fingerprint）native 已实现（`identity.cpp:313-324`、`:1036-1042`），只�
 `keybox-fetch` 原来「第一个通过校验的来源即采纳」，清单里若同时有短命箱和长命箱，先试到短的
 就少活几个月。现在把每个可用候选都比一遍，只保存叶证书到期最晚的那一箱（`should_replace`），
 与「换下一份」的 `pick_next` 口径一致；下载失败的来源照旧进 `rejected`，不阻塞后面的候选。
+
+## 29. 身份精简：界面只留必要的（2026-12-02 晚）
+
+用户看完「三绿靠什么」的解释后拍板：「多余的就删了吧」「就只留必要的」。最终落到两件事：
+**界面只让用户填两项**，**文件里的其余字段由 core 按指纹目录补全**。native 没有跟着删代码——
+试过，精简后的 `.so` 在真机上不注入，已整体回滚。
+
+### 29.1 删了什么
+
+- 身份白名单（界面可提交的键）：从 16 项缩到 `FINGERPRINT` 与 `SECURITY_PATCH` 两项。
+  MANUFACTURER / MODEL / OS_VERSION / OS_PATCH / VENDOR_PATCH / BOOT_PATCH /
+  DEVICE_INITIAL_SDK_INT / PROP_OVERRIDES 与六个 `spoof*` 开关、`SPOOF_SIG_SCOPE`、
+  `IDENTITY_SCOPE` 都不再接受用户提交。
+- 命令面 35 → 32：删 `profile`（按应用身份覆盖）、`identity-scope`（身份作用域）、
+  `props`（属性伪装开关与查看）。`identity-refresh` 保留，只写两项。
+- core：删 `profiles` 模块与命令、`props::show`（`props` 模块保留，boot/diag 还在用）、
+  `identity::set_scope` 与 `refresh` 的 scope 分支；`.kl-uid-patch` 只写全局 `default` 一行。
+- 界面：身份页重写为「当前身份 + 指纹 + 安全补丁 + 推导结果」四块；设置页去掉属性伪装开关；
+  功能页入口改名「设备身份」。
+- native **保持原样**（`identity.cpp` 仍是 1064 行的 HEAD 版，`sig_spoof` 源码仍在）。
+
+### 29.2 两项输入怎么变成整套字段
+
+- 保存时 core 用 `FINGERPRINT` 去 `<moddir>/webroot/identities.json` 找同一条目，把条目里的
+  MANUFACTURER / MODEL / OS_VERSION / OS_PATCH / VENDOR_PATCH / BOOT_PATCH /
+  DEVICE_INITIAL_SDK_INT 原样写进 `identity.prop`，再把 `spoofBuild/spoofProps/spoofVendingBuild`
+  置 `true`。目录里没有的指纹：厂商/机型按 `brand`/`product` 推导，`DEVICE_INITIAL_SDK_INT` 留空。
+- `SECURITY_PATCH=2026-11-05` → OS_PATCH `202611`、VENDOR_PATCH / BOOT_PATCH `20261105`；
+  OS_VERSION 缺省 `170000`（Android 17）。
+- **`DEVICE_INITIAL_SDK_INT` 是硬约束**：真机上把它去掉、或改成真机自己的 37，Play 完整性都会从
+  3/3 掉成只剩 BASIC；必须是该机型出厂 API（Pixel 10 = 36）。这就是「不能只靠两项推导」的原因，
+  所以目录条目的其余字段必须整条带进文件。
+
+### 29.3 代价与边界
+
+- `spoofSignature`、商店 SDK/指纹、身份作用域、按应用覆盖都不再暴露给界面；`identity.prop`
+  仍可手写这些键（native 的 `Config` 还认），但 WebUI 不写、也不校验。
+- 按应用 keybox（`keybox-bind`）不受影响；按应用补丁级别入口随 `profile` 删除，native 的
+  按 uid 查表机制保留（见 §28.8）。
+
+### 29.4 验证
+
+- `cargo test` 93 项；`ui-render` 73 项；`ui-layout-check` 21 项；`ui-style-check`、
+  `doc-check`、`check-uninstall`（ks 文件 14 个）全过；`tools/build.sh` 重新出包。
+- 真机：`identity-save` 只传两项后 `identity.prop` 自动补出 12 个键（含
+  `DEVICE_INITIAL_SDK_INT=36`），`pi-play.mjs` **3/3**；`verify-device.ps1` 26 项 fail=0。
+- 反向实验（记录在案）：2 键文件 1/3；加回 Build 开关 1/3；加厂商/机型 1/3；加 OS 四值 1/3；
+  再加 `DEVICE_INITIAL_SDK_INT=36` 才 3/3；改成 37 又掉 1/3。
+
 
 

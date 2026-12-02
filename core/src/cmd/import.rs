@@ -129,6 +129,19 @@ pub fn read_targets(path: &Path) -> Result<Vec<String>> {
     Ok(parse_targets(&text))
 }
 
+/// 包名誉词：非空、含点、不含路径分隔符与控制字符。
+fn valid_pkg(pkg: &str) -> bool {
+    !pkg.is_empty()
+        && pkg.len() <= 128
+        && pkg.contains('.')
+        && !pkg.starts_with('.')
+        && !pkg.ends_with('.')
+        && !pkg.contains("..")
+        && pkg
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '_')
+}
+
 pub fn parse_targets(text: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for raw in text.lines() {
@@ -138,7 +151,7 @@ pub fn parse_targets(text: &str) -> Vec<String> {
         }
         let token = line.split_whitespace().next().unwrap_or("");
         let pkg = token.trim_start_matches('!').trim_end_matches(['!', '?']).trim();
-        if crate::profiles::valid_pkg(pkg) && !out.iter().any(|x| x == pkg) {
+        if valid_pkg(pkg) && !out.iter().any(|x| x == pkg) {
             out.push(pkg.to_string());
         }
     }

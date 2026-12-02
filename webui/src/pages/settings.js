@@ -1,14 +1,12 @@
-/* 设置：外观、启动属性伪装、关于。
+/* 设置：外观、关于。
  *
  * 一级页，不带返回；「关于」原本是二级页，现在并进来减少一层跳转。
  */
 
-import { load, write } from '../api.js';
+import { load } from '../api.js';
 import * as theme from '../theme.js';
 import { dynamicEnabled, setDynamicEnabled } from '../dynamic-color.js';
-import {
-  el, card, section, panelGroup, row, toast, disclosure, switchRow,
-} from '../ui.js';
+import { el, card, section, panelGroup, row, toast, switchRow } from '../ui.js';
 
 export async function render(ctx) {
   const st = await load('status');
@@ -44,19 +42,6 @@ export async function render(ctx) {
     ctx.refresh();
   }, '跟随系统壁纸配色');
   page.appendChild(panelGroup('外观', themePanel, dyn));
-
-  const maskingOn = !!st.data?.props_masking;
-  const changeMasking = st.data ? async (next) => {
-    const res = await write('props', { mode: next ? 'on' : 'off' });
-    if (!res.ok) {
-      toast('切换失败：' + res.error, 'bad');
-      return false;
-    }
-    toast(next ? '已开启属性伪装' : '已关闭属性伪装', 'ok');
-  } : null;
-  const maskingHint = st.data ? '与身份页的按进程设置独立' : '无法读取当前配置';
-  page.appendChild(disclosure('高级设置', () => switchRow('全局启动属性覆盖', maskingOn, changeMasking,
-    maskingHint, { cls: 'kl-switch-row-inset' }), { hint: '全局启动属性' }));
 
   const about = card('kl-card-pad');
   about.appendChild(row('版本', st.data?.version || '—'));

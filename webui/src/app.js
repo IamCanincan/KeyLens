@@ -34,7 +34,7 @@ const TAB_BY_ID = Object.fromEntries(TABS.map((t) => [t.id, t]));
  * 底栏四页用底栏的名字，二级页用自己更具体的名字 —— 页内不再重复画大标题。 */
 const SUB_TITLES = {
   targets: '目标名单',
-  identity: '身份伪装',
+  identity: '设备身份',
   evidence: 'keybox 与出证',
 };
 

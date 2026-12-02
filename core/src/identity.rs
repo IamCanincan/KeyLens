@@ -9,52 +9,13 @@ use crate::json::J;
 use crate::paths::Paths;
 use crate::state;
 
-pub const ALLOWED: &[&str] = &[
-    "FINGERPRINT",
-    "MANUFACTURER",
-    "MODEL",
-    "SECURITY_PATCH",
-    "OS_VERSION",
-    "OS_PATCH",
-    "VENDOR_PATCH",
-    "BOOT_PATCH",
-    "DEVICE_INITIAL_SDK_INT",
-    "PROP_OVERRIDES",
-    "spoofBuild",
-    "spoofProps",
-    "spoofVendingBuild",
-    "spoofVendingSdk",
-    "spoofVendingFinger",
-    "spoofSignature",
-    "SPOOF_SIG_SCOPE",
-    "IDENTITY_REFRESH_URL",
-    "IDENTITY_REFRESH_DAYS",
-    "IDENTITY_SCOPE",
-];
+/// 身份只有两项：指纹决定机型/版本/构建号，安全补丁决定证词里的补丁级别。
+/// 其余字段（BRAND/PRODUCT/DEVICE/RELEASE/ID/TYPE/TAGS、MANUFACTURER/MODEL、
+/// OS_VERSION/OS_PATCH/VENDOR_PATCH/BOOT_PATCH）全部由这两项推导。
+pub const ALLOWED: &[&str] = &["FINGERPRINT", "SECURITY_PATCH"];
 
-/// identity 命令展示的键（与 v4 的 13 个键一致，顺序固定）。
-pub const SHOWN: &[&str] = &[
-    "FINGERPRINT",
-    "MANUFACTURER",
-    "MODEL",
-    "SECURITY_PATCH",
-    "OS_VERSION",
-    "OS_PATCH",
-    "VENDOR_PATCH",
-    "BOOT_PATCH",
-    "DEVICE_INITIAL_SDK_INT",
-    "PROP_OVERRIDES",
-    "spoofBuild",
-    "spoofProps",
-    "spoofVendingBuild",
-    "spoofVendingSdk",
-    "spoofVendingFinger",
-    "spoofSignature",
-    "SPOOF_SIG_SCOPE",
-    "IDENTITY_REFRESH_URL",
-    "IDENTITY_REFRESH_DAYS",
-    "IDENTITY_SCOPE",
-];
+/// identity 命令展示的键，与 ALLOWED 保持一致。
+pub const SHOWN: &[&str] = ALLOWED;
 
 pub fn fields(paths: &Paths) -> Vec<(String, String)> {
     let map = state::read_kv(&paths.file("identity"));
@@ -73,53 +34,67 @@ pub fn get(paths: &Paths, key: &str) -> Option<String> {
         .filter(|s| !s.is_empty())
 }
 
-/// 身份层作用域：play（默认，只服务 Play 的 DroidGuard 与商店）/ targets（拦截名单）/ all。
-pub fn scope(paths: &Paths) -> String {
-    match get(paths, "IDENTITY_SCOPE").as_deref() {
-        Some("all") => "all".into(),
-        Some("targets") => "targets".into(),
-        _ => "play".into(),
+/// 由指纹推导厂商名：brand 首字母大写（google → Google）。
+fn manufacturer_of(brand: &str) -> String {
+    let mut chars = brand.chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
+        None => String::new(),
     }
 }
 
-/// 设置身份层作用域：只改 `IDENTITY_SCOPE` 这一行，其余键原样保留。
-pub fn set_scope(paths: &Paths, value: &str) -> Result<String> {
-    let value = match value {
-        "play" | "targets" | "all" => value,
-        other => {
-            return Err(Error::Usage(format!(
-                "IDENTITY_SCOPE 只能是 play|targets|all，收到 {other}"
-            )))
-        }
-    };
-    let path = paths.file("identity");
-    let mut lines: Vec<String> = state::read_text(&path)
-        .unwrap_or_default()
-        .lines()
-        .filter(|l| !l.starts_with("IDENTITY_SCOPE="))
-        .map(|l| l.to_string())
-        .collect();
-    lines.push(format!("IDENTITY_SCOPE={value}"));
-    let body: String = lines.iter().map(|l| format!("{l}\n")).collect();
-    state::write_atomic(&path, body.as_bytes(), "root:root", 0o600, None)
-        .map_err(|e| Error::io("写 identity.prop", e))?;
-    Ok(value.to_string())
+/// 由指纹推导机型名：product 段去掉 `_beta`/`_user` 之类的构建后缀。
+fn model_of(product: &str) -> String {
+    let base = product.split('_').next().unwrap_or(product);
+    if base.is_empty() {
+        product.to_string()
+    } else {
+        base.to_string()
+    }
 }
 
-pub fn run(paths: &Paths) -> Result<J> {    let pairs = fields(paths);
+/// identity.prop 里由代码补全的键：用户只填指纹与补丁，厂商/机型/各级补丁/首次 API
+/// 从随包目录（`webroot/identities.json`）里同一条目补齐。这些键必须真的写进文件：
+/// 真机上缺 `DEVICE_INITIAL_SDK_INT` 会让 Play 完整性掉到只剩 BASIC。
+const MATERIALIZED: &[&str] = &[
+    "MANUFACTURER",
+    "MODEL",
+    "OS_VERSION",
+    "OS_PATCH",
+    "VENDOR_PATCH",
+    "BOOT_PATCH",
+    "DEVICE_INITIAL_SDK_INT",
+    "spoofBuild",
+    "spoofProps",
+    "spoofVendingBuild",
+];
+
+/// 随包指纹目录里与 `fp` 完全相同的那一条。
+fn catalog_entry(paths: &Paths, fp: &str) -> Option<std::collections::BTreeMap<String, String>> {
+    let text = fs::read_to_string(paths.moddir.join("webroot/identities.json")).ok()?;
+    crate::fingerprints::parse_entries(&text)
+        .into_iter()
+        .find(|e| e.get("FINGERPRINT").map(|v| v.trim()) == Some(fp))
+}
+
+pub fn run(paths: &Paths) -> Result<J> {
+    let pairs = fields(paths);
     let map: std::collections::BTreeMap<&str, &str> =
         pairs.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
     let fp = map.get("FINGERPRINT").copied().unwrap_or("");
     let (brand, product, device) = fingerprint_parts(fp);
+    let manufacturer = manufacturer_of(&brand);
+    let model = model_of(&product);
+    let (osv, _, _, _) = effective_patch(&state::read_kv(&paths.file("identity")));
     let mut d = J::obj();
     d.str("fingerprint", fp)
-        .str("brand", &map.get("BRAND").copied().unwrap_or(&brand).to_string())
-        .str("product", map.get("PRODUCT").copied().unwrap_or(&product))
-        .str("device", map.get("DEVICE").copied().unwrap_or(&device))
-        .str("manufacturer", map.get("MANUFACTURER").copied().unwrap_or(""))
-        .str("model", map.get("MODEL").copied().unwrap_or(""))
+        .str("brand", &brand)
+        .str("product", &product)
+        .str("device", &device)
+        .str("manufacturer", &manufacturer)
+        .str("model", &model)
         .str("security_patch", map.get("SECURITY_PATCH").copied().unwrap_or(""))
-        .str("os_version", map.get("OS_VERSION").copied().unwrap_or(""));
+        .str("os_version", &osv);
     d.arr_with("fields", |arr| {
         for (k, v) in &pairs {
             let mut o = J::obj();
@@ -191,77 +166,78 @@ pub fn save(paths: &Paths, raw_b64: &str) -> Result<J> {
     if submitted.is_empty() {
         return Err(Error::Usage("empty payload".into()));
     }
-    if let Some((_, s)) = submitted.iter().find(|(k, _)| k == "IDENTITY_SCOPE") {
-        if !matches!(s.as_str(), "play" | "targets" | "all") {
-            return Err(Error::Usage(
-                "IDENTITY_SCOPE 只能是 play / targets / all".into(),
-            ));
-        }
-    }
-    if let Some((_, s)) = submitted.iter().find(|(k, _)| k == "SPOOF_SIG_SCOPE") {
-        if !matches!(s.as_str(), "play" | "all") {
-            return Err(Error::Usage(
-                "SPOOF_SIG_SCOPE 只能是 play / all".into(),
-            ));
-        }
-    }
-    if let Some((_, s)) = submitted.iter().find(|(k, _)| k == "IDENTITY_REFRESH_URL") {
-        let s = s.trim();
-        if !s.is_empty() && !s.starts_with("https://") && !s.starts_with("http://") {
-            return Err(Error::Usage(
-                "IDENTITY_REFRESH_URL 必须是 http(s) 链接（留空表示不自动更新）".into(),
-            ));
-        }
-    }
-    if let Some((_, s)) = submitted.iter().find(|(k, _)| k == "IDENTITY_REFRESH_DAYS") {
-        let s = s.trim();
-        if !s.is_empty() {
-            let n: i64 = s
-                .parse()
-                .map_err(|_| Error::Usage("IDENTITY_REFRESH_DAYS 需要整数".into()))?;
-            if !(0..=365).contains(&n) {
-                return Err(Error::Usage("IDENTITY_REFRESH_DAYS 只能是 0–365，0 = 只在手动调用时刷新".into()));
-            }
-        }
-    }
-    // 没提交的键沿用旧文件（spoofBuild 之类的开关）——所以只改一个开关也允许，
-    // 只要旧文件里已经有 FINGERPRINT。
     let old = state::read_kv(&paths.file("identity"));
     let fp = submitted
         .iter()
         .find(|(k, _)| k == "FINGERPRINT")
-        .map(|(_, v)| v.as_str())
-        .unwrap_or("");
-    let fp = if fp.is_empty() {
-        old.get("FINGERPRINT").map(String::as_str).unwrap_or("")
-    } else {
-        fp
-    };
+        .map(|(_, v)| v.clone())
+        .unwrap_or_else(|| old.get("FINGERPRINT").cloned().unwrap_or_default());
     if fp.is_empty() {
         return Err(Error::Usage("FINGERPRINT 不能为空".into()));
     }
-    let _ = fp;
-    let seen: Vec<&str> = submitted.iter().map(|(k, _)| k.as_str()).collect();
-    let mut merged: Vec<(String, String)> = old
+    // 界面只提交 FINGERPRINT 与 SECURITY_PATCH；其余键由目录条目补全后一起落盘，
+    // 这样 native 侧不用再推导，也不会因为缺字段而在真机上掉完整性。
+    let mut fields: std::collections::BTreeMap<String, String> = std::collections::BTreeMap::new();
+    if let Some(entry) = catalog_entry(paths, &fp) {
+        for k in MATERIALIZED {
+            if let Some(v) = entry.get(*k) {
+                let v = v.trim();
+                if !v.is_empty() {
+                    fields.insert((*k).to_string(), v.to_string());
+                }
+            }
+        }
+    }
+    let sp = submitted
         .iter()
-        .filter(|(k, _)| !seen.contains(&k.as_str()))
-        .map(|(k, v)| (k.clone(), v.clone()))
-        .collect();
-    merged.extend(submitted.iter().cloned());
-    let body: String = merged
-        .iter()
-        .map(|(k, v)| format!("{k}={v}\n"))
-        .collect();
+        .find(|(k, _)| k == "SECURITY_PATCH")
+        .map(|(_, v)| v.clone())
+        .or_else(|| old.get("SECURITY_PATCH").cloned())
+        .unwrap_or_default();
+    for (k, v) in &submitted {
+        fields.insert(k.clone(), v.clone());
+    }
+    if !sp.is_empty() {
+        fields.insert("SECURITY_PATCH".to_string(), sp.clone());
+    }
+    if !fields.contains_key("MANUFACTURER") {
+        let (brand, _, _) = fingerprint_parts(&fp);
+        let m = manufacturer_of(&brand);
+        if !m.is_empty() {
+            fields.insert("MANUFACTURER".to_string(), m);
+        }
+    }
+    if !fields.contains_key("MODEL") {
+        let (_, product, _) = fingerprint_parts(&fp);
+        let m = model_of(&product);
+        if !m.is_empty() {
+            fields.insert("MODEL".to_string(), m);
+        }
+    }
+    let (osv, osp, vp, bp) = effective_patch(&fields);
+    for (k, v) in [
+        ("OS_VERSION", osv),
+        ("OS_PATCH", osp),
+        ("VENDOR_PATCH", vp),
+        ("BOOT_PATCH", bp),
+    ] {
+        fields.entry(k.to_string()).or_insert(v);
+    }
+    for k in ["spoofBuild", "spoofProps", "spoofVendingBuild"] {
+        fields.insert(k.to_string(), "true".to_string());
+    }
+    let mut body = format!("FINGERPRINT={fp}\nSECURITY_PATCH={sp}\n");
+    fields.remove("FINGERPRINT");
+    fields.remove("SECURITY_PATCH");
+    for (k, v) in &fields {
+        body.push_str(&format!("{k}={v}\n"));
+    }
     let path = paths.file("identity");
     if path.exists() {
         let _ = fs::copy(&path, path.with_extension("prop.bak"));
     }
     state::write_atomic(&path, body.as_bytes(), "root:root", 0o600, None)
         .map_err(|e| Error::io("写 identity.prop", e))?;
-    // spoofProps 与 props_off 是同一件事的两处记录，保存时对齐，免得两个开关打架。
-    if let Some((_, v)) = merged.iter().find(|(k, _)| k == "spoofProps") {
-        sync_props_flag(paths, v == "true");
-    }
     write_hal_info(paths)?;
     // 身份换了，ro.build.flavor 这类期望值跟着变，属性缓存必须作废。
     crate::props::invalidate(paths);
@@ -269,78 +245,19 @@ pub fn save(paths: &Paths, raw_b64: &str) -> Result<J> {
 
     let mut d = J::obj();
     d.boolean("saved", true)
-        .uint("fields", merged.len() as u64)
+        .uint("fields", fields.len() as u64 + 2)
         .str("restarted", &restarted.join(" "));
     Ok(d)
 }
 
-/// 只改一个开关：不重启 GMS、不重算证词，只把 identity.prop 里那一行换掉。
-///
-/// `props-on/off` 用它把 `spoofProps` 与开关文件 `props_off` 对齐——同一件事只留一个语义，
-/// 用户在「设置」里关掉属性伪装，身份层不会还在偷偷改写进程属性。
-pub fn set_flag_quiet(paths: &Paths, key: &str, value: &str) -> Result<()> {
-    if !ALLOWED.contains(&key) {
-        return Err(Error::Usage(format!("unknown identity field: {key}")));
-    }
-    let path = paths.file("identity");
-    let old = state::read_kv(&path);
-    if old.is_empty() {
-        // 还没有身份文件：等 identity-save 时一起写，这里不凭空造一份只有开关的文件。
-        return Ok(());
-    }
-    let mut merged: Vec<(String, String)> = old
-        .iter()
-        .map(|(k, v)| (k.clone(), v.clone()))
-        .collect();
-    match merged.iter_mut().find(|(k, _)| k == key) {
-        Some(slot) => slot.1 = value.to_string(),
-        None => merged.push((key.to_string(), value.to_string())),
-    }
-    let body: String = merged
-        .iter()
-        .map(|(k, v)| format!("{k}={v}\n"))
-        .collect();
-    state::write_atomic(&path, body.as_bytes(), "root:root", 0o600, None)
-        .map_err(|e| Error::io("写 identity.prop", e))?;
-    crate::props::invalidate(paths);
-    Ok(())
-}
-
-/// `props_off` 开关文件与 `spoofProps` 保持一致（写一个，另一个跟着走）。
-fn sync_props_flag(paths: &Paths, on: bool) {
-    let flag = paths.file("props_off");
-    if on {
-        let _ = fs::remove_file(&flag);
-    } else if !flag.exists() {
-        let _ = state::write_atomic(&flag, b"1\n", "root:root", 0o600, None);
-    }
-}
-
-/// `.kl-hal-info`：证词版本与补丁级别。os_version 缺省 170000（Android 17）。
-/// 返回 `(os_version, os_patch, vendor_patch, boot_patch)` 的字符串形式。
+/// `.kl-hal-info`：证词版本与补丁级别。os_version 固定 170000（Android 17），
+/// 三个补丁级别全部由 SECURITY_PATCH 推导：os_patch 取前 6 位，vendor/boot 取前 8 位。
 pub fn effective_patch(id: &std::collections::BTreeMap<String, String>) -> (String, String, String, String) {
     let sp = id.get("SECURITY_PATCH").cloned().unwrap_or_default();
-    let osv = id
-        .get("OS_VERSION")
-        .cloned()
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| "170000".into());
-    let osp = id
-        .get("OS_PATCH")
-        .cloned()
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| sp.chars().filter(|c| *c != '-').take(6).collect());
-    let vp = id
-        .get("VENDOR_PATCH")
-        .cloned()
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| sp.chars().filter(|c| *c != '-').take(8).collect());
-    let bp = id
-        .get("BOOT_PATCH")
-        .cloned()
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| vp.clone());
-    (osv, osp, vp, bp)
+    let digits: String = sp.chars().filter(|c| *c != '-').collect();
+    let osp: String = digits.chars().take(6).collect();
+    let vp: String = digits.chars().take(8).collect();
+    ("170000".to_string(), osp, vp.clone(), vp)
 }
 
 pub fn write_hal_info(paths: &Paths) -> Result<()> {
@@ -366,15 +283,12 @@ pub fn write_hal_info(paths: &Paths) -> Result<()> {
     write_uid_patch(paths)
 }
 
-/// `.kl-uid-patch`：按调用者 uid 的补丁级别。第一行 `default` 是全局值，其余行来自
-/// `profiles/<包名>.prop` 里显式写过的补丁键（没写的键沿用全局值）。hook 跑在 keystore2
-/// 里读不到 `/data/adb`，所以和 keybox 绑定表一样由 core 摊平成 uid 行。
+/// `.kl-uid-patch`：全局补丁级别。第一行 `default` 是全机型/全应用统一值；
+/// hook 跑在 keystore2 里读不到 `/data/adb`，所以和 keybox 绑定表一样由 core 摊平。
 pub fn write_uid_patch(paths: &Paths) -> Result<()> {
     let id = state::read_kv(&paths.file("identity"));
-    let defaults = effective_patch(&id);
-    let profiles = crate::profiles::list(paths);
-    let index = crate::targets::installed_pairs().unwrap_or_default();
-    let body = uid_patch_body(&defaults, &profiles, &index);
+    let (osv, osp, vp, bp) = effective_patch(&id);
+    let body = format!("# uid os_version os_patch vendor_patch boot_patch\ndefault {osv} {osp} {vp} {bp}\n");
     let path = paths.file("uid_patch");
     if state::read_text(&path).map(|t| t == body).unwrap_or(false) {
         return Ok(());
@@ -389,73 +303,13 @@ pub fn write_uid_patch(paths: &Paths) -> Result<()> {
     .map_err(|e| Error::io("写 .kl-uid-patch", e))
 }
 
-fn uid_patch_body(
-    defaults: &(String, String, String, String),
-    profiles: &[(String, Vec<(String, String)>)],
-    index: &[(String, i32)],
-) -> String {
-    let (osv, osp, vp, bp) = defaults;
-    let mut out = String::from("# uid os_version os_patch vendor_patch boot_patch\n");
-    out.push_str(&format!("default {osv} {osp} {vp} {bp}\n"));
-    let mut rows: std::collections::BTreeMap<i32, (String, String, String, String)> =
-        std::collections::BTreeMap::new();
-    for (pkg, pairs) in profiles {
-        let Some(uid) = index.iter().find(|(p, _)| p == pkg).map(|(_, u)| *u) else {
-            continue;
-        };
-        let mut row = (osv.clone(), osp.clone(), vp.clone(), bp.clone());
-        let mut seen = false;
-        for (k, v) in pairs {
-            if v.is_empty() {
-                continue;
-            }
-            let slot = match k.as_str() {
-                "OS_VERSION" => Some(&mut row.0),
-                "OS_PATCH" => Some(&mut row.1),
-                "VENDOR_PATCH" => Some(&mut row.2),
-                "BOOT_PATCH" => Some(&mut row.3),
-                _ => None,
-            };
-            if let Some(slot) = slot {
-                *slot = v.clone();
-                seen = true;
-            }
-        }
-        // 只写了 SECURITY_PATCH 的 profile 也要生效：按全局同一套规则推导三个补丁级别。
-        if !seen {
-            if let Some(sp) = pairs.iter().find(|(k, _)| k == "SECURITY_PATCH").map(|(_, v)| v) {
-                row.1 = sp.chars().filter(|c| *c != '-').take(6).collect();
-                row.2 = sp.chars().filter(|c| *c != '-').take(8).collect();
-                row.3 = row.2.clone();
-                seen = true;
-            }
-        }
-        if seen {
-            rows.insert(uid, row);
-        }
-    }
-    for (uid, (o, sp, v, b)) in rows {
-        out.push_str(&format!("{uid} {o} {sp} {v} {b}\n"));
-    }
-    out
-}
-
 /// `.kl-attest-ids`：证词里的设备标识行。空值不写（TA 对缺省字段回显请求值）。
 fn write_attest_ids(paths: &Paths) -> Result<()> {
     let id = state::read_kv(&paths.file("identity"));
     let fp = id.get("FINGERPRINT").cloned().unwrap_or_default();
-    let (mut brand, mut product, mut device) = fingerprint_parts(&fp);
-    for (key, slot) in [
-        ("BRAND", &mut brand),
-        ("PRODUCT", &mut product),
-        ("DEVICE", &mut device),
-    ] {
-        if let Some(v) = id.get(key).filter(|s| !s.is_empty()) {
-            *slot = v.clone();
-        }
-    }
-    let mfr = id.get("MANUFACTURER").cloned().unwrap_or_default();
-    let model = id.get("MODEL").cloned().unwrap_or_default();
+    let (brand, product, device) = fingerprint_parts(&fp);
+    let mfr = manufacturer_of(&brand);
+    let model = model_of(&product);
     let bc = read_bootconfig();
     let serial = bc
         .get("androidboot.serialno")
@@ -596,14 +450,9 @@ mod tests {
         assert!(!ALLOWED.contains(&"SERIAL"));
     }
 
-    /// WebUI 只认 `identity` 命令的 fields；两个新键得同时出现在 ALLOWED 与 SHOWN 里，
-    /// 否则界面能写进去却读不回来（或反过来写就被拒）。
+    /// SHOWN 里的键必须可写，否则界面能读不能写。
     #[test]
-    fn sig_spoof_keys_are_writable_and_shown() {
-        for k in ["spoofSignature", "SPOOF_SIG_SCOPE"] {
-            assert!(ALLOWED.contains(&k), "{k} 不在 ALLOWED");
-            assert!(SHOWN.contains(&k), "{k} 不在 SHOWN");
-        }
+    fn shown_keys_are_writable() {
         for k in SHOWN {
             assert!(ALLOWED.contains(&k), "SHOWN 里的 {k} 不可写");
         }
@@ -616,46 +465,16 @@ mod tests {
             .collect()
     }
 
-    /// 按应用补丁表：只覆盖 profile 里真的写过的键，其余沿用全局；没装的包不出现。
+    /// 三个补丁级别只由 SECURITY_PATCH 推导，不再单独存。
     #[test]
-    fn uid_patch_rows_override_only_what_profile_sets() {
-        let defaults = (
-            "170000".to_string(),
-            "202611".to_string(),
-            "20261101".to_string(),
-            "20261101".to_string(),
+    fn effective_patch_derives_from_security_patch() {
+        let (osv, osp, vp, bp) = effective_patch(&kv(&[("SECURITY_PATCH", "2026-11-05")]));
+        assert_eq!(
+            (osv.as_str(), osp.as_str(), vp.as_str(), bp.as_str()),
+            ("170000", "202611", "20261105", "20261105")
         );
-        let profiles = vec![
-            (
-                "com.a".to_string(),
-                vec![("SECURITY_PATCH".to_string(), "2025-10-05".to_string())],
-            ),
-            (
-                "com.b".to_string(),
-                vec![("OS_PATCH".to_string(), "202501".to_string())],
-            ),
-            (
-                "com.missing".to_string(),
-                vec![("OS_PATCH".to_string(), "202401".to_string())],
-            ),
-        ];
-        let index = vec![("com.a".to_string(), 10001i32), ("com.b".to_string(), 10002)];
-        let body = uid_patch_body(&defaults, &profiles, &index);
-        let lines: Vec<&str> = body.lines().filter(|l| !l.starts_with('#')).collect();
-        assert_eq!(lines[0], "default 170000 202611 20261101 20261101");
-        assert_eq!(lines[1], "10001 170000 202510 20251005 20251005");
-        assert_eq!(lines[2], "10002 170000 202501 20261101 20261101");
-        assert!(!body.contains("202401"), "未安装的包不该出现在表里");
-    }
-
-    #[test]
-    fn uid_patch_without_profiles_is_only_the_default_line() {
-        let defaults = effective_patch(&kv(&[("SECURITY_PATCH", "2026-11-05")]));
-        assert_eq!(defaults.1, "202611");
-        assert_eq!(defaults.2, "20261105");
-        let body = uid_patch_body(&defaults, &[], &[]);
-        assert_eq!(body.lines().filter(|l| !l.starts_with('#')).count(), 1);
-        assert!(body.contains("default 170000 202611 20261105 20261105"));
+        let (_, osp, vp, _) = effective_patch(&kv(&[("SECURITY_PATCH", "")]));
+        assert!(osp.is_empty() && vp.is_empty(), "空补丁不该推导出假日期");
     }
 
     fn temp_paths(tag: &str) -> Paths {
@@ -667,38 +486,37 @@ mod tests {
         }
     }
 
-    /// props-on/off 与 spoofProps 必须同步：只有一处改、另一处还留着旧值的话，
-    /// 用户会看到「关了属性伪装但 GMS 里还在伪装」。
+    /// 保存时只认用户提交的两项，其余键从随包目录的同一条目补全后落盘。
     #[test]
-    fn props_flag_and_spoof_props_stay_in_sync() {
-        let p = temp_paths("props-sync");
+    fn save_materializes_catalog_entry() {
+        let p = temp_paths("catalog");
         state::ensure_dir_private(&p.home).unwrap();
-        // 还没有 identity.prop：set_flag_quiet 不该凭空造文件。
-        set_flag_quiet(&p, "spoofProps", "false").unwrap();
-        assert!(!std::path::Path::new(&p.file("identity")).exists());
-
-        let b64 = crate::b64::encode(b"FINGERPRINT=google/frankel_beta/frankel:17/BP1A/1:user/release-keys\nspoofProps=true\n");
+        state::write_atomic(
+            &p.file("identity"),
+            b"FINGERPRINT=google/frankel_beta/frankel:17/BP1A/1:user/release-keys\nSECURITY_PATCH=2026-10-05\nOS_PATCH=202610\nspoofBuild=true\n",
+            "root:root",
+            0o600,
+            None,
+        )
+        .unwrap();
+        let webroot = p.moddir.join("webroot");
+        std::fs::create_dir_all(&webroot).unwrap();
+        let catalog = r#"{"entries":[{"FINGERPRINT":"google/frankel_beta/frankel:17/BP1A/1:user/release-keys","MANUFACTURER":"Google","MODEL":"Pixel 10","OS_VERSION":"170000","OS_PATCH":"202611","VENDOR_PATCH":"20261105","BOOT_PATCH":"20261105","DEVICE_INITIAL_SDK_INT":36}]}"#;
+        std::fs::write(webroot.join("identities.json"), catalog).unwrap();
+        let b64 = crate::b64::encode(b"SECURITY_PATCH=2026-11-05\n");
         save(&p, &b64).unwrap();
-        assert!(state::read_kv(&p.file("identity"))
-            .get("spoofProps")
-            .is_some_and(|v| v == "true"));
-
-        // 从「设置」里关掉属性伪装：两个地方都得变成 off。
-        crate::props::set_masking(&p, false).unwrap();
-        assert!(std::path::Path::new(&p.file("props_off")).exists());
+        let saved = state::read_kv(&p.file("identity"));
+        assert_eq!(saved.get("SECURITY_PATCH").map(String::as_str), Some("2026-11-05"));
+        assert_eq!(saved.get("MODEL").map(String::as_str), Some("Pixel 10"));
         assert_eq!(
-            state::read_kv(&p.file("identity")).get("spoofProps").map(String::as_str),
-            Some("false")
+            saved.get("DEVICE_INITIAL_SDK_INT").map(String::as_str),
+            Some("36"),
+            "首次 API 必须从目录带进文件，缺了真机只拿 BASIC"
         );
-
-        // 打开同理。
-        crate::props::set_masking(&p, true).unwrap();
-        assert!(!std::path::Path::new(&p.file("props_off")).exists());
-        assert_eq!(
-            state::read_kv(&p.file("identity")).get("spoofProps").map(String::as_str),
-            Some("true")
-        );
-
+        assert_eq!(saved.get("OS_PATCH").map(String::as_str), Some("202611"));
+        assert_eq!(saved.get("spoofBuild").map(String::as_str), Some("true"));
+        let patch = state::read_text(&p.file("uid_patch")).unwrap();
+        assert!(patch.contains("default 170000 202611 20261105 20261105"));
         let _ = std::fs::remove_dir_all(p.home.parent().unwrap_or(std::path::Path::new("/tmp")));
     }
 }

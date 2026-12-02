@@ -79,18 +79,7 @@ const IDENTITY = {
   manufacturer: 'Google', model: 'Pixel 10', security_patch: '2026-11-05', os_version: '170000',
   fields: [
     { key: 'FINGERPRINT', value: 'google/frankel_beta/frankel:CANARY/ZP11.261016.008/16754936:user/release-keys' },
-    { key: 'MANUFACTURER', value: 'Google' },
-    { key: 'MODEL', value: 'Pixel 10' },
     { key: 'SECURITY_PATCH', value: '2026-11-05' },
-    { key: 'OS_VERSION', value: '170000' },
-    { key: 'OS_PATCH', value: '202611' },
-    { key: 'VENDOR_PATCH', value: '20261105' },
-    { key: 'BOOT_PATCH', value: '20261105' },
-    { key: 'DEVICE_INITIAL_SDK_INT', value: '36' },
-    { key: 'PROP_OVERRIDES', value: '' },
-    { key: 'spoofBuild', value: 'true' },
-    { key: 'spoofProps', value: 'true' },
-    { key: 'spoofVendingBuild', value: 'true' },
   ],
 };
 
@@ -118,20 +107,6 @@ const KEYBOX_VERIFY = {
 };
 
 
-const PROPS = {
-  masking: true, count: 17,
-  rows: [
-    { name: 'ro.boot.vbmeta.digest', current: '288de4e9…01c9', want: '288de4e9…01c9', status: 'ok' },
-    { name: 'ro.boot.vbmeta.device_state', current: 'locked', want: 'locked', status: 'ok' },
-    { name: 'ro.boot.verifiedbootstate', current: 'green', want: 'green', status: 'ok' },
-    { name: 'ro.debuggable', current: '0', want: '0', status: 'ok' },
-    { name: 'ro.build.type', current: 'user', want: 'user', status: 'ok' },
-    { name: 'ro.build.tags', current: 'release-keys', want: 'release-keys', status: 'ok' },
-  ],
-};
-
-
-
 const LOG = {
   file: '/data/adb/keylens/keylens.log',
   lines: [
@@ -151,8 +126,8 @@ const LOG = {
 const CONTRACT = {
   api: 5, binary: 'keylens-core', version: '5.0.0',
   commands: [
-    'contract', 'status', 'targets', 'apps', 'restore-apps', 'remove-apps',
-    'identity', 'identity-save', 'identity-scope', 'identity-refresh', 'props',
+    'contract', 'status', 'targets', 'apps', 'restore-apps', 'remove-apps', 'deny-apps',
+    'identity', 'identity-save', 'identity-refresh',
     'keybox-pool', 'keybox-save', 'keybox-use', 'keybox-next', 'keybox-delete',
     'keybox-bind', 'keybox-bind-list', 'keybox-prune', 'keybox-verify',
     'keybox-fetch', 'keybox-sources', 'keybox-revoke-check', 'keys',
@@ -162,9 +137,9 @@ const CONTRACT = {
 
 const WRITES = {
   'autosync': { autosync: 'on' },
-  'props': { props_masking: 'on' },
   'restore-apps': { restored: 1 },
   'remove-apps': { removed: 1 },
+  'deny-apps': { count: 1, deny: ['com.tencent.tmgp.pubgmhd'] },
 };
 
 const MAP = {
@@ -176,7 +151,6 @@ const MAP = {
   targets: TARGETS,
   apps: APPS,
   identity: IDENTITY,
-  props: PROPS,
   'keybox-pool': KEYBOX_POOL,
   'keybox-verify': KEYBOX_VERIFY,
   log: LOG,

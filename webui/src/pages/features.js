@@ -21,8 +21,8 @@ const ENTRIES = [
   },
   {
     go: 'identity',
-    label: '身份伪装',
-    desc: '选择指纹或编辑机型信息',
+    label: '设备身份',
+    desc: '指纹与安全补丁，其余自动推导',
     icon: 'identity',
   },
 ];

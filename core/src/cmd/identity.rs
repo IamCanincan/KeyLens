@@ -11,7 +11,6 @@ pub fn run(name: &str, args: &Args, paths: &Paths) -> Result<J> {
     match name {
         "identity" => identity::run(paths),
         "identity-save" => save(args, paths),
-        "identity-scope" => scope(args, paths),
         "identity-refresh" => fingerprints::run(
             paths,
             args.get("url"),
@@ -46,14 +45,4 @@ fn save(args: &Args, paths: &Paths) -> Result<J> {
     }
     let b64 = crate::b64::encode(lines.as_bytes());
     identity::save(paths, &b64)
-}
-
-/// `identity-scope scope=play|targets|all`：只改身份层作用域这一行。
-fn scope(args: &Args, paths: &Paths) -> Result<J> {
-    let value = args.req("scope")?;
-    let saved = identity::set_scope(paths, &value)?;
-    let mut d = J::obj();
-    d.str("scope", &saved)
-        .str("note", "新启动的应用立即按新作用域走；身份层代码本身要重启才换");
-    Ok(d)
 }
