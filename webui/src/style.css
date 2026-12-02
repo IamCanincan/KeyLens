@@ -1461,7 +1461,8 @@ textarea.kl-input {
   /* 相邻板块之间只有 2px 缝：中间块用小圆角，首末块的外角由下面两条规则放大到 28。 */
   border-radius: var(--kl-panel-inner-radius);
   background: var(--md-sys-color-surface-container-high);
-  border: 1px solid var(--kl-hairline);
+  /* 默认描边透明：和平铺的分组板块看起来一致；选中/排除时再上色。 */
+  border: 1px solid transparent;
   min-width: 0;
   text-align: left;
   color: inherit;
@@ -1516,6 +1517,14 @@ button.kl-kb-row {
   font-size: 12px;
   color: var(--md-sys-color-on-surface-variant);
   overflow-wrap: anywhere;
+}
+
+/* 应用名下面可能同时挂「已选」「系统」「排除」几个药丸，别让它们贴成一串。 */
+.kl-pkg-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 2px;
 }
 
 .kl-pkg-on,
