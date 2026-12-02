@@ -168,16 +168,26 @@ async function rawExec(full, timeout) {
   throw Object.assign(new Error('管理器通道不可用（' + errors.join('；') + '）'), { code: 'E_EXEC' });
 }
 
+/* 参数值是直接拼进 shell 命令行的：带空格、括号、引号、`$`、`*` 的值必须整段
+ * 加单引号，否则 sh 会把它拆成多个词或当成语法（下载重名得到的「key (8).xml」
+ * 就会让 `name=key (8)` 直接报 syntax error）。纯 ASCII/中文的安全值不动。 */
+const SAFE_VALUE = /^[A-Za-z0-9_@%+=:,.\/\-\u4e00-\u9fa5]+$/;
+function shellValue(v) {
+  const s = String(v);
+  if (s && SAFE_VALUE.test(s)) return s;
+  return "'" + s.replace(/'/g, "'\\''") + "'";
+}
+
 function argLine(args) {
   const parts = [];
   for (const [k, v] of Object.entries(args || {})) {
     if (k === '_') continue;
     if (v === undefined || v === null || v === false) continue;
-    parts.push(v === true ? k : k + '=' + String(v));
+    parts.push(v === true ? k : k + '=' + shellValue(v));
   }
   /* `_` 里的值是位置参数（v4 的老习惯：restore-apps 逗号分隔包名）。 */
   const pos = args && Array.isArray(args._) ? args._.filter((x) => x !== undefined && x !== null && x !== '').map(String) : [];
-  if (pos.length) parts.push(pos.join(','));
+  if (pos.length) parts.push(shellValue(pos.join(',')));
   return parts.length ? ' ' + parts.join(' ') : '';
 }
 

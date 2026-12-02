@@ -174,6 +174,18 @@ await tick(20);
     importBtn.click();
     const ok = await until(() => bodyText().includes('从文件选择') && bodyText().includes('keybox XML'), 2000);
     check('evidence · 导入弹层有从文件选择', ok, bodyText().slice(-40));
+    /* 下载重名会变成「key (8).xml」：括号和空格不能把命令行拆开。 */
+    const scrim = globalThis.document.getElementById('kl-scrim');
+    const inputs = scrim ? scrim.querySelectorAll('.kl-input') : [];
+    if (inputs.length >= 2) {
+      inputs[0].value = 'key (8)';
+      inputs[1].value = '<Keybox DeviceID="x"></Keybox>';
+      const go = [...scrim.querySelectorAll('button')].find((b) => b.textContent.trim() === '导入');
+      if (go) go.click();
+      await tick(30);
+      const line = EXEC_LOG.filter((l) => l.includes('keybox-save')).pop() || '';
+      check('evidence · 文件名带空格括号时整段加引号', line.includes("name='key (8)'"), line.slice(-70));
+    }
     const closeBtn = globalThis.document.getElementById('kl-scrim')
       && globalThis.document.getElementById('kl-scrim').querySelector('.kl-sheet-head .kl-icon-btn');
     if (closeBtn) closeBtn.click();
