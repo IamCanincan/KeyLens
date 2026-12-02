@@ -5,7 +5,7 @@
 import { load, write, b64 } from '../api.js';
 import {
   el, card, section, row, chip, badge, btn, icon, iconBtn, toast, field, sheet, closeDialog,
-  fmtDays, fmtTime, fmtBytes, empty, pageHead, disclosure,
+  fmtDays, fmtTime, fmtBytes, empty, disclosure,
 } from '../ui.js';
 
 const STATUS_TEXT = { active: '生效中', valid: '可用', soon: '快到期', expired: '已过期' };
@@ -60,7 +60,7 @@ function chainSheet(data) {
   const top = el('div', 'kl-chain-top');
   const ok = !!data.strong_ready;
   top.appendChild(badge(ok ? 'ok' : 'bad'));
-  top.appendChild(el('span', 'kl-chain-title', ok ? '链完整，根是 Google' : '链不合格'));
+  top.appendChild(el('span', 'kl-chain-title', ok ? '本地证书检查通过' : '本地证书检查未通过'));
   wrap.appendChild(top);
 
   const meta = card('kl-card-pad');
@@ -99,7 +99,7 @@ async function verifyKeybox(name) {
   sheet({ title: '证书链', content: chainSheet(r.data) });
 }
 
-function saveSheet(ctx) {
+function importSheet(ctx) {
   const wrap = el('div');
   const name = field({ label: '文件名（可选）', placeholder: 'keybox-<日期>.xml', mono: true });
   const data = field({
@@ -110,49 +110,14 @@ function saveSheet(ctx) {
     placeholder: '<Keybox DeviceID="…">…</Keybox>',
     hint: '内容会写进池里并清点证书；同名同内容不会重复。',
   });
-  wrap.appendChild(name);
-  wrap.appendChild(data);
-  return {
-    content: wrap,
-    actions: [
-      btn('取消', { variant: 'text', onClick: closeDialog }),
-      btn('保存', {
-        variant: 'filled',
-        onClick: async () => {
-          const xml = (data.querySelector('textarea') || {}).value || '';
-          if (!xml.trim()) {
-            toast('先把 keybox 内容贴进来', 'bad');
-            return;
-          }
-          const nm = (name.querySelector('input') || {}).value || '';
-          const args = { data: b64(xml) };
-          if (nm.trim()) args.name = nm.trim();
-          const r = await write('keybox-save', args);
-          if (!r.ok) {
-            toast('保存失败：' + r.error, 'bad');
-            return;
-          }
-          closeDialog();
-          toast(r.data.activated === false
-            ? '已放进池里但没有启用：' + (r.data.warning || '没通过校验')
-            : '已启用 ' + (r.data.file || ''),
-          r.data.activated === false ? 'warn' : 'ok');
-          ctx.refresh();
-        },
-      }),
-    ],
-  };
-}
-
-function importSheet(ctx) {
-  const wrap = el('div');
-  const url = field({
-    label: '链接或设备路径',
+  const source = field({
+    label: '或输入链接 / 设备路径',
     placeholder: 'https://…/keybox.xml 或 /sdcard/Download/keybox.xml',
     mono: true,
-    hint: '模块自己下载到 /data/adb/keylens 再导入；同内容不会重复入池。',
   });
-  wrap.appendChild(url);
+  wrap.appendChild(name);
+  wrap.appendChild(data);
+  wrap.appendChild(source);
   return {
     content: wrap,
     actions: [
@@ -160,19 +125,26 @@ function importSheet(ctx) {
       btn('导入', {
         variant: 'filled',
         onClick: async () => {
-          const v = ((url.querySelector('input') || {}).value || '').trim();
-          if (!v) {
-            toast('先填链接或路径', 'bad');
+          const xml = data.querySelector('textarea').value.trim();
+          const location = source.querySelector('input').value.trim();
+          if (Boolean(xml) === Boolean(location)) {
+            toast('请只填写 XML、链接或设备路径其中一种', 'bad');
             return;
           }
-          const args = /^https?:\/\//.test(v) ? { url: v } : { path: v };
+          const filename = name.querySelector('input').value.trim();
+          const args = xml ? { data: b64(xml) }
+            : /^https?:\/\//.test(location) ? { url: location } : { path: location };
+          if (xml && filename) args.name = filename;
           const r = await write('keybox-save', args);
           if (!r.ok) {
             toast('导入失败：' + r.error, 'bad');
             return;
           }
           closeDialog();
-          toast('已导入 ' + (r.data.file || '') + (r.data.google_root ? '（Google 根）' : '（根不是 Google）'), r.data.google_root ? 'ok' : 'warn');
+          toast(r.data.activated === false
+            ? '已放进池里但没有启用：' + (r.data.warning || '没通过校验')
+            : r.data.activated === true ? '已启用 ' + (r.data.file || '') : '已导入 ' + (r.data.file || ''),
+          r.data.activated === false ? 'warn' : 'ok');
           ctx.refresh();
         },
       }),
@@ -295,7 +267,6 @@ export async function render(ctx) {
   ]);
   if (!pool.data) return card('kl-card-pad', el('p', 'kl-hint', '读不到 keybox 池：' + pool.error));
   const page = el('div', 'kl-page');
-  page.appendChild(pageHead('', '证书链、剩余天数、按应用绑定'));
 
   /* 当前链状态 */
   const st = verify.data;
@@ -304,11 +275,14 @@ export async function render(ctx) {
     const top = el('div', 'kl-hero-top');
     const pill = el('span', 'kl-hero-pill');
     pill.appendChild(icon(st.strong_ready ? 'check' : 'bad'));
-    pill.appendChild(el('span', null, st.strong_ready ? 'STRONG 前提满足' : 'STRONG 前提缺失'));
+    pill.appendChild(el('span', null, st.strong_ready ? '本地证书检查通过' : '本地证书检查未通过'));
     top.appendChild(pill);
     top.appendChild(el('span', 'kl-hero-version', fmtDays(st.days_left)));
     hero.appendChild(top);
-    hero.appendChild(el('h2', 'kl-hero-title', st.strong_ready ? '当前 keybox 的根是 ' + (st.root_cn || 'Google') : '当前 keybox 根不是 Google，或链不连续'));
+    const title = st.strong_ready ? '当前 keybox 的根是 ' + (st.root_cn || 'Google')
+      : !st.linked ? '当前 keybox 证书链不完整'
+        : !st.google_root ? '当前 keybox 的根不是 Google' : '当前 keybox 已过期或有效期无效';
+    hero.appendChild(el('h2', 'kl-hero-title', title));
     const meta = el('div', 'kl-hero-meta');
     meta.appendChild(chip((st.certs || 0) + ' 张证书'));
     meta.appendChild(chip(st.linked ? '链接完整' : '链断开', st.linked ? '' : 'bad'));
@@ -341,9 +315,8 @@ export async function render(ctx) {
   }));
   bindBox.appendChild(bindActs);
 
-  // 首屏只留三件事：拿到新 keybox、换一份、查吊销。其余一年用一次，收进折叠。
   const acts = el('div', 'kl-actions kl-actions-wrap');
-  acts.appendChild(btn('保存新 keybox', { icon: 'save', variant: 'filled', onClick: () => sheet(Object.assign({ title: '保存 keybox' }, saveSheet(ctx))) }));
+  acts.appendChild(btn('导入 keybox', { icon: 'download', variant: 'filled', onClick: () => sheet(Object.assign({ title: '导入 keybox' }, importSheet(ctx))) }));
   acts.appendChild(btn('启用下一份', {
     icon: 'play',
     variant: 'tonal',
@@ -354,7 +327,10 @@ export async function render(ctx) {
       ctx.refresh();
     },
   }));
-  acts.appendChild(btn('吊销检查', {
+  page.appendChild(acts);
+
+  const moreActs = el('div', 'kl-actions kl-actions-wrap');
+  moreActs.appendChild(btn('吊销检查', {
     icon: 'shield',
     variant: 'tonal',
     onClick: async () => {
@@ -362,20 +338,6 @@ export async function render(ctx) {
       if (r.error) toast('检查失败：' + r.error, 'bad');
       else if (!r.data.network) toast('没有网络，稍后再试', 'warn');
       else toast((r.data.revoked || []).length ? '命中吊销：' + r.data.revoked.join(', ') : '没有命中吊销名单（' + (r.data.checked || 0) + ' 张）', (r.data.revoked || []).length ? 'bad' : 'ok');
-    },
-  }));
-  page.appendChild(acts);
-
-  const moreActs = el('div', 'kl-actions kl-actions-wrap');
-  moreActs.appendChild(btn('从链接导入', { icon: 'download', variant: 'text', onClick: () => sheet(Object.assign({ title: '导入 keybox' }, importSheet(ctx))) }));
-  moreActs.appendChild(btn('清理过期', {
-    icon: 'trash',
-    variant: 'text',
-    onClick: async () => {
-      const r = await write('keybox-prune');
-      if (!r.ok) toast('清理失败：' + r.error, 'bad');
-      else toast(r.data.removed ? '已归档 ' + r.data.removed + ' 份过期 keybox' : '没有需要清理的', 'ok');
-      ctx.refresh();
     },
   }));
   moreActs.appendChild(btn('重签旧链', {
@@ -410,9 +372,7 @@ export async function render(ctx) {
       ctx.refresh();
     },
   }));
-  page.appendChild(disclosure('更多 keybox 操作', () => moreActs, { hint: '导入链接、过期清理、重签、自动拉取' }));
-
-  page.appendChild(section('按应用 keybox', bindBox));
+  page.appendChild(disclosure('高级维护', () => [section('按应用 keybox', bindBox), moreActs], { hint: '按应用绑定、吊销检查、旧链维护与自动来源' }));
 
   return page;
 }

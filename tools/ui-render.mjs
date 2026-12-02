@@ -116,13 +116,13 @@ await app.boot();
 await tick(10);
 
 const CASES = [
-  ['home', ['运行中', '目标名单', '证词版本']],
-  ['targets', ['第三方', '自动同步', '个包']],
+  ['home', ['运行中', '模块已加载']],
+  ['targets', ['第三方', '自动同步', '已选', '排除']],
   ['identity', ['指纹', '指纹伪装', '属性伪装']],
-  ['evidence', ['keybox', '启用', '保存新 keybox']],
+  ['evidence', ['keybox', '启用', '导入 keybox']],
   ['features', ['目标名单', 'keybox 与出证', '身份伪装']],
   ['logs', ['boot late']],
-  ['settings', ['主题', '属性伪装', '动态取色', '关于', '命令']],
+  ['settings', ['主题', '动态取色', '关于', '高级设置']],
 ];
 
 for (const [route, needles] of CASES) {
@@ -148,13 +148,71 @@ await tick(20);
   }
 }
 
+/* 身份页：商店进程的两项伪装默认关，开了之后保存要真的写进 payload。 */
+await app.show('identity');
+await tick(20);
+{
+  const sws = [...globalThis.document.querySelectorAll('.kl-switch-control')];
+  const sdk = sws.find((b) => (b.getAttribute('aria-label') || '') === '商店 SDK');
+  const finger = sws.find((b) => (b.getAttribute('aria-label') || '') === '商店指纹（进程）');
+  check('identity · 有商店 SDK 开关', !!sdk);
+  check('identity · 有商店指纹（进程）开关', !!finger);
+  check('identity · 商店两项默认关',
+    !!sdk && sdk.getAttribute('aria-checked') === 'false' && !!finger && finger.getAttribute('aria-checked') === 'false');
+  if (sdk && finger) {
+    sdk.click();
+    finger.click();
+    const before = EXEC_LOG.length;
+    const saveBtn = globalThis.document.getElementById('kl-view').querySelectorAll('button').find((b) => b.textContent.trim() === '保存并生效');
+    check('identity · 有保存按钮', !!saveBtn);
+    if (saveBtn) {
+      saveBtn.click();
+      const ok = await until(() => bodyText().includes('身份已保存'), 2000);
+      const line = EXEC_LOG.slice(before).find((l) => l.startsWith('identity-save')) || '';
+      const b64 = (line.match(/data=(\S+)/) || [])[1] || '';
+      const text = b64 ? Buffer.from(b64, 'base64').toString('utf8') : '';
+      check('identity · 保存带 spoofVendingSdk=true', ok && /spoofVendingSdk=true/.test(text), line.slice(0, 40));
+      check('identity · 保存带 spoofVendingFinger=true', /spoofVendingFinger=true/.test(text));
+    }
+  }
+}
+
+/* 身份页：按应用覆盖。新建 → 保存必须走 profile pkg=… data=<b64>。 */
+await app.show('identity');
+await tick(20);
+{
+  const tags = viewText();
+  check('identity · 有按应用覆盖', tags.includes('按应用覆盖') && tags.includes('com.tencent.mm'));
+  const newBtn = [...globalThis.document.getElementById('kl-view').querySelectorAll('button')].find((b) => b.textContent.trim() === '新建覆盖');
+  check('identity · 有新建覆盖按钮', !!newBtn);
+  if (newBtn) {
+    newBtn.click();
+    const okSheet = await until(() => bodyText().includes('保存覆盖'), 2000);
+    check('identity · 覆盖编辑器打开', okSheet);
+    const saveBtn = [...globalThis.document.querySelectorAll('button')].find((b) => b.textContent.trim() === '保存覆盖');
+    const before = EXEC_LOG.length;
+    if (saveBtn) saveBtn.click();
+    const done = await until(() => bodyText().includes('覆盖已保存'), 2000);
+    const line = EXEC_LOG.slice(before).find((l) => l.startsWith('profile ')) || '';
+    const b64 = (line.match(/data=(\S+)/) || [])[1] || '';
+    const text = b64 ? Buffer.from(b64, 'base64').toString('utf8') : '';
+    check('identity · 覆盖写入 profile pkg=… data=…',
+      done && /pkg=[A-Za-z0-9_.]+/.test(line) && /FINGERPRINT=/.test(text), line.slice(0, 60));
+  }
+}
+
 /* 写命令往返：名单页关掉自动同步 → autosync mode=off → toast */
 await app.show('targets');
 await tick(20);
 {
-  const sw = globalThis.document.getElementById('kl-view').querySelectorAll('.kl-switch-row')[0];
+  const sw = globalThis.document.getElementById('kl-view').querySelector('.kl-switch-control');
   check('targets · 自动同步开关存在', !!sw);
   if (sw) {
+    const row = globalThis.document.getElementById('kl-view').querySelector('.kl-switch-row');
+    const before = EXEC_LOG.length;
+    row.querySelector('.kl-switch-label').click();
+    await tick(20);
+    check('targets · 点文字不切换开关', !EXEC_LOG.slice(before).some((line) => line.startsWith('autosync')));
     sw.click();
     const ok = await until(() => bodyText().includes('已关闭自动同步'), 2000);
     check('targets · 写命令 autosync mode=off 往返', ok, bodyText().slice(0, 40));
@@ -168,13 +226,31 @@ await tick(20);
     sysTab.click();
     await until(() => viewText().includes('com.android.settings'), 2000);
   }
-  const addBtn = globalThis.document.getElementById('kl-view').querySelectorAll('button').find((b) => (b.textContent || '').includes('加入'));
+  const addBtn = globalThis.document.getElementById('kl-view').querySelectorAll('button').find((b) => b.textContent.trim() === '加入');
   check('targets · 有逐包加入按钮', !!addBtn);
   if (addBtn) {
     addBtn.click();
     const ok = await until(() => bodyText().includes('已加入'), 2000);
     const line = EXEC_LOG.filter((l) => l.startsWith('restore-apps')).pop() || '';
     check('targets · restore-apps 用位置参数', ok && /^restore-apps [a-z0-9_.]+$/.test(line), line);
+  }
+
+  /* 第三态「排除」：强制走真 TEE。写入必须是 deny-apps add <pkg>（位置参数）。 */
+  const denyTab = globalThis.document.getElementById('kl-view').querySelectorAll('button').find((b) => (b.textContent || '').startsWith('排除'));
+  check('targets · 有排除 tab', !!denyTab);
+  const denyBtn = globalThis.document.getElementById('kl-view').querySelectorAll('button').find((b) => (b.getAttribute('aria-label') || '').startsWith('排除 com.android.settings'));
+  check('targets · 每行有排除按钮', !!denyBtn);
+  if (denyBtn) {
+    denyBtn.click();
+    const ok = await until(() => bodyText().includes('已排除'), 2000);
+    const line = EXEC_LOG.filter((l) => l.startsWith('deny-apps')).pop() || '';
+    check('targets · deny-apps 用位置参数', ok && /^deny-apps add,[a-z0-9_.]+$/.test(line), line);
+  }
+  if (denyTab) {
+    const tab = globalThis.document.getElementById('kl-view').querySelectorAll('button').find((b) => (b.textContent || '').startsWith('排除'));
+    if (tab) tab.click();
+    const ok = await until(() => viewText().includes('com.tencent.tmgp.pubgmhd'), 2000);
+    check('targets · 排除 tab 列出被排除项', ok, viewText().slice(0, 40));
   }
 }
 
@@ -187,9 +263,24 @@ const entryLabels = () => globalThis.document.querySelectorAll('.kl-entry-label'
   await tick(20);
   const labels = navLabels();
   check('底栏 · 四项是主页/功能/日志/设置', navItems().length === 4 && labels.join('/').includes('主页') && labels.join('/').includes('功能') && labels.join('/').includes('日志') && labels.join('/').includes('设置'), labels.join('/'));
-  check('首页 · 有上手进度', /还差 \d+ 步|都设置好了/.test(viewText()), viewText().slice(0, 30));
+  check('首页 · 无异常时只显示状态', !/需要处理|关键指标|都设置好了/.test(viewText()), viewText());
+  check('首页 · 不展示本地完整性预检', !/BASIC|DEVICE|STRONG|完整性判定/.test(viewText()));
+  check('首页 · 不调用 pi 或 doctor', !EXEC_LOG.some((line) => /^(pi|doctor)(?:\s|$)/.test(line)));
   check('首页 · 不再给功能入口', !viewText().includes('快捷操作') && !viewText().includes('身份伪装'), viewText().slice(0, 40));
   check('首页 · 功能入口只有功能页有', globalThis.document.getElementById('kl-view').querySelectorAll('.kl-entry-label').length === 0);
+
+  api.setTransport((full) => {
+    if (argvOf(full).cmd !== 'status') return fixtureExec(full);
+    const response = JSON.parse(demo.demoJson('status'));
+    response.data.keystore.injected = false;
+    response.data.keybox = { expired: true, strong_ready: false };
+    return { errno: 0, stdout: JSON.stringify(response), stderr: '' };
+  });
+  await app.show('home');
+  await tick(20);
+  check('首页 · 加载失败指向日志', viewText().includes('模块未加载') && viewText().includes('到「日志」'));
+  check('首页 · 过期提示指向 keybox', viewText().includes('keybox 已过期') && viewText().includes('功能 → keybox 与出证'));
+  api.setTransport(fixtureExec);
 
   await app.show('features');
   await tick(20);
@@ -203,11 +294,20 @@ const entryLabels = () => globalThis.document.querySelectorAll('.kl-entry-label'
 
   await app.show('evidence');
   await tick(20);
-  check('证据 · 直接给出按应用 keybox', viewText().includes('按应用 keybox'), viewText().slice(0, 30));
+  check('证据 · 维护操作默认折叠', !viewText().includes('按应用 keybox') && viewText().includes('高级维护'));
+  const evidenceView = globalThis.document.getElementById('kl-view');
+  const advanced = evidenceView.querySelectorAll('.kl-fold-head').find((button) => button.textContent.includes('高级维护'));
+  advanced?.click();
+  check('证据 · 展开后保留按应用绑定', viewText().includes('按应用 keybox'));
+  const imports = evidenceView.querySelectorAll('button').filter((button) => button.textContent.includes('导入'));
+  check('证据 · 只有一个导入入口', imports.length === 1);
+  imports[0]?.click();
+  check('证据 · 一个表单支持 XML、链接或路径', bodyText().includes('keybox XML') && bodyText().includes('链接 / 设备路径'));
+  globalThis.document.querySelectorAll('button').find((button) => button.textContent === '取消')?.click();
 
   await app.show('settings');
   await tick(20);
-  check('设置 · 含关于与环境', viewText().includes('关于') && viewText().includes('主题'), viewText().slice(0, 20));
+  check('设置 · 不重复展示运行诊断', !/命令数|契约版本|KeyMint HAL/.test(viewText()));
 }
 
 /* 返回键：二级页退到「功能」，底栏三页退到主页，主页按返回不动（交给管理器退出） */

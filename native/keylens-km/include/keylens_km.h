@@ -91,6 +91,9 @@ int kl_km_upgrade_key(void* handle, const uint8_t* key_blob, size_t key_len,
 int kl_km_add_rng_entropy(void* handle, const uint8_t* data, size_t len);
 /* 存下框架下发的补充证词信息（目前只有 MODULE_HASH），返回 0 表示已存进软件 TA。 */
 int kl_km_set_additional_attestation_info(void* handle, const KlParam* params, size_t n);
+/* 按调用者 uid 改写下一次出证的补丁级别；参数为 0 表示该项不改。返回 0 成功。 */
+int kl_km_set_patch_levels(void* handle, uint32_t os_version, uint32_t os_patch,
+                           uint32_t vendor_patch, uint32_t boot_patch);
 /* Copy the human-readable text of the TA's most recent error into buf (no NUL added);
  * returns the number of bytes written (truncated to cap). */
 size_t kl_km_last_error_text(uint8_t* buf, size_t cap);

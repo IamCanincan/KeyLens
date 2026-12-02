@@ -144,11 +144,58 @@ const MEASURE = `(() => {
     const r = nav.getBoundingClientRect();
     out.info.nav = [Math.round(r.top), Math.round(r.bottom)];
     if (r.left < -1 || r.right > vw + 1) out.bad.push('导航超出左右边界');
-    if (r.bottom > vh + 1) out.bad.push('导航被挤出视口底部');
+    const secondary = ['targets', 'identity', 'evidence'].includes(location.hash.split('/')[1]);
+    if (secondary ? !nav.inert || nav.getAttribute('aria-hidden') !== 'true' || r.top < vh - 1
+      : nav.inert || r.bottom > vh + 1) out.bad.push('导航可见性与页面层级不符');
     if (r.width < 200) out.bad.push('导航宽度异常 ' + Math.round(r.width));
   }
 
   const tooSmall = [];
+  let groupIndex = 0;
+  for (const group of document.querySelectorAll('.kl-panel-group')) {
+    const panels = [...group.children];
+    const why = [];
+    panels.forEach((panel, index) => {
+      const rect = panel.getBoundingClientRect();
+      const style = getComputedStyle(panel);
+      const gap = index ? rect.top - panels[index - 1].getBoundingClientRect().bottom : 2;
+      const top = index === 0 ? 28 : 8;
+      const bottom = index === panels.length - 1 ? 28 : 8;
+      if (!(style.backgroundColor !== 'rgba(0, 0, 0, 0)' && rect.height >= 64 && Math.abs(gap - 2) <= 0.5
+        && [style.borderTopLeftRadius, style.borderTopRightRadius].every((radius) => parseFloat(radius) === top)
+        && [style.borderBottomLeftRadius, style.borderBottomRightRadius].every((radius) => parseFloat(radius) === bottom))) {
+        why.push('#' + index + ' ' + (panel.className || panel.tagName) + ' top=' + top + ' bottom=' + bottom
+          + ' h=' + Math.round(rect.height) + ' gap=' + Math.round(gap));
+      }
+    });
+    if (why.length) out.bad.push('分组板块应有 2px 缝与外大内小的圆角：' + why.join(' | '));
+    groupIndex += 1;
+  }
+  void groupIndex;
+  for (const panel of document.querySelectorAll('.kl-page > .kl-card, .kl-page > .kl-fold, .kl-section > .kl-card, .kl-panel-group > *, .kl-switch-row')) {
+    const rect = panel.getBoundingClientRect();
+    if (!rect.width) continue;
+    if (rect.left < 16 || vw - rect.right < 16) out.bad.push('内容板块过于贴近屏幕边缘');
+    if (!panel.matches('.kl-switch-row')) continue;
+    const track = panel.querySelector('.kl-switch').getBoundingClientRect();
+    const thumb = panel.querySelector('.kl-switch-knob').getBoundingClientRect();
+    const control = panel.querySelector('.kl-switch-control');
+    const checked = control.getAttribute('aria-checked') === 'true';
+    const endGap = checked ? track.right - thumb.right : thumb.left - track.left;
+    if (Math.abs(endGap - (checked ? 4 : 8)) > 1 || Math.abs(track.top + track.height / 2 - thumb.top - thumb.height / 2) > 1
+      || rect.right - track.right < 14 || control.getBoundingClientRect().height < 48) {
+      out.bad.push('开关滑块或轨道未对齐');
+    }
+  }
+  const form = document.querySelector('.kl-form-card');
+  if (form) {
+    const field = form.querySelector(':scope > .kl-field');
+    const grid = form.querySelector('.kl-form-grid');
+    if (Math.abs(field.getBoundingClientRect().left - grid.getBoundingClientRect().left) > 1
+      || field.getBoundingClientRect().left - form.getBoundingClientRect().left < 12) {
+      out.bad.push('身份表单的通栏字段和网格应共享内边距');
+    }
+  }
   const minTap = 40;
   /* 紧凑按钮（.kl-btn-compact）按 MD3 的 32dp 小按钮算，其余按 40dp 起。 */
   const targets = [
@@ -270,12 +317,13 @@ const MEASURE = `(() => {
 
   // 导航有没有压住内容：页面最后一行（.kl-foot 或最后一个卡片）不应被导航盖住
   const last = document.querySelector('.kl-page > *:last-child');
-  if (last && nav) {
+  if (last && nav && !nav.inert) {
     const lr = last.getBoundingClientRect();
     const nr = nav.getBoundingClientRect();
     if (lr.bottom > nr.top && lr.top < nr.bottom) {
       // 只有「滚到底仍然重叠」才算问题：可用可滚动余量判断
-      const room = document.documentElement.scrollHeight - (window.scrollY + window.innerHeight);
+      const screen = last.closest('.kl-screen');
+      const room = screen.scrollHeight - screen.scrollTop - screen.clientHeight;
       if (room < 4) out.bad.push('滚到底后最后一行仍被导航遮挡');
     }
   }
@@ -345,13 +393,12 @@ try {
       returnByValue: true,
     });
     const items = JSON.parse(rects.result.value);
-    const from = items[0];
     const to = items[items.length - 1];
     const mouse = (type, x, y, buttons) => send('Input.dispatchMouseEvent', {
       type, x, y, button: 'left', buttons, clickCount: 1,
     });
-    await mouse('mousePressed', from.x, from.y, 1);
-    await mouse('mouseMoved', (from.x + to.x) / 2, to.y, 1);
+    const start = items[1];
+    await mouse('mousePressed', start.x, start.y, 1);
     await sleep(120);
     const ghost = await send('Runtime.evaluate', {
       expression: `(() => {
@@ -365,7 +412,7 @@ try {
     checked += 1;
     if (ghost.result.value === 'none') {
       failures += 1;
-      console.log('FAIL 拖拽 · 拖动时应出现幽灵光圈');
+      console.log('FAIL 拖拽 · 按下非活动项就应预览');
     } else {
       console.log('ok   拖拽 · 幽灵光圈 ' + ghost.result.value);
     }
@@ -386,7 +433,7 @@ try {
     });
     const state = JSON.parse(after.result.value);
     checked += 1;
-    if (state.hash !== '#/' + to.label && state.active !== to.label) {
+    if (state.hash !== '#/settings' || state.active !== to.label) {
       failures += 1;
       console.log('FAIL 拖拽 · 松手应切到「' + to.label + '」，实际 ' + state.hash + ' / ' + state.active);
     } else {
@@ -409,6 +456,67 @@ try {
     }
     await send('Runtime.evaluate', { expression: "location.hash = '#/home';" });
     await sleep(500);
+  }
+
+  {
+    await send('Emulation.setTouchEmulationEnabled', { enabled: true });
+    const touch = (type, x, y) => send('Input.dispatchTouchEvent', {
+      type, touchPoints: /touch(?:End|Cancel)/.test(type) ? [] : [{ x, y, id: 1 }],
+    });
+    const run = (expression) => send('Runtime.evaluate', { expression, returnByValue: true });
+    const assertNav = async (name, expression) => {
+      checked += 1;
+      const result = await run(expression);
+      if (result.result.value === true) console.log('ok   ' + name);
+      else {
+        failures += 1;
+        console.log('FAIL ' + name);
+      }
+    };
+    const swipeLeft = async (y = 490, verifyTravel = false) => {
+      await touch('touchStart', WIDTH * 0.8, y);
+      await touch('touchMove', WIDTH * 0.52, y);
+      if (verifyTravel) {
+        await assertNav('触屏 · 空白区拖动时两页随手移动，尚未提交路由', "location.hash === '#/home' && document.querySelector('.kl-screen-preview')?.getBoundingClientRect().left < innerWidth && document.querySelector('.kl-screen').getBoundingClientRect().left < -20");
+      }
+      await touch('touchMove', WIDTH * 0.2, y);
+      if (verifyTravel) {
+        await sleep(100);
+        await assertNav('触屏 · 过半时仅改变底栏视觉选中态', "location.hash === '#/home' && document.querySelector('.kl-nav-item.active').ariaLabel === '功能' && document.querySelector('.kl-nav-item[aria-current=page]').ariaLabel === '主页'");
+      }
+      await touch('touchEnd');
+      await sleep(420);
+    };
+    await touch('touchStart', WIDTH * 0.8, 490);
+    await touch('touchMove', WIDTH * 0.2, 490);
+    await touch('touchCancel');
+    await sleep(250);
+    await assertNav('触屏 · 取消横滑恢复主页选中态', "location.hash === '#/home' && document.querySelector('.kl-nav-item.active').ariaLabel === '主页' && !document.querySelector('.kl-screen-preview')");
+    await swipeLeft(490, true);
+    await assertNav('触屏 · 一级页松手切到功能并清理预览', "location.hash === '#/features' && !document.querySelector('.kl-screen-preview')");
+    await run("document.head.appendChild(Object.assign(document.createElement('style'), {textContent: '.kl-view:has(.kl-entry)::after { content: \"\"; display: block; height: 800px }'})); document.querySelector('.kl-screen').scrollTop = 120");
+    await sleep(250);
+    await assertNav('滚动 · 功能页向下浏览时收起底栏', "document.querySelector('.kl-screen').scrollTop === 120 && document.querySelector('.kl-nav').inert");
+    await run("document.querySelector('.kl-entry').click()");
+    await sleep(420);
+    await swipeLeft();
+    await assertNav('触屏 · 二级页不横滑且药丸不可聚焦', "location.hash === '#/targets' && document.querySelector('.kl-nav').inert");
+    await run("document.querySelector('.kl-topbar-back').click()");
+    await sleep(420);
+    await assertNav('返回 · 恢复功能页药丸和选中项', "location.hash === '#/features' && !document.querySelector('.kl-nav').inert && document.querySelector('.kl-nav-item.active').getAttribute('aria-label') === '功能'");
+    await assertNav('返回 · 恢复离开前的滚动位置和紧凑标题', "document.querySelector('.kl-screen').scrollTop === 120 && document.querySelector('.kl-topbar').classList.contains('compact')");
+    await run("document.querySelector('.kl-nav-item[aria-label=设置]').click()");
+    await sleep(420);
+    await assertNav('设置 · 主题和取色各占一块、内容对齐，短页保留底栏', `(() => {
+      const rect = (selector) => document.querySelector('.kl-panel-group ' + selector).getBoundingClientRect();
+      return location.hash === '#/settings' && !document.querySelector('.kl-nav').inert
+        && Math.abs(rect('.kl-switch-row').top - rect('.kl-theme-panel').bottom - 2) <= 1
+        && Math.abs(rect('.kl-seg-label').left - rect('.kl-switch-label').left) <= 1
+        && Math.abs(rect('.kl-segmented').left - rect('.kl-switch-label').left) <= 1;
+    })()`);
+    await run("document.querySelector('.kl-nav-item[aria-label=功能]').click()");
+    await sleep(420);
+    await assertNav('切页 · 功能页恢复滚动位置，底栏保持显示', "location.hash === '#/features' && document.querySelector('.kl-screen').scrollTop === 120 && !document.querySelector('.kl-nav').inert");
   }
 
   ws.close();

@@ -15,6 +15,7 @@ pub fn run(name: &str, args: &Args, paths: &Paths) -> Result<J> {
         "apps" => apps(args),
         "restore-apps" => mutate(args, paths, true),
         "remove-apps" => mutate(args, paths, false),
+        "deny-apps" => deny_apps(args, paths),
         other => unreachable!("targets::run {other}"),
     }
 }
@@ -39,6 +40,7 @@ fn targets_cmd(args: &Args, paths: &Paths) -> Result<J> {
         refresh = targets::refresh(paths)?;
     }
     let list = targets::read_list(paths);
+    let deny = targets::read_deny(paths);
     let installed: BTreeMap<String, i32> = installed_map();
     let uids: Vec<i64> = state::read_text(&paths.file("target_uids"))
         .unwrap_or_default()
@@ -47,10 +49,12 @@ fn targets_cmd(args: &Args, paths: &Paths) -> Result<J> {
         .collect();
     let mut d = J::obj();
     d.uint("count", list.len() as u64)
+        .uint("denied", deny.len() as u64)
         .boolean("root", uids.contains(&0))
         .boolean("autosync", !paths.file("autosync_off").exists())
         .str("refresh", refresh);
     d.arr_str("packages", &list);
+    d.arr_str("deny", &deny);
     d.arr_int("uids", &uids);
     d.arr_with("rows", |arr| {
         for pkg in &list {
@@ -58,10 +62,56 @@ fn targets_cmd(args: &Args, paths: &Paths) -> Result<J> {
             o.str("pkg", pkg)
                 .opt_int("uid", installed.get(pkg).map(|u| *u as i64))
                 .boolean("installed", installed.contains_key(pkg))
-                .boolean("fixed", targets::FIXED.contains(&pkg.as_str()));
+                .boolean("fixed", targets::FIXED.contains(&pkg.as_str()))
+                .boolean("denied", deny.iter().any(|p| p == pkg));
             arr.push_raw(&o.finish());
         }
     });
+    Ok(d)
+}
+
+/// 排除名单：`deny-apps` 只读；`deny-apps add|del pkg1,pkg2` 改动（加入时同时移出 targets）。
+/// 位置参数既接受 `add pkg1 pkg2`，也接受 WebUI 拼好的 `add,pkg1,pkg2`。
+fn deny_apps(args: &Args, paths: &Paths) -> Result<J> {
+    let raw = args.positional().join(",");
+    let (mut action, mut rest) = match raw.split_once(',') {
+        Some((a, r)) => (a.trim().to_string(), r.to_string()),
+        None => (raw.trim().to_string(), String::new()),
+    };
+    // 不带参数就是 list（`keylens-core deny-apps` 直接可用）；也接受 action=/pkg= 形式。
+    if action.is_empty() {
+        action = args.get("action").unwrap_or("list").trim().to_string();
+    }
+    if rest.is_empty() {
+        if let Some(pkg) = args.get("pkg") {
+            rest = pkg.to_string();
+        }
+    }
+    if action == "list" {
+        let deny = targets::read_deny(paths);
+        let mut d = J::obj();
+        d.uint("count", deny.len() as u64);
+        d.arr_str("deny", &deny);
+        return Ok(d);
+    }
+    if action != "add" && action != "del" {
+        return Err(crate::error::Error::Usage("deny-apps 的动作只能是 list / add / del".into()));
+    }
+    let on = action == "add";
+    let mut changed = Vec::new();
+    for pkg in rest.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+        if targets::set_deny(paths, pkg, on)? {
+            changed.push(pkg.to_string());
+        }
+    }
+    let resolved = targets::resolve_uids(paths)?;
+    let deny = targets::read_deny(paths);
+    let mut d = J::obj();
+    d.str("action", &action)
+        .uint("count", deny.len() as u64)
+        .str("resolve", resolved);
+    d.arr_str("changed", &changed);
+    d.arr_str("deny", &deny);
     Ok(d)
 }
 
@@ -97,9 +147,15 @@ fn apps(args: &Args) -> Result<J> {
 /// restore-apps / remove-apps：位置参数是逗号分隔的包名（与 v4 一致）。
 fn mutate(args: &Args, paths: &Paths, add: bool) -> Result<J> {
     let raw = args.positional().join(",");
+    let req: Vec<String> = raw
+        .split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from)
+        .collect();
     let mut list = targets::read_list(paths);
     let mut touched = Vec::new();
-    for pkg in raw.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+    for pkg in &req {
         if add {
             if !list.iter().any(|p| p == pkg) {
                 list.push(pkg.to_string());
@@ -114,6 +170,13 @@ fn mutate(args: &Args, paths: &Paths, add: bool) -> Result<J> {
     let body = format!("{}\n", list.join("\n"));
     state::write_atomic(&paths.file("targets"), body.as_bytes(), "root:root", 0o600, None)
         .map_err(|e| crate::error::Error::io("写 targets", e))?;
+    // 「加入名单」与「排除」互斥：加回来时把排除标记撤掉，否则用户会看到
+    // 勾了却仍走真 TEE（deny 优先）。
+    if add {
+        for pkg in &req {
+            targets::set_deny(paths, pkg, false)?;
+        }
+    }
     let resolved = targets::resolve_uids(paths)?;
     let mut d = J::obj();
     if add {

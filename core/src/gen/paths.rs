@@ -25,6 +25,7 @@ pub struct FileSpec {
 
 pub const FILES: &[FileSpec] = &[
     FileSpec { id: "targets", scope: Scope::Home, name: "targets", owner: "root:root", mode: 0o600, label: None, dir: false },
+    FileSpec { id: "deny", scope: Scope::Home, name: "deny", owner: "root:root", mode: 0o600, label: None, dir: false },
     FileSpec { id: "ever", scope: Scope::Home, name: "ever", owner: "root:root", mode: 0o600, label: None, dir: false },
     FileSpec { id: "identity", scope: Scope::Home, name: "identity.prop", owner: "root:root", mode: 0o600, label: None, dir: false },
     FileSpec { id: "installed_last", scope: Scope::Home, name: "installed-last", owner: "root:root", mode: 0o600, label: None, dir: false },
@@ -54,6 +55,7 @@ pub const FILES: &[FileSpec] = &[
     FileSpec { id: "attest_ids", scope: Scope::Ks, name: ".kl-attest-ids", owner: "keystore:keystore", mode: 0o600, label: Some("keystore_data_file"), dir: false },
     FileSpec { id: "status", scope: Scope::Ks, name: ".kl-status", owner: "keystore:keystore", mode: 0o600, label: Some("keystore_data_file"), dir: false },
     FileSpec { id: "target_uids", scope: Scope::Ks, name: ".kl-target-uids", owner: "keystore:keystore", mode: 0o600, label: Some("keystore_data_file"), dir: false },
+    FileSpec { id: "uid_patch", scope: Scope::Ks, name: ".kl-uid-patch", owner: "keystore:keystore", mode: 0o600, label: Some("keystore_data_file"), dir: false },
     FileSpec { id: "attest_log", scope: Scope::Ks, name: ".kl-attest.log", owner: "keystore:keystore", mode: 0o600, label: Some("keystore_data_file"), dir: false },
     FileSpec { id: "keylens_so", scope: Scope::Ks, name: ".kl-keylens.so", owner: "keystore:keystore", mode: 0o600, label: Some("keystore_data_file"), dir: false },
     FileSpec { id: "rot", scope: Scope::Ks, name: ".kl-rot", owner: "keystore:keystore", mode: 0o600, label: Some("keystore_data_file"), dir: false },

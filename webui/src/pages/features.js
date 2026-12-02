@@ -4,39 +4,38 @@
  * 点进去仍是独立页面（名单、证据、身份），带返回。
  */
 
-import { pageHead, menuRow, groupRows, el } from '../ui.js';
+import { menuRow, panelGroup, el } from '../ui.js';
 
 const ENTRIES = [
   {
     go: 'targets',
     label: '目标名单',
-    desc: '哪些应用走软件 TA；自动同步开关',
+    desc: '选择生效的应用',
     icon: 'list',
   },
   {
     go: 'evidence',
     label: 'keybox 与出证',
-    desc: '证书链、剩余天数、按应用绑定、最近的出证记录',
+    desc: '导入、切换和查看证书状态',
     icon: 'shield',
   },
   {
     go: 'identity',
     label: '身份伪装',
-    desc: '机型、指纹、系统属性、商店签名与自动更新',
+    desc: '选择指纹或编辑机型信息',
     icon: 'identity',
   },
 ];
 
 export async function render(ctx) {
   const page = el('div', 'kl-page');
-  page.appendChild(pageHead('', '名单、keybox 与身份'));
   const rows = ENTRIES.map((e) => menuRow({
     icon: e.icon,
     label: e.label,
     desc: e.desc,
     onClick: () => ctx.go(e.go),
   }));
-  page.appendChild(groupRows(rows));
+  page.appendChild(panelGroup('模块配置', rows));
   return page;
 }
 

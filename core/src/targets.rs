@@ -82,14 +82,61 @@ pub fn read_list(paths: &Paths) -> Vec<String> {
         .collect()
 }
 
-fn write_list(paths: &Paths, list: &[String]) -> Result<()> {
+/// 排除名单：这些包**强制走真 TEE**，优先级高于 `FIXED` 与 `autosync`。
+///
+/// 存在理由：软件 TA 对个别应用可能出问题（证书链不合规、应用自检过不去），
+/// 而「不在名单」只能表达「没选过」，表达不了「明确不要」——autosync 会把新装
+/// 应用全加回来，`FIXED` 每轮还会把五件套补回去。
+pub fn read_deny(paths: &Paths) -> Vec<String> {
+    let mut v = read_list_opt(paths, "deny");
+    v.sort();
+    v.dedup();
+    v
+}
+
+fn write_deny(paths: &Paths, list: &[String]) -> Result<()> {
+    let mut body = list.join("\n");
+    if !body.is_empty() {
+        body.push('\n');
+    }
+    state::write_atomic(&paths.file("deny"), body.as_bytes(), "root:root", 0o600, None)
+        .map_err(|e| Error::io("写 deny", e))
+}
+
+/// 加入/移出排除名单；加入时顺手从 `targets` 移出（deny 优先，留着只会让人
+/// 以为勾了却没生效）。返回盘上是否真的变了。
+pub fn set_deny(paths: &Paths, pkg: &str, on: bool) -> Result<bool> {
+    let mut deny = read_deny(paths);
+    let had = deny.iter().any(|p| p == pkg);
+    if on == had {
+        return Ok(false);
+    }
+    if on {
+        deny.push(pkg.to_string());
+        deny.sort();
+        deny.dedup();
+    } else {
+        deny.retain(|p| p != pkg);
+    }
+    write_deny(paths, &deny)?;
+    if on {
+        let list = read_list(paths);
+        if list.iter().any(|p| p == pkg) {
+            let kept: Vec<String> = list.into_iter().filter(|p| p != pkg).collect();
+            write_list(paths, &kept)?;
+        }
+    }
+    Ok(true)
+}
+
+pub fn write_list(paths: &Paths, list: &[String]) -> Result<()> {
     let mut body = list.join("\n");
     body.push('\n');
     state::write_atomic(&paths.file("targets"), body.as_bytes(), "root:root", 0o600, None)
         .map_err(|e| Error::io("写 targets", e))
 }
 
-fn write_ever(paths: &Paths, list: &[String]) -> Result<()> {
+pub fn write_ever(paths: &Paths, list: &[String]) -> Result<()> {
     let mut body = list.join("\n");
     body.push('\n');
     state::write_atomic(&paths.file("ever"), body.as_bytes(), "root:root", 0o600, None)
@@ -123,8 +170,9 @@ pub fn seed_list(paths: &Paths) -> Result<bool> {
         .filter_map(|l| l.trim().parse::<i32>().ok())
         .collect();
     let mut set = BTreeSet::new();
+    let deny: BTreeSet<String> = read_deny(paths).into_iter().collect();
     for (pkg, uid) in installed {
-        if FIXED.contains(&pkg.as_str()) || old.contains(&uid) {
+        if (FIXED.contains(&pkg.as_str()) || old.contains(&uid)) && !deny.contains(&pkg) {
             set.insert(pkg);
         }
     }
@@ -145,6 +193,11 @@ pub fn resolve_uids(paths: &Paths) -> Result<&'static str> {
 /// 读不到才回落 `pm list packages -U`（~75ms/次）。一次刷新里要解析多轮，别重复 fork。
 fn installed_index() -> Option<Vec<(String, i32)>> {
     crate::sys::packages_index().map(|m| m.iter().map(|(k, v)| (k.clone(), *v)).collect())
+}
+
+/// 给 `.kl-uid-patch` 用：已安装包 → uid。和 `installed_index` 同一来源，只是对外可见。
+pub(crate) fn installed_pairs() -> Option<Vec<(String, i32)>> {
+    installed_index()
 }
 
 /// 工作资料 / 副用户的 uid：主用户的 uid 在 packages.list 里，副用户只能问 `pm`。
@@ -223,9 +276,18 @@ fn parse_package_uids(text: &str) -> Vec<(String, i32)> {
 }
 
 fn resolve_with(paths: &Paths, installed: Option<&[(String, i32)]>) -> Result<&'static str> {
-    let want = read_list(paths);
+    let deny: BTreeSet<String> = read_deny(paths).into_iter().collect();
+    let mut want = read_list(paths);
+    want.retain(|p| !deny.contains(p));
     if want.is_empty() {
-        return Ok("no-list");
+        if deny.is_empty() {
+            return Ok("no-list");
+        }
+        // 全被排除：快照只留 root，别让 hook 继续按旧名单拦截。
+        let path = paths.file("target_uids");
+        state::write_atomic(&path, b"0\n", "keystore:keystore", 0o600, Some("keystore_data_file"))
+            .map_err(|e| Error::io("写 .kl-target-uids", e))?;
+        return Ok("all-denied");
     }
     let Some(installed) = installed else {
         return Ok("no-pm");
@@ -262,6 +324,7 @@ fn resolve_with(paths: &Paths, installed: Option<&[(String, i32)]>) -> Result<&'
 }
 
 /// 自动纳入新装第三方应用、移出已卸载的；`ever` 只增不减。
+/// 排除名单里的包不会被加回来，已经在名单里的也会被清掉。
 pub fn autosync(paths: &Paths) -> Result<()> {
     if paths.file("autosync_off").exists() {
         return Ok(());
@@ -269,6 +332,7 @@ pub fn autosync(paths: &Paths) -> Result<()> {
     let Some(now) = installed(true) else {
         return Ok(());
     };
+    let deny = read_deny(paths);
     let mut list = read_list(paths);
     let mut ever = read_list_opt(paths, "ever");
     let last = read_list_opt(paths, "installed_last");
@@ -280,6 +344,9 @@ pub fn autosync(paths: &Paths) -> Result<()> {
             list.retain(|p| !gone.contains(p));
         }
         for pkg in new {
+            if deny.contains(&pkg) {
+                continue;
+            }
             if !list.contains(&pkg) {
                 list.push(pkg.clone());
             }
@@ -288,6 +355,7 @@ pub fn autosync(paths: &Paths) -> Result<()> {
             }
         }
     }
+    list.retain(|p| !deny.contains(p));
     list.sort();
     list.dedup();
     ever.sort();
@@ -327,12 +395,14 @@ pub fn refresh(paths: &Paths) -> Result<&'static str> {
 }
 
 /// 固定目标永远在名单里：GMS/Vending/GSF 被用户手滑删掉、或 v4 的 autosync
-/// 把系统应用移出去之后，三绿会直接掉。已装的固定目标每轮都补回来。
+/// 把系统应用移出去之后，三绿会直接掉。已装的固定目标每轮都补回来；
+/// 用户显式排除的除外（deny > FIXED）。
 fn ensure_fixed_with(paths: &Paths, installed: &[(String, i32)]) -> Result<()> {
+    let deny: BTreeSet<String> = read_deny(paths).into_iter().collect();
     let mut list = read_list(paths);
     let mut changed = false;
     for (pkg, _) in installed {
-        if FIXED.contains(&pkg.as_str()) && !list.contains(pkg) {
+        if FIXED.contains(&pkg.as_str()) && !deny.contains(pkg) && !list.contains(pkg) {
             list.push(pkg.clone());
             changed = true;
         }
@@ -366,5 +436,48 @@ mod tests {
         let v = parse_package_uids(pkgs);
         assert_eq!(v.len(), 2);
         assert_eq!(v[0], ("com.example.work".to_string(), 1010123));
+    }
+
+    fn tmp_paths(tag: &str) -> Paths {
+        let root = std::env::temp_dir().join(format!("kl-targets-{tag}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("home")).unwrap();
+        Paths { moddir: root.join("moddir"), home: root.join("home"), ks: root.join("ks") }
+    }
+
+    #[test]
+    fn deny_moves_package_out_of_targets() {
+        let paths = tmp_paths("deny-write");
+        write_list(&paths, &["a.b".to_string(), "c.d".to_string()]).unwrap();
+        assert!(set_deny(&paths, "a.b", true).unwrap());
+        assert_eq!(read_deny(&paths), vec!["a.b".to_string()]);
+        assert_eq!(read_list(&paths), vec!["c.d".to_string()]);
+        // 重复加入不写盘
+        assert!(!set_deny(&paths, "a.b", true).unwrap());
+        assert!(set_deny(&paths, "a.b", false).unwrap());
+        assert!(read_deny(&paths).is_empty());
+    }
+
+    #[test]
+    fn denied_uid_never_reaches_the_hook_snapshot() {
+        let paths = tmp_paths("deny-resolve");
+        write_list(&paths, &["com.google.android.gms".to_string(), "u.v".to_string()]).unwrap();
+        set_deny(&paths, "com.google.android.gms", true).unwrap();
+        let installed = vec![("com.google.android.gms".to_string(), 10001), ("u.v".to_string(), 10002)];
+        assert_eq!(resolve_with(&paths, Some(&installed)).unwrap(), "rewritten");
+        assert_eq!(state::read_text(&paths.file("target_uids")).unwrap(), "0\n10002\n");
+        // 被排除的固定目标不会被 ensure_fixed 补回来
+        ensure_fixed_with(&paths, &installed).unwrap();
+        assert_eq!(read_list(&paths), vec!["u.v".to_string()]);
+    }
+
+    #[test]
+    fn denying_everything_leaves_only_root() {
+        let paths = tmp_paths("deny-all");
+        write_list(&paths, &["u.v".to_string()]).unwrap();
+        set_deny(&paths, "u.v", true).unwrap();
+        let installed = vec![("u.v".to_string(), 10002)];
+        assert_eq!(resolve_with(&paths, Some(&installed)).unwrap(), "all-denied");
+        assert_eq!(state::read_text(&paths.file("target_uids")).unwrap(), "0\n");
     }
 }

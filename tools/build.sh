@@ -196,5 +196,7 @@ print("sha256:", digest)
 PY
 # 候选 update.json（真正发版时才写根 update.json，见 tools/make-update-json.mjs）
 "$NODE" tools/make-update-json.mjs
+# 更新通道不能比 module.prop 还新（否则管理器会反复提示一个下不到的版本）
+"$NODE" tools/check-release.mjs
 
 echo "== 完成：$OUT/$ZIP"

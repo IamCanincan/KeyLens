@@ -15,21 +15,15 @@ export async function render(ctx) {
   const raw = r.data || {};
   const lines = Array.isArray(raw.text) ? raw.text : Array.isArray(raw.lines) ? raw.lines : [];
   const count = typeof raw.lines === 'number' ? raw.lines : lines.length;
-  page.appendChild(pageHead('', r.data ? count + ' 行' : '读取中'));
   if (!r.data) {
     page.appendChild(card('kl-card-pad', el('p', 'kl-hint', '读不到日志：' + r.error)));
     return page;
   }
-  const box = card('kl-card-pad');
   const view = lines.slice(-200).reverse();
-  if (!view.length) box.appendChild(empty('日志是空的'));
   const pre = el('div', 'kl-log');
   for (const line of view) pre.appendChild(el('div', 'kl-log-line', line));
-  box.appendChild(pre);
-  page.appendChild(box);
-  const acts = el('div', 'kl-actions');
-  acts.appendChild(btn('刷新', { icon: 'refresh', variant: 'tonal', onClick: ctx.refresh }));
-  acts.appendChild(btn('清空日志', {
+  const refresh = btn('刷新', { icon: 'refresh', variant: 'text', onClick: ctx.refresh });
+  const clear = btn('清空日志', {
     icon: 'trash',
     variant: 'text',
     onClick: () => confirmDialog('清空日志', '会删掉模块日志，确定吗？', '清空', async () => {
@@ -38,7 +32,10 @@ export async function render(ctx) {
       else toast('已清空', 'ok');
       ctx.refresh();
     }),
-  }));
-  page.appendChild(acts);
+  });
+  const toolbar = pageHead('', count + ' 行', [refresh, clear]);
+  toolbar.classList.add('kl-log-toolbar');
+  page.appendChild(toolbar);
+  page.appendChild(view.length ? pre : empty('日志是空的'));
   return page;
 }

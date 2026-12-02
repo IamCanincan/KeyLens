@@ -33,6 +33,7 @@
 #include <cstring>
 #include <cstdio>
 #include <atomic>
+#include <algorithm>
 #include <fstream>
 #include <iterator>
 #include <ctime>
@@ -40,6 +41,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -470,6 +472,12 @@ constexpr const char* kAuthMode = "/data/misc/keystore/.kl-auth-mode";
 // 再调一遍。所以状态落到 keystore 私有目录：post-fs-data 清掉，boot late 与本进程的
 // earlyBootEnded() 都写一次，KlDevice 构造时看到就重放。
 constexpr const char* kEarlyBoot = "/data/misc/keystore/.kl-early-boot";
+// 按调用者 uid 的补丁级别表：core 从 profiles/<包名>.prop 摊平成
+//   # uid os_version os_patch vendor_patch boot_patch
+//   default 170000 202611 20261101 20261101
+//   10001 170000 202510 20251005 20251005
+// 同样放 keystore 私有目录（hook 读不到 /data/adb）。每次出证前按 uid 推给 TA。
+constexpr const char* kUidPatch = "/data/misc/keystore/.kl-uid-patch";
 
 /// 把「已离开直启」落到标记文件。写失败只影响下次重启后的重放，不改当前行为。
 void MarkEarlyBootEnded() {
@@ -600,9 +608,50 @@ bool IsolatedHostUid(pid_t pid, uid_t caller, uid_t* host) {
   return true;
 }
 
+// 从 .kl-uid-patch 里取这个 uid 的一行；没有就取 default 行；都没有返回 false（保持 TA 现值）。
+bool PatchRow(const char* path, int32_t uid, uint32_t out[4]) {
+  std::ifstream in(path);
+  if (!in) return false;
+  bool have_default = false;
+  bool found_uid = false;
+  uint32_t def[4] = {0, 0, 0, 0};
+  std::string line;
+  while (std::getline(in, line)) {
+    if (line.empty() || line[0] == '#') continue;
+    std::istringstream f(line);
+    std::string key;
+    uint32_t v[4] = {0, 0, 0, 0};
+    if (!(f >> key)) continue;
+    if (key != "default" && key != std::to_string(uid)) continue;
+    if (!(f >> v[0] >> v[1] >> v[2] >> v[3])) continue;
+    if (key == "default") {
+      std::copy(v, v + 4, def);
+      have_default = true;
+    } else {
+      std::copy(v, v + 4, out);
+      found_uid = true;
+    }
+  }
+  if (found_uid) return true;
+  if (have_default) {
+    std::copy(def, def + 4, out);
+    return true;
+  }
+  return false;
+}
+
+void ApplyPatchLevels(void* ta, int32_t uid) {
+  uint32_t v[4] = {0, 0, 0, 0};
+  if (!PatchRow(kUidPatch, uid, v)) return;
+  kl_km_set_patch_levels(ta, v[0], v[1], v[2], v[3]);
+}
+
+// 补丁级别是 TA 上的全局状态：把「推值」和「出证」放进同一个互斥段，两个应用并发出证时
+// 才不会互相串（否则 A 推完值、B 插进来又推一遍，A 的证书就用上 B 的补丁级别）。
+std::mutex g_attest_mu;
+
 class KlDevice : public BnKeyMintDevice {
- public:
-  KlDevice(std::shared_ptr<IKeyMintDevice> real, void* ta)
+ public:  KlDevice(std::shared_ptr<IKeyMintDevice> real, void* ta)
       : real_(std::move(real)), ta_(ta), default_ta_(ta) {
     // 策略是进程内全局的，第一个 KlDevice 构造时设一次；TA 侧只影响 authToken 的 MAC 校验。
     if (AuthRelaxed()) {
@@ -734,8 +783,13 @@ class KlDevice : public BnKeyMintDevice {
     ToFfi(keyParams, &ffi);
     CreationSink sink;
     const bool attesting = has(Tag::ATTESTATION_CHALLENGE);
-    int rc = kl_km_generate_key(ta_, ffi.raw.data(), ffi.raw.size(), OnKeyblob, OnCert, OnParam,
-                                &sink);
+    int rc;
+    {
+      std::lock_guard<std::mutex> pl(g_attest_mu);
+      ApplyPatchLevels(ta_, AIBinder_getCallingUid());
+      rc = kl_km_generate_key(ta_, ffi.raw.data(), ffi.raw.size(), OnKeyblob, OnCert, OnParam,
+                              &sink);
+    }
     if (rc != 0) return ErrorStatus(rc);
     sink.Fill(out);
     auto kc = BuildKeyCharacteristics(keyParams, KeyOrigin::GENERATED);
@@ -784,9 +838,14 @@ class KlDevice : public BnKeyMintDevice {
     FfiParams ffi;
     ToFfi(keyParams, &ffi);
     CreationSink sink;
-    int rc = kl_km_import_key(ta_, ffi.raw.data(), ffi.raw.size(),
-                              static_cast<int32_t>(keyFormat), keyData.data(), keyData.size(),
-                              OnKeyblob, OnCert, OnParam, &sink);
+    int rc;
+    {
+      std::lock_guard<std::mutex> pl(g_attest_mu);
+      ApplyPatchLevels(ta_, AIBinder_getCallingUid());
+      rc = kl_km_import_key(ta_, ffi.raw.data(), ffi.raw.size(),
+                            static_cast<int32_t>(keyFormat), keyData.data(), keyData.size(),
+                            OnKeyblob, OnCert, OnParam, &sink);
+    }
     if (rc != 0) {
       // 走到这里说明软件 TA 拒收这份导入材料（例如非 PKCS#8 的自定义封装）。
       // 导入的密钥不需要 keybox 证词，所以没请求证词时回落到真 TEE：应用能继续导入，
@@ -837,8 +896,13 @@ class KlDevice : public BnKeyMintDevice {
       auto cb = [](void* ctx, const uint8_t* b, size_t n) {
         static_cast<std::vector<uint8_t>*>(ctx)->assign(b, b + n);
       };
-      int rc = kl_km_upgrade_key(ta_, keyBlobToUpgrade.data(), keyBlobToUpgrade.size(),
-                                 ffi.raw.data(), ffi.raw.size(), cb, &result);
+      int rc;
+      {
+        std::lock_guard<std::mutex> pl(g_attest_mu);
+        ApplyPatchLevels(ta_, AIBinder_getCallingUid());
+        rc = kl_km_upgrade_key(ta_, keyBlobToUpgrade.data(), keyBlobToUpgrade.size(),
+                               ffi.raw.data(), ffi.raw.size(), cb, &result);
+      }
       if (rc != 0) return ErrorStatus(rc);
       *out = std::move(result);
       return ndk::ScopedAStatus::ok();

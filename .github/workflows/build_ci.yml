@@ -76,6 +76,9 @@ jobs:
       - name: 文档路径自检
         run: node tools/doc-check.mjs
 
+      - name: 发布链自检（模块版本 vs 更新通道）
+        run: node tools/check-release.mjs
+
       - name: 吊销名单自检
         run: sh tools/check-revoke.sh core/target/release/keylens-core
 

@@ -317,8 +317,8 @@ fn sync_props_flag(paths: &Paths, on: bool) {
 }
 
 /// `.kl-hal-info`：证词版本与补丁级别。os_version 缺省 170000（Android 17）。
-pub fn write_hal_info(paths: &Paths) -> Result<()> {
-    let id = state::read_kv(&paths.file("identity"));
+/// 返回 `(os_version, os_patch, vendor_patch, boot_patch)` 的字符串形式。
+pub fn effective_patch(id: &std::collections::BTreeMap<String, String>) -> (String, String, String, String) {
     let sp = id.get("SECURITY_PATCH").cloned().unwrap_or_default();
     let osv = id
         .get("OS_VERSION")
@@ -340,14 +340,44 @@ pub fn write_hal_info(paths: &Paths) -> Result<()> {
         .cloned()
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| vp.clone());
+    (osv, osp, vp, bp)
+}
+
+pub fn write_hal_info(paths: &Paths) -> Result<()> {
+    let id = state::read_kv(&paths.file("identity"));
+    let (osv, osp, vp, bp) = effective_patch(&id);
     let av = vintf_attest_version();
     let body = format!(
         "os_version={osv}\nos_patch={osp}\nvendor_patch={vp}\nboot_patch={bp}\nattest_version={av}\n"
     );
     let path = paths.file("hal_info");
+    let same = state::read_text(&path).map(|t| t == body).unwrap_or(false);
+    if !same {
+        state::write_atomic(
+            &path,
+            body.as_bytes(),
+            "keystore:keystore",
+            0o600,
+            Some("keystore_data_file"),
+        )
+        .map_err(|e| Error::io("写 .kl-hal-info", e))?;
+    }
+    write_attest_ids(paths)?;
+    write_uid_patch(paths)
+}
+
+/// `.kl-uid-patch`：按调用者 uid 的补丁级别。第一行 `default` 是全局值，其余行来自
+/// `profiles/<包名>.prop` 里显式写过的补丁键（没写的键沿用全局值）。hook 跑在 keystore2
+/// 里读不到 `/data/adb`，所以和 keybox 绑定表一样由 core 摊平成 uid 行。
+pub fn write_uid_patch(paths: &Paths) -> Result<()> {
+    let id = state::read_kv(&paths.file("identity"));
+    let defaults = effective_patch(&id);
+    let profiles = crate::profiles::list(paths);
+    let index = crate::targets::installed_pairs().unwrap_or_default();
+    let body = uid_patch_body(&defaults, &profiles, &index);
+    let path = paths.file("uid_patch");
     if state::read_text(&path).map(|t| t == body).unwrap_or(false) {
-        // 内容没变就别 mv：hook 只是按 IN_MOVED_TO 重载，白写一次还多两次 chown/chcon。
-        return write_attest_ids(paths);
+        return Ok(());
     }
     state::write_atomic(
         &path,
@@ -356,8 +386,58 @@ pub fn write_hal_info(paths: &Paths) -> Result<()> {
         0o600,
         Some("keystore_data_file"),
     )
-    .map_err(|e| Error::io("写 .kl-hal-info", e))?;
-    write_attest_ids(paths)
+    .map_err(|e| Error::io("写 .kl-uid-patch", e))
+}
+
+fn uid_patch_body(
+    defaults: &(String, String, String, String),
+    profiles: &[(String, Vec<(String, String)>)],
+    index: &[(String, i32)],
+) -> String {
+    let (osv, osp, vp, bp) = defaults;
+    let mut out = String::from("# uid os_version os_patch vendor_patch boot_patch\n");
+    out.push_str(&format!("default {osv} {osp} {vp} {bp}\n"));
+    let mut rows: std::collections::BTreeMap<i32, (String, String, String, String)> =
+        std::collections::BTreeMap::new();
+    for (pkg, pairs) in profiles {
+        let Some(uid) = index.iter().find(|(p, _)| p == pkg).map(|(_, u)| *u) else {
+            continue;
+        };
+        let mut row = (osv.clone(), osp.clone(), vp.clone(), bp.clone());
+        let mut seen = false;
+        for (k, v) in pairs {
+            if v.is_empty() {
+                continue;
+            }
+            let slot = match k.as_str() {
+                "OS_VERSION" => Some(&mut row.0),
+                "OS_PATCH" => Some(&mut row.1),
+                "VENDOR_PATCH" => Some(&mut row.2),
+                "BOOT_PATCH" => Some(&mut row.3),
+                _ => None,
+            };
+            if let Some(slot) = slot {
+                *slot = v.clone();
+                seen = true;
+            }
+        }
+        // 只写了 SECURITY_PATCH 的 profile 也要生效：按全局同一套规则推导三个补丁级别。
+        if !seen {
+            if let Some(sp) = pairs.iter().find(|(k, _)| k == "SECURITY_PATCH").map(|(_, v)| v) {
+                row.1 = sp.chars().filter(|c| *c != '-').take(6).collect();
+                row.2 = sp.chars().filter(|c| *c != '-').take(8).collect();
+                row.3 = row.2.clone();
+                seen = true;
+            }
+        }
+        if seen {
+            rows.insert(uid, row);
+        }
+    }
+    for (uid, (o, sp, v, b)) in rows {
+        out.push_str(&format!("{uid} {o} {sp} {v} {b}\n"));
+    }
+    out
 }
 
 /// `.kl-attest-ids`：证词里的设备标识行。空值不写（TA 对缺省字段回显请求值）。
@@ -527,6 +607,55 @@ mod tests {
         for k in SHOWN {
             assert!(ALLOWED.contains(&k), "SHOWN 里的 {k} 不可写");
         }
+    }
+
+    fn kv(pairs: &[(&str, &str)]) -> std::collections::BTreeMap<String, String> {
+        pairs
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect()
+    }
+
+    /// 按应用补丁表：只覆盖 profile 里真的写过的键，其余沿用全局；没装的包不出现。
+    #[test]
+    fn uid_patch_rows_override_only_what_profile_sets() {
+        let defaults = (
+            "170000".to_string(),
+            "202611".to_string(),
+            "20261101".to_string(),
+            "20261101".to_string(),
+        );
+        let profiles = vec![
+            (
+                "com.a".to_string(),
+                vec![("SECURITY_PATCH".to_string(), "2025-10-05".to_string())],
+            ),
+            (
+                "com.b".to_string(),
+                vec![("OS_PATCH".to_string(), "202501".to_string())],
+            ),
+            (
+                "com.missing".to_string(),
+                vec![("OS_PATCH".to_string(), "202401".to_string())],
+            ),
+        ];
+        let index = vec![("com.a".to_string(), 10001i32), ("com.b".to_string(), 10002)];
+        let body = uid_patch_body(&defaults, &profiles, &index);
+        let lines: Vec<&str> = body.lines().filter(|l| !l.starts_with('#')).collect();
+        assert_eq!(lines[0], "default 170000 202611 20261101 20261101");
+        assert_eq!(lines[1], "10001 170000 202510 20251005 20251005");
+        assert_eq!(lines[2], "10002 170000 202501 20261101 20261101");
+        assert!(!body.contains("202401"), "未安装的包不该出现在表里");
+    }
+
+    #[test]
+    fn uid_patch_without_profiles_is_only_the_default_line() {
+        let defaults = effective_patch(&kv(&[("SECURITY_PATCH", "2026-11-05")]));
+        assert_eq!(defaults.1, "202611");
+        assert_eq!(defaults.2, "20261105");
+        let body = uid_patch_body(&defaults, &[], &[]);
+        assert_eq!(body.lines().filter(|l| !l.starts_with('#')).count(), 1);
+        assert!(body.contains("default 170000 202611 20261105 20261105"));
     }
 
     fn temp_paths(tag: &str) -> Paths {

@@ -96,11 +96,8 @@ export function section(title, ...kids) {
   return box;
 }
 
-/** 图标砖：40px 容器色圆角方块，放一枚图标（Opticon 的 IconTile）。 */
-export function tile(name, opts = {}) {
-  const t = el('span', 'kl-entry-icon' + (opts.cls ? ' ' + opts.cls : ''));
-  t.appendChild(icon(name));
-  return t;
+export function panelGroup(title, ...panels) {
+  return section(title, el('div', 'kl-panel-group', ...panels.flat()));
 }
 
 /**
@@ -128,11 +125,10 @@ export function hero(opts = {}) {
   return box;
 }
 
-/** 菜单行：图标砖 + 标题/说明 + 右侧箭头（Opticon 的 MenuRow）。 */
 export function menuRow(opts = {}) {
   const item = el('button', 'kl-entry');
   item.type = 'button';
-  if (opts.icon) item.appendChild(tile(opts.icon));
+  if (opts.icon) item.appendChild(el('span', 'kl-entry-icon', icon(opts.icon)));
   const t = el('div', 'kl-entry-text');
   t.appendChild(el('span', 'kl-entry-label', opts.label));
   if (opts.desc) t.appendChild(el('span', 'kl-entry-desc', opts.desc));
@@ -144,12 +140,6 @@ export function menuRow(opts = {}) {
 }
 
 /** 分组行容器：首行上圆角、末行下圆角由 CSS 按 :first/:last 处理。 */
-export function groupRows(...kids) {
-  const box = el('div', 'kl-entries');
-  for (const k of kids.flat(3)) if (k) box.appendChild(k);
-  return box;
-}
-
 export function card(cls, ...kids) {
   return el('div', 'kl-card' + (cls ? ' ' + cls : ''), ...kids);
 }
@@ -318,24 +308,33 @@ export function selectField(opts = {}) {
   return wrap;
 }
 
-export function switchRow(label, checked, onChange, hint) {
-  const wrap = el('label', 'kl-switch-row');
-  const text = el('div', 'kl-switch-text');
+export function switchRow(label, checked, onChange, hint, opts = {}) {
+  const wrap = el('div', 'kl-switch-row' + (opts.cls ? ' ' + opts.cls : ''));
+  const control = el('button', 'kl-switch-control');
+  control.type = 'button';
+  control.disabled = !onChange;
+  control.setAttribute('role', 'switch');
+  control.setAttribute('aria-label', label);
+  control.setAttribute('aria-checked', String(!!checked));
+  const text = el('span', 'kl-switch-text');
   text.appendChild(el('span', 'kl-switch-label', label));
   if (hint) text.appendChild(el('span', 'kl-switch-hint', hint));
   wrap.appendChild(text);
-  const sw = el('span', 'kl-switch' + (checked ? ' on' : ''));
-  const knob = el('span', 'kl-switch-knob');
-  sw.appendChild(knob);
-  wrap.appendChild(sw);
-  const input = el('input', 'kl-switch-input');
-  input.type = 'checkbox';
-  input.checked = !!checked;
-  input.addEventListener('change', () => {
-    sw.classList.toggle('on', input.checked);
-    if (onChange) onChange(input.checked);
+  const sw = el('span', 'kl-switch', el('span', 'kl-switch-knob'));
+  sw.setAttribute('aria-hidden', 'true');
+  control.appendChild(sw);
+  wrap.appendChild(control);
+  let pending = false;
+  control.addEventListener('click', async () => {
+    if (!onChange || pending) return;
+    const next = control.getAttribute('aria-checked') !== 'true';
+    pending = true;
+    try {
+      if (await onChange(next) !== false) control.setAttribute('aria-checked', String(next));
+    } finally {
+      pending = false;
+    }
   });
-  wrap.appendChild(input);
   return wrap;
 }
 

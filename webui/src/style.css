@@ -1,9 +1,9 @@
 /* KeyLens WebUI —— MD3 Expressive 表达层（2026-11-30 重做）。
  *
  * 设计参照 Opticon（Compose / MaterialExpressiveTheme）：
- *   · 大圆角卡片（28px）+ 1px outlineVariant 描边，不靠阴影分层
+ *   · 内容使用低对比底色和统一圆角，不给每一行单独套框
  *   · 悬浮药丸底部导航（52px 行高 + 6px 内边距 = 64px 药丸，圆角 32px）
- *   · 分组行（首行上圆角、末行下圆角、中间 8px），组内 2px 缝
+ *   · 独立任务用独立板块，同类明细归在一组
  *   · Kicker / 组标题用 primary 色，正文用 onSurface
  *   · 强调用色块，不用彩色描边
  *
@@ -77,8 +77,15 @@
   --kl-font: "Roboto", system-ui, -apple-system, "Segoe UI", "Noto Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif;
   --kl-mono: ui-monospace, "SF Mono", "Cascadia Mono", "Roboto Mono", Menlo, monospace;
   --kl-max: 640px;
-  --kl-gap-page: 16px;
-  --kl-gap-list: 13px;
+  --kl-gap-page: 20px;
+  --kl-gap-list: 18px;
+  --kl-panel-gap: 2px;
+  --kl-panel-inner-radius: 8px;
+  --kl-panel-outer-radius: 28px;
+  --kl-panel-surface: var(--md-sys-color-surface-container-high);
+  --kl-content-inset: 16px;
+  --kl-content-radius: 9px;
+  --kl-content-surface: var(--md-sys-color-surface-container);
   --kl-gap-group: 2px;
 
   /* 运动：Expressive 用稍有回弹的缓动 */
@@ -254,17 +261,6 @@ body {
   overscroll-behavior-y: contain;
 }
 
-body::before {
-  /* 顶部一层极淡的品牌光：让留白不显得死板 */
-  content: "";
-  position: fixed;
-  inset: -30% -20% auto -20%;
-  height: 60vh;
-  background: radial-gradient(60% 60% at 50% 0%, color-mix(in srgb, var(--md-sys-color-primary-container) 70%, transparent), transparent 70%);
-  pointer-events: none;
-  z-index: 0;
-}
-
 button {
   font: inherit;
   color: inherit;
@@ -309,11 +305,32 @@ a {
 
 .kl-app {
   position: relative;
-  z-index: 1;
-  min-height: 100vh;
+  height: 100vh;
+  height: 100dvh;
   display: flex;
   flex-direction: column;
 }
+
+.kl-stage {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.kl-screen {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  touch-action: pan-y pinch-zoom;
+  background: var(--md-sys-color-surface);
+}
+
+.kl-screen-preview { pointer-events: none; }
+.kl-screen-settle { transition: transform 175ms var(--kl-ease); }
 
 .kl-topbar {
   position: sticky;
@@ -321,20 +338,20 @@ a {
   z-index: 20;
   display: flex;
   align-items: center;
-  gap: 12px;
+  flex: none;
+  gap: 10px;
   width: 100%;
   max-width: var(--kl-max);
   margin: 0 auto;
-  padding: 16px var(--kl-gap-page) 10px;
-  /* Opticon：TopAppBar 容器色 surfaceContainerLow（不透明，滚动内容不从标题后透出来） */
-  background: var(--md-sys-color-surface-container-low);
-  transition: padding var(--kl-dur) var(--kl-ease);
+  padding: 18px var(--kl-gap-page) 12px;
+  min-height: 66px;
+  background: var(--md-sys-color-surface);
+  transition: background var(--kl-dur) var(--kl-ease);
   border-bottom: 1px solid transparent;
 }
 
 .kl-topbar.compact {
-  padding-top: 8px;
-  padding-bottom: 6px;
+  background: var(--md-sys-color-surface-container-low);
 }
 
 /* 顶栏返回箭头：Opticon navigationIcon 贴左边距（图标按钮自带 8 内边距，所以左移 8） */
@@ -349,23 +366,6 @@ a {
   gap: 12px;
   min-width: 0;
   flex: 1;
-}
-
-.kl-mark {
-  /* Opticon OpticonMark：圆底取主色、字形取 onPrimary（和桌面图标同一种渲染） */
-  width: 40px;
-  height: 40px;
-  border-radius: var(--md-sys-shape-full);
-  display: grid;
-  place-items: center;
-  background: var(--md-sys-color-primary);
-  color: var(--md-sys-color-on-primary);
-  flex: none;
-}
-
-.kl-mark .kl-icon {
-  width: 22px;
-  height: 22px;
 }
 
 .kl-topbar-titles {
@@ -388,15 +388,6 @@ a {
 
 .kl-topbar.compact .kl-topbar-title {
   font-size: 22px;
-}
-
-.kl-topbar-sub {
-  /* bodySmall 12sp */
-  font-size: 12px;
-  color: var(--md-sys-color-on-surface-variant);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 
 .kl-topbar-tools {
@@ -430,13 +421,14 @@ a {
   color: var(--md-sys-color-on-warning-container);
 }
 
-/* 页面容器：左右 16、底部给悬浮导航让位 */
 .kl-view {
-  flex: 1;
+  flex: 1 0 auto;
   width: 100%;
   max-width: var(--kl-max);
   margin: 0 auto;
-  padding: 6px var(--kl-gap-page) var(--kl-nav-space);
+  padding: 12px var(--kl-gap-page) var(--kl-nav-space);
+  padding-left: max(var(--kl-gap-page), env(safe-area-inset-left, 0px));
+  padding-right: max(var(--kl-gap-page), env(safe-area-inset-right, 0px));
   display: flex;
   flex-direction: column;
   gap: var(--kl-gap-list);
@@ -461,14 +453,19 @@ a {
   border-radius: 32px;
   background: var(--md-sys-color-surface-container);
   border: 1px solid var(--kl-pill-border);
-  box-shadow: var(--md-sys-elevation-4);
-  transition: transform 260ms var(--kl-ease), opacity 260ms var(--kl-ease);
+  box-shadow: var(--md-sys-elevation-2);
+  touch-action: none;
+  user-select: none;
+  transition: transform 260ms var(--kl-ease);
 }
 
 .kl-nav.hidden {
-  transform: translateX(-50%) translateY(calc(100% + 40px)) scale(0.94);
-  opacity: 0;
+  transform: translateX(-50%) translateY(calc(100% + var(--kl-nav-inset) + 8px)) scale(0.94);
   pointer-events: none;
+}
+
+.kl-view-secondary {
+  padding-bottom: calc(24px + env(safe-area-inset-bottom, 0px));
 }
 
 /* 导航项 = 会展开的药丸：未选中只有 44dp 圆 halo + 图标；
@@ -541,7 +538,7 @@ a {
 
 /* 拖拽：整颗药丸可拿起来（Opticon FloatingNavBar），源格变淡、目标格泛主色 */
 .kl-nav-item.kl-drag-source {
-  background: color-mix(in srgb, var(--md-sys-color-secondary-container) 42%, transparent);
+  background: var(--md-sys-color-surface-container-highest);
 }
 
 .kl-nav-item.kl-drag-source .kl-nav-label {
@@ -553,16 +550,12 @@ a {
 }
 
 .kl-nav-item.kl-drag-target {
-  background: color-mix(in srgb, var(--md-sys-color-primary) 12%, transparent);
-  color: var(--md-sys-color-primary);
+  background: var(--md-sys-color-primary-container);
+  color: var(--md-sys-color-on-primary-container);
 }
 
 .kl-nav-item.kl-drag-target .kl-nav-halo {
   background: color-mix(in srgb, var(--md-sys-color-primary) 22%, transparent);
-}
-
-.kl-nav-dragging .kl-nav-item {
-  transition: none;
 }
 
 .kl-nav-ghost {
@@ -579,7 +572,6 @@ a {
   color: var(--md-sys-color-on-primary-container);
   box-shadow: var(--md-sys-elevation-3);
   pointer-events: none;
-  transition: left 60ms linear;
 }
 
 .kl-nav-ghost .kl-icon {
@@ -593,7 +585,6 @@ a {
   display: flex;
   flex-direction: column;
   gap: var(--kl-gap-list);
-  animation: kl-page-in 260ms var(--kl-ease) both;
 }
 
 @keyframes kl-page-in {
@@ -647,26 +638,40 @@ a {
   gap: 8px;
 }
 
+.kl-panel-group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--kl-panel-gap);
+}
+
+.kl-panel-group > :nth-child(n) {
+  border-radius: var(--kl-panel-inner-radius);
+  background: var(--kl-panel-surface);
+}
+
+.kl-panel-group > :first-child {
+  border-start-start-radius: var(--kl-panel-outer-radius);
+  border-start-end-radius: var(--kl-panel-outer-radius);
+}
+
+.kl-panel-group > :last-child {
+  border-end-start-radius: var(--kl-panel-outer-radius);
+  border-end-end-radius: var(--kl-panel-outer-radius);
+}
+
 .kl-section-title {
-  /* titleSmallEmphasized + 主色，只留左右 16（Opticon GroupTitle 没有上内边距） */
-  font-size: 14px;
+  font-size: 13px;
   font-weight: 600;
   letter-spacing: 0.1px;
   color: var(--md-sys-color-primary);
-  padding: 0 16px;
-}
-
-.kl-section > .kl-card + .kl-card,
-.kl-section > .kl-fold + .kl-fold {
-  margin-top: var(--kl-gap-group);
+  padding-inline: var(--kl-content-inset);
+  margin-bottom: 3px;
 }
 
 .kl-card {
-  background: var(--md-sys-color-surface-container-high);
-  /* Opticon 的 OpticonCard 不描边：深色下阴影看不见，surfaceContainerHigh 已足够分层；
-   * 全仓只有底栏药丸画 1dp outlineVariant。 */
-  border-radius: var(--md-sys-shape-xl);
-  padding: 16px;
+  background: var(--kl-content-surface);
+  border-radius: var(--kl-content-radius);
+  padding: var(--kl-content-inset);
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -679,32 +684,13 @@ a {
   overflow: hidden;
 }
 
-/* 旧页面把开关行/说明行塞进 .kl-card-pad：让它退化成一条条无框的行，
- * 免得「卡片里再套卡片」出现双层圆角。 */
-.kl-card-pad > .kl-switch-row,
-.kl-card-pad > .kl-switch-row-flat {
-  background: transparent;
-  border-color: transparent;
-  border-radius: 0;
-  min-height: 56px;
-  padding: 10px 14px;
-}
-
-.kl-card-pad > .kl-switch-row:active {
-  background: var(--md-sys-color-surface-container-highest);
-}
-
-.kl-card-pad > .kl-switch-row + .kl-switch-row {
-  border-top: 1px solid var(--kl-hairline);
-}
-
 .kl-card-pad > .kl-row,
 .kl-card-pad > .kl-row-between {
-  padding: 7px 14px;
+  padding: 8px var(--kl-content-inset);
 }
 
 .kl-card-pad > .kl-field {
-  padding: 5px 14px;
+  padding: 8px var(--kl-content-inset);
 }
 
 .kl-card-pad > .kl-field + .kl-field {
@@ -712,23 +698,16 @@ a {
 }
 
 .kl-listcard {
-  background: var(--md-sys-color-surface-container-high);
-  border-radius: var(--md-sys-shape-xl);
+  background: var(--kl-content-surface);
+  border-radius: var(--kl-content-radius);
   display: flex;
   flex-direction: column;
+  padding: 0;
   overflow: hidden;
 }
 
 .kl-listcard > * + * {
-  border-top: 1px solid var(--md-sys-color-outline-variant);
-}
-
-/* 分组行：Opticon `groupRowShape` —— 首行上 28、末行下 28、组内行之间 8（用小圆角），
- * 行与行之间留 2px 缝（`--kl-gap-group`）。行本身不描边（见 .kl-card 的说明）。 */
-.kl-entries {
-  display: flex;
-  flex-direction: column;
-  gap: var(--kl-gap-group);
+  border-top: 1px solid var(--kl-hairline);
 }
 
 .kl-entry {
@@ -736,28 +715,15 @@ a {
   align-items: center;
   gap: 14px;
   width: 100%;
-  min-height: 62px;
-  padding: 12px 16px;
-  border-radius: var(--md-sys-shape-xs);
-  background: var(--md-sys-color-surface-container-high);
+  min-height: 72px;
+  padding: 12px var(--kl-content-inset);
+  border: 0;
+  border-radius: var(--kl-content-radius);
+  background: var(--kl-content-surface);
   color: inherit;
   text-align: left;
   cursor: pointer;
   transition: background 140ms var(--kl-ease), transform 140ms var(--kl-ease);
-}
-
-.kl-entry:first-child {
-  border-top-left-radius: var(--md-sys-shape-xl);
-  border-top-right-radius: var(--md-sys-shape-xl);
-}
-
-.kl-entry:last-child {
-  border-bottom-left-radius: var(--md-sys-shape-xl);
-  border-bottom-right-radius: var(--md-sys-shape-xl);
-}
-
-.kl-entry:only-child {
-  border-radius: var(--md-sys-shape-xl);
 }
 
 .kl-entry:active {
@@ -765,13 +731,12 @@ a {
   transform: scale(0.995);
 }
 
-/* 图标砖：40dp、容器色，Opticon IconTile（容器 surfaceContainerHighest、内容 onSurfaceVariant、图标 22dp） */
 .kl-entry-icon {
   width: 40px;
   height: 40px;
-  border-radius: var(--md-sys-shape-sm);
   display: grid;
   place-items: center;
+  border-radius: var(--md-sys-shape-sm);
   background: var(--md-sys-color-surface-container-highest);
   color: var(--md-sys-color-on-surface-variant);
   flex: none;
@@ -782,29 +747,24 @@ a {
   height: 22px;
 }
 
-.kl-card .kl-entry-icon,
-.kl-entry .kl-entry-icon {
-  background: var(--md-sys-color-surface-container-highest);
-}
-
 .kl-entry-text {
   flex: 1;
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 4px;
 }
 
 .kl-entry-label {
   /* titleMedium：16sp / 500 */
   font-size: 16px;
-  font-weight: 500;
+  font-weight: 600;
   letter-spacing: 0.15px;
 }
 
 .kl-entry-desc {
   /* bodyMedium：14sp */
-  font-size: 14px;
+  font-size: 13px;
   color: var(--md-sys-color-on-surface-variant);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -823,31 +783,18 @@ a {
   position: relative;
   display: flex;
   flex-direction: column;
-  gap: 14px;
-  padding: 18px;
-  border-radius: var(--md-sys-shape-xl);
+  gap: 12px;
+  padding: 20px var(--kl-content-inset);
+  border-radius: var(--kl-content-radius);
   background: var(--md-sys-color-primary-container);
   color: var(--md-sys-color-on-primary-container);
   overflow: hidden;
   isolation: isolate;
 }
 
-.kl-hero::after {
-  /* 右上角的光晕，替代 Opticon 的大图标水印：纯 CSS，不引额外 SVG */
-  content: "";
-  position: absolute;
-  top: -60px;
-  right: -50px;
-  width: 200px;
-  height: 200px;
-  border-radius: 50%;
-  background: radial-gradient(circle, color-mix(in srgb, currentColor 14%, transparent), transparent 68%);
-  z-index: -1;
-}
-
 .kl-hero-ok {
-  background: var(--md-sys-color-success-container);
-  color: var(--md-sys-color-on-success-container);
+  background: var(--kl-content-surface);
+  color: var(--md-sys-color-on-surface);
 }
 
 .kl-hero-bad {
@@ -857,7 +804,8 @@ a {
 
 .kl-hero-top {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
+  justify-content: space-between;
   gap: 12px;
 }
 
@@ -866,9 +814,6 @@ a {
   align-items: center;
   gap: 6px;
   align-self: flex-start;
-  padding: 5px 11px 5px 8px;
-  border-radius: var(--md-sys-shape-full);
-  background: color-mix(in srgb, currentColor 12%, transparent);
   font-size: 12px;
   font-weight: 600;
   letter-spacing: 0.1px;
@@ -880,7 +825,7 @@ a {
 }
 
 .kl-hero-title {
-  font-size: 24px;
+  font-size: 20px;
   line-height: 1.18;
   font-weight: 600;
   letter-spacing: -0.4px;
@@ -1173,10 +1118,8 @@ a {
 /* ---------- 折叠块 ---------- */
 
 .kl-fold {
-  border-radius: var(--md-sys-shape-xl);
-  background: var(--md-sys-color-surface-container-high);
-  border: 1px solid var(--kl-hairline);
-  overflow: hidden;
+  border-radius: var(--kl-content-radius);
+  background: var(--kl-content-surface);
 }
 
 .kl-fold-head {
@@ -1184,8 +1127,8 @@ a {
   align-items: center;
   gap: 10px;
   width: 100%;
-  min-height: 54px;
-  padding: 12px 14px;
+  min-height: 58px;
+  padding: 14px var(--kl-content-inset);
   border: 0;
   background: transparent;
   color: inherit;
@@ -1196,11 +1139,10 @@ a {
 .kl-fold-caret {
   display: grid;
   place-items: center;
-  width: 28px;
-  height: 28px;
-  border-radius: 50%;
-  background: var(--md-sys-color-surface-container);
-  color: var(--md-sys-color-primary);
+  order: 1;
+  width: 20px;
+  height: 20px;
+  color: var(--md-sys-color-on-surface-variant);
   transition: transform 180ms var(--kl-ease);
   flex: none;
 }
@@ -1220,7 +1162,7 @@ a {
 .kl-fold-hint {
   font-size: 12px;
   color: var(--md-sys-color-on-surface-variant);
-  flex: 2;
+  flex: 1.5;
   text-align: right;
   min-width: 0;
 }
@@ -1229,7 +1171,7 @@ a {
   display: flex;
   flex-direction: column;
   gap: 10px;
-  padding: 2px 14px 14px;
+  padding: 2px var(--kl-content-inset) var(--kl-content-inset);
 }
 
 /* ---------- 芯片 / 徽章 ---------- */
@@ -1324,7 +1266,7 @@ a {
   display: flex;
   align-items: flex-start;
   gap: 8px;
-  font-size: 12px;
+  font-size: 13px;
 }
 
 .kl-problem-bad {
@@ -1338,7 +1280,7 @@ a {
 .kl-problem-list {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 12px;
 }
 
 /* ---------- 表单 ---------- */
@@ -1366,9 +1308,9 @@ a {
   width: 100%;
   min-height: 46px;
   padding: 12px 14px;
-  border-radius: var(--md-sys-shape-md);
-  border: 1px solid var(--md-sys-color-outline);
-  background: var(--md-sys-color-surface-container-lowest);
+  border-radius: var(--md-sys-shape-sm);
+  border: 1px solid var(--kl-hairline);
+  background: var(--md-sys-color-surface-container-low);
   color: var(--md-sys-color-on-surface);
   font: inherit;
   font-size: 14px;
@@ -1403,6 +1345,10 @@ textarea.kl-input {
   gap: 10px;
 }
 
+.kl-form-card {
+  gap: 14px;
+}
+
 @media (max-width: 420px) {
   .kl-form-grid {
     grid-template-columns: minmax(0, 1fr);
@@ -1413,29 +1359,39 @@ textarea.kl-input {
   display: flex;
   align-items: center;
   gap: 12px;
-  min-height: 54px;
-  padding: 10px 14px;
-  border-radius: var(--md-sys-shape-sm);
-  background: var(--md-sys-color-surface-container-high);
-  border: 1px solid var(--kl-hairline);
-  cursor: pointer;
-  position: relative;
+  width: 100%;
+  min-height: 68px;
+  padding: 8px 12px 8px var(--kl-content-inset);
+  border-radius: var(--kl-panel-outer-radius);
+  background: var(--kl-panel-surface);
 }
 
-.kl-switch-row:first-child {
-  border-top-left-radius: var(--md-sys-shape-xl);
-  border-top-right-radius: var(--md-sys-shape-xl);
-}
-
-.kl-switch-row:last-child {
-  border-bottom-left-radius: var(--md-sys-shape-xl);
-  border-bottom-right-radius: var(--md-sys-shape-xl);
-}
-
-.kl-switch-row-flat {
+.kl-switch-control {
+  display: grid;
+  place-items: center;
+  flex: none;
+  min-width: 60px;
+  min-height: 48px;
+  border: 0;
+  padding: 0;
+  border-radius: var(--md-sys-shape-full);
   background: transparent;
-  border-color: transparent;
-  border-radius: var(--md-sys-shape-md);
+  cursor: pointer;
+}
+
+.kl-switch-control:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.kl-switch-control:focus-visible {
+  outline: 2px solid var(--md-sys-color-primary);
+  outline-offset: -2px;
+}
+
+.kl-switch-row-inset {
+  background: var(--md-sys-color-surface-container-low);
+  border-radius: var(--kl-panel-inner-radius);
 }
 
 .kl-switch-text {
@@ -1447,8 +1403,8 @@ textarea.kl-input {
 }
 
 .kl-switch-label {
-  font-size: 14px;
-  font-weight: 500;
+  font-size: 15px;
+  font-weight: 600;
 }
 
 .kl-switch-hint {
@@ -1462,44 +1418,34 @@ textarea.kl-input {
   height: 32px;
   border-radius: var(--md-sys-shape-full);
   background: var(--md-sys-color-surface-container-highest);
-  border: 2px solid var(--md-sys-color-outline);
+  box-shadow: inset 0 0 0 2px var(--md-sys-color-outline);
   flex: none;
-  transition: background 180ms var(--kl-ease), border-color 180ms var(--kl-ease);
+  transition: background 180ms var(--kl-ease), box-shadow 180ms var(--kl-ease);
 }
 
 .kl-switch-knob {
   position: absolute;
   top: 50%;
-  left: 6px;
+  inset-inline-start: 8px;
   width: 16px;
   height: 16px;
   border-radius: 50%;
-  background: var(--md-sys-color-outline);
   transform: translateY(-50%);
-  transition: left 180ms var(--kl-ease-emph), width 180ms var(--kl-ease), height 180ms var(--kl-ease),
-    background 180ms var(--kl-ease);
+  background: var(--md-sys-color-outline);
+  transition: inset-inline-start 180ms var(--kl-ease), width 180ms var(--kl-ease),
+    height 180ms var(--kl-ease), background 180ms var(--kl-ease);
 }
 
-.kl-switch.on {
+.kl-switch-control[aria-checked="true"] .kl-switch {
   background: var(--md-sys-color-primary);
-  border-color: var(--md-sys-color-primary);
+  box-shadow: none;
 }
 
-.kl-switch.on .kl-switch-knob {
-  left: 26px;
+.kl-switch-control[aria-checked="true"] .kl-switch-knob {
+  inset-inline-start: 24px;
   width: 24px;
   height: 24px;
   background: var(--md-sys-color-on-primary);
-}
-
-.kl-switch-input {
-  position: absolute;
-  inset: 0;
-  opacity: 0;
-  width: 100%;
-  height: 100%;
-  margin: 0;
-  cursor: pointer;
 }
 
 /* ---------- 选择器 / 列表 ---------- */
@@ -1588,6 +1534,47 @@ button.kl-kb-row {
 .kl-kb-active {
   border-color: color-mix(in srgb, var(--md-sys-color-primary) 55%, transparent);
   background: color-mix(in srgb, var(--md-sys-color-primary-container) 42%, var(--md-sys-color-surface-container-high));
+}
+
+/* 排除：强制走真 TEE。用中性容器色 + 虚线边，既不抢「已选」的主色，也能一眼区分。 */
+.kl-pkg-off {
+  background: var(--md-sys-color-surface-container);
+  border-style: dashed;
+  border-color: color-mix(in srgb, var(--md-sys-color-error) 38%, var(--kl-hairline));
+}
+
+.kl-pkg-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.kl-kb-list:has(> .kl-kb, > .kl-kb-row) {
+  gap: 0;
+  background: var(--kl-content-surface);
+  border-radius: var(--kl-content-radius);
+  overflow: clip;
+}
+
+.kl-listcard > .kl-pkg,
+.kl-kb-list > .kl-kb,
+.kl-kb-list > .kl-kb-row {
+  padding-inline: var(--kl-content-inset);
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+.kl-listcard > .kl-pkg + .kl-pkg,
+.kl-kb-list > .kl-kb + .kl-kb,
+.kl-kb-list > .kl-kb-row + .kl-kb-row {
+  border-top: 1px solid var(--kl-hairline);
+}
+
+.kl-listcard > .kl-pkg-on,
+.kl-kb-list > .kl-kb-active {
+  background: color-mix(in srgb, var(--md-sys-color-primary-container) 38%, var(--kl-content-surface));
 }
 
 .kl-kb-line1,
@@ -1722,7 +1709,35 @@ button.kl-kb-row {
 }
 
 .kl-seg-label {
-  font-size: 14px;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.kl-theme-panel {
+  gap: 8px;
+  padding-block: 12px;
+}
+
+.kl-theme-panel .kl-segmented {
+  align-self: stretch;
+  padding: 0;
+  gap: 4px;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+}
+
+.kl-theme-panel .kl-seg {
+  flex: 1 1 0;
+  min-height: 40px;
+  justify-content: center;
+  padding-inline: 8px;
+  border-radius: 6px;
+  background: var(--md-sys-color-surface-container-low);
+}
+
+.kl-theme-panel .kl-seg.active {
+  background: var(--md-sys-color-primary-container);
 }
 
 .kl-tab-count {
@@ -1796,13 +1811,18 @@ button.kl-kb-row {
 
 /* ---------- 日志 / 进度 ---------- */
 
+.kl-log-toolbar {
+  align-items: center;
+  padding: 0;
+  margin-bottom: -8px;
+}
+
 .kl-log {
   max-height: 46vh;
   overflow: auto;
-  padding: 12px 14px;
-  border-radius: var(--md-sys-shape-lg);
-  background: var(--md-sys-color-surface-container-lowest);
-  border: 1px solid var(--kl-hairline);
+  padding: 12px var(--kl-content-inset);
+  border-radius: var(--kl-content-radius);
+  background: var(--kl-content-surface);
   font-family: var(--kl-mono);
   font-size: 12px;
   line-height: 1.65;

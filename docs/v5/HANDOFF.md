@@ -59,9 +59,10 @@ docs/v5/     ARCH.md（决策与现状）、PI-DEBUG.md（三绿根因）、DUCK
 - **命令契约**：`keylens-core <命令> k=v …`，输出单个 JSON：
   成功 `{"ok":true,"api":5,"version":"5.0.0","data":{…}}`；
   失败 `{"ok":false,…,"error":{"code":"E_…","message":"…"}}`。
-  退出码 0 成功 / 1 运行时 / 2 参数 / 3 未知或未实现。共 **32 条命令**，注册表在
+  退出码 0 成功 / 1 运行时 / 2 参数 / 3 未知或未实现。共 **35 条命令**，注册表在
   `core/src/registry.rs`（`contract` 命令输出全表，界面按它做契约对拍）。2026-11-30
-  按 AlwaysStrong / OMK 的功能面对齐收口了一次，删掉 16 条诊断与便利命令（见 §24）。
+  按 AlwaysStrong / OMK 的功能面对齐收口了一次，删掉 16 条诊断与便利命令（见 §24）；
+  2026-12-02 补回三条按应用粒度的能力（`deny-apps`、`profile`、`import-ts`，见 §28）。
 - **开机**：`post-fs-data.sh` → `core boot early`（种子、属性）；`service.sh` 等
   `sys.boot_completed` → `core boot late`（HAL/IDENT/选箱/名单/同步库/注入），再起
   `keylens-watch` 与六小时一轮的管家（prune 过期池项、吊销检查、重跑 boot late）。
@@ -128,7 +129,7 @@ node tools/pi-play.mjs --wait 40                                             # �
 | `tools/host-tests.sh` | KeyMint 侧 host 单测，离线可跑（自动补 `hex` 替身，56 项） |
 | `tools/play-cert.py` | 从原版 base.apk 的签名块生成 `native/keylens-identity/play_cert.h` |
 | `tools/webui-build.mjs` | 界面打包成单文件，`--check` 供 CI 断言不过期 |
-| `tools/ui-render.mjs` | 40 项界面渲染自检（假 DOM，无浏览器） |
+| `tools/ui-render.mjs` | 79 项界面渲染自检（假 DOM，无浏览器） |
 | `tools/ui-style-check.mjs` | JS 里出现的每个 `kl-*` 类都必须在 `style.css` 里有规则（挂在构建里） |
 | `tools/ui-layout-check.mjs` | 无头浏览器 + CDP 真排版：溢出/导航/点击目标/字号/对比度，`--shot --dark --width` |
 | `tools/gen.mjs` | schema → Rust / C 头生成，`--check` 校验 |
@@ -1159,7 +1160,7 @@ HAL 版本与门禁、keybox 剩余天数、名单条数，全部来自 `status`
 | `attest-log` / `boot-hash` | 出证审计与启动度量摘要，排障时才看 | 运行日志（`log`）+ `keybox-verify` |
 | `backups` / `backup-create` / `backup-restore` / `backup-delete` | 备份 `/data/adb/keylens` 的便利功能，与「出证能不能成」无关 | 手动 `adb pull`（模块目录 0700，本来就要 root） |
 | `update-fetch` / `update-install` | 应用内更新器；参照方案都交给 root 管理器就地更新 | 重新刷模块压缩包 |
-| `profile-list` / `profile-save` / `profile-delete` | 按应用覆盖身份字段。**按应用 keybox（`keybox-bind`）保留**，身份按应用覆盖去掉 | 全局 `identity-save` |
+| `profile-list` / `profile-save` / `profile-delete` | 按应用覆盖身份字段。**按应用 keybox（`keybox-bind`）保留**，身份按应用覆盖去掉 | 全局 `identity-save`（2026-12-02 以一条 `profile` 命令部分回补，见 §28） |
 
 保留的 31 条分成六块：状态与契约（contract、status、doctor、pi、log、clear-log）、
 名单（targets、apps、restore-apps、remove-apps、autosync）、身份（identity、identity-save、
@@ -1514,3 +1515,113 @@ Opticon 的源码。取到源码（`D:\Github Repositories\Opticon`，Kotlin/Com
 - 无头浏览器实测（`tools/ui-layout-check.mjs` 新增 4 项，用 CDP `Input.dispatchMouseEvent` 真拖）：
   幽灵光圈 `44px | rgb(255, 216, 230)`、松手切到设置、松手后光圈移除、
   活动格圆晕 `color(srgb 1 0.972549 0.972549 / 0.22)`。
+
+## 28. 按 PIF / TrickyStore / OMK 对齐能力面（2026-12-02）
+
+起点是一次只读审计：先分清「架构差异」与「真缺口」。KeyLens 是**按 UID 把整条 KeyMint 请求路由
+到软件 TA**，OMK 是**在 IKeystoreService 层逐方法拦截**；所以 OMK 的 `[intercept]` 十项开关、
+`?`/`!` 双模式、Action 按钮这些东西换架构才能有，不属于本模块该抄的。真正缺的是三类：
+**UI 没暴露已实现的能力**、**名单只有「要拦」没有「不拦」**、**发布/配置链没闭环**。
+
+### 28.1 名单补排除语义（`deny-apps`）
+
+- 新状态文件 `home/deny`（`schema/paths.json` 新增 `deny`），一行一个包名。
+- `core/src/targets.rs`：`read_deny` / `set_deny`；`resolve_with` 先减 deny，全排除时快照写 `"0\n"`
+  并返回 `"all-denied"`；`ensure_fixed_with` 对 deny 内的固定目标跳过补回；`autosync` 不加入
+  deny 内的包并从名单剔除；`seed_list` 不写 deny 内的包。层级固定 **排除 > 固定目标 > 自动同步**。
+- `core/src/cmd/targets.rs`：`deny_apps`（`list` / `add pkg…` / `del pkg…`，位置参数传进来后再按
+  逗号拆）；`mutate`（restore-apps）会顺手 `set_deny(..., false)`，加入与排除互斥。
+- 界面：名单页加「排除」页签、行尾排除按钮、`kl-pkg-off` 虚线行；排除 GMS/Vending 会让三绿失效，
+  提示写在页面说明里。
+- 单测 3 个：`deny_moves_package_out_of_targets`、`denied_uid_never_reaches_the_hook_snapshot`、
+  `denying_everything_leaves_only_root`。
+
+### 28.2 按应用身份覆盖（`profile`）
+
+- native 早就支持 `profiles/<包名>.prop`（`native/keylens-identity/identity.cpp:47` 目录、
+  `:233-263` 读取上限 64 个文件/16KB、`:79-86` 用 profile 覆盖全局 `values`），但 core 与界面没有
+  写入口——这是审计里「架构已有、入口没有」的典型。
+- 新 `core/src/profiles.rs`：16 个身份键 + 8 个派生键的白名单；包名校验；保存时用指纹推导
+  BRAND/PRODUCT/DEVICE/RELEASE/ID/INCREMENTAL/TYPE/TAGS；写前把旧文件备份成 `*.prop.bak`；
+  目录 0700、文件 0600。单测 3 个（往返、指纹派生、拒绝坏包名与未知键）。
+- 新 `core/src/cmd/profiles.rs`：`profile` 一条命令同时承担 list / show / save / delete
+  （`pkg=` 且无 `data`/`del` 是单查，`data=<b64>` 是写，`del=1` 是删）。
+- 界面：身份页「按应用覆盖」分组，可新建（从已装应用里选）、编辑、删除；保存后提示重启该应用生效。
+- 原则：**profile > 全局 > 作用域**；证词仍由全局身份决定（`identity-scope` 不进 profile，
+  写进去会报 `profile 不支持的键`）。
+
+### 28.3 商店两项伪装接到身份页
+
+`spoofVendingSdk`（把商店进程的 SDK_INT 报成 32）与 `spoofVendingFinger`（只换商店进程的
+fingerprint）native 已实现（`identity.cpp:313-324`、`:1036-1042`），只是 `webui/src/pages/identity.js`
+的 `SPOOFS` 表没列。这次补进「伪装项」组，默认关，并加一句警示：开了以后商店按旧版行为工作，
+返回手势/登录/下载都可能变。
+
+### 28.4 一次性迁移（`import-ts`）
+
+`import-ts` 读 TrickyStore 的 `/data/adb/tricky_store/target.txt` 与 `keybox.xml`：包名并进
+`targets`，keybox 走 `keybox-save file=` 落进池里（不自动切换），已存在的包与同名 keybox 跳过。
+**只导入，不共用路径**——软链到 TS 的目录会和真 TS 模块互相踩。
+
+### 28.5 发布链闸（`check-release.mjs`）
+
+`update.json` 停在 v3.0.7 是准确的：GitHub 上最新 release 就是 v3.0.7（2026-11-04），v5.0.0 从未
+发布。所以这次不伪造发版，只加一致性闸：
+
+- `node tools/check-release.mjs`：通道版本**不得新于** `module/module.prop`；同版本时还校验
+  `zipUrl` 文件名、`sha256` 与 `dist/` 里实际文件一致。`--strict` 要求两边完全一致，
+  给 `publish-release.ps1` 发完版当门禁。
+- `tools/build.sh` 与 CI 都跑默认模式；`publish-release.ps1` 在 `--write-root` 之后跑 `--strict`。
+
+真发版仍然需要 `gh` 登录或 `GH_TOKEN`：`powershell -File tools/publish-release.ps1 -Version v5.0.0`
+（本机 `gh auth status` 是未登录，所以这一步只能由有凭据的人做，或者先 `gh auth login`）。
+
+### 28.6 本轮验证
+
+- `cargo test` **94 项**（注册表断言 35 条；deny 3 个、profiles 3 个、import-ts 2 个、
+  dispatch 覆盖 1 个）。
+- `node tools/ui-render.mjs` 79 项；`ui-style-check`（162 js / 202 css 类）与 `doc-check`
+  （202 处引用）通过；`check-release.mjs` 通过。
+- `sh tools/build.sh` 全绿：结构校验、AArch64 ELF 断言、`check-release`、`check-revoke`、
+  `check-robust`、TA 单测交叉编译，产出 `dist/KeyLens-v5.0.0.zip`（3,227,379 B）。
+- 真机（XQ-DQ72 / Android 17）：只热换了 `bin/keylens-core` 与 `webroot/index.html`
+  （**没有**重启 keystore2、没有换注入库）；`contract` 回 35 条；`deny-apps`（默认 list）、
+  `deny-apps add/del`、`profile`（空列表）、`import-ts`（找不到 TS 目录时给出明确用法）都冒烟通过；
+  `verify-device.ps1` **26 项 fail=0**、warn=4（keybox 剩 1 天、17 个旧链、身份一致性、
+  doctor 的 keybox 提醒，都是已知项）；`attest.selftest` 仍是「chain to Google root, ids echo ok」。
+- 没跑 `pi-play.mjs`：本轮没动路由与证词路径，keystore2 进程与注入库都没换，判定的三绿由
+  `attest.selftest` + `verify-device` 覆盖；真机三绿留到下次发版前跑一次。
+
+### 28.7 踩到的坑：注册表/界面/夹具全绿 ≠ 真机可用
+
+`deny-apps` 在注册表里、界面能调、`ui-render` 79 项全过、`cargo test` 全过，推到真机却回
+`E_NOT_IMPLEMENTED 尚未迁移到 v5 核心`——`cmd::dispatch` 的 `match` 忘了加分支，而它落到
+`other =>` 的兜底里静默变成「已登记未实现」。夹具回放与界面检查都只验证「界面发了什么命令」，
+不验证「core 认不认这条命令」。
+
+现在 `core/src/cmd/mod.rs` 有一个 `every_registered_command_has_a_dispatch_branch`：遍历
+`registry::COMMANDS`，实际调用 `dispatch`（跳过三条联网命令），只要返回 `NotImplemented` 就失败。
+它抓不住「分支存在但行为错」，但能抓住「注册了却没接」，这正是最贵的那类漏——
+命令面现在是 35 条，而 shell 壳、WebUI、文档三处都按 `contract` 对拍，唯一没对拍的就是 dispatch 自己。
+
+### 28.8 按应用补丁级别（`profiles` 里的补丁键）
+
+主流实现里 TrickyStore 的 `security_patch.txt` 能按包分块；此前 KeyLens 只能全局设四类补丁级别，
+`profile` 写了 `SECURITY_PATCH` 也只影响用户态属性，证词里仍是全局值。现在补上了出证侧：
+
+- core 在写 `.kl-hal-info` 的同一处产出 `/data/misc/keystore/.kl-uid-patch`
+  （`core/src/identity.rs::write_uid_patch`）：第一行是 `default` 全局四元组，其余行来自
+  `profiles/<包名>.prop` 里显式写过的 `OS_VERSION / OS_PATCH / VENDOR_PATCH / BOOT_PATCH`；
+  只写 `SECURITY_PATCH` 时按全局同一套规则推导 os/vendor/boot 三个值；没装的包不落行。
+  和 `.kl-target-uids`、keybox 绑定表一样放在 keystore 私有目录——hook 读不到 `/data/adb`。
+- TA 侧新增 `kl_km_set_patch_levels(handle, osv, osp, vp, bp)`：只改 TA 持有的
+  `HalInfo`/`BootInfo` 副本并推回，参数 0 表示该项不改。
+- hook 在 generate / import / upgrade 三条出证路径上、紧贴 TA 调用之前按调用 uid 查表并推给 TA，
+  推值与出证放在同一个互斥段里（`g_attest_mu`），两个应用并发出证不会互相串值；转发真 TEE 的
+  分支不查表。
+
+语义与 TrickyStore 一致的地方：按调用者 uid 生效、只影响证词、不改系统属性。
+不一致但刻意保留的：没有 `no` / `device_default` 两个特殊值——留空即「沿用全局」，
+比多一套字面量更好解释；`OS_VERSION` 的缺省仍是种子派生的 170000，不回落到真机值。
+
+

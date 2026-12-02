@@ -2,7 +2,7 @@
 
 import { load, write, identities, b64 } from '../api.js';
 import {
-  el, card, section, chip, btn, icon, iconBtn, toast, field, switchRow, sheet, closeDialog,
+  el, card, section, panelGroup, chip, btn, icon, iconBtn, toast, field, row, selectField, switchRow, sheet, closeDialog,
   pageHead, empty, disclosure,
 } from '../ui.js';
 
@@ -21,7 +21,9 @@ const SPOOFS = [
   ['spoofBuild', '指纹伪装', '把 ro.build.* 换成上面的指纹'],
   ['spoofProps', '属性伪装', '替换 vbmeta / 调试状态等 17 个启动属性'],
   ['spoofVendingBuild', '商店指纹', '只对 Play 商店换指纹'],
-  // 第四项是「旧文件里没这个键时的默认」：商店签名会改回包内容，默认不擅自打开。
+  // 最后三项默认关：商店进程单独伪装副作用面大，开了要自己确认商店还能用。
+  ['spoofVendingFinger', '商店指纹（进程）', '只把 Play 商店进程的 ro.build.fingerprint 换成上面的指纹，不动整机属性', false],
+  ['spoofVendingSdk', '商店 SDK', '把 Play 商店进程的 SDK_INT 报成 32（Android 12L），用于骗过只认旧版商店的检测', false],
   ['spoofSignature', '商店签名', '把应用查到的 Play 商店签名换成 Google 原版（改回包）', false],
 ];
 
@@ -143,13 +145,117 @@ export async function render(ctx) {
   page.appendChild(cur);
 
   /* 伪装开关 */
-  const swBox = card('kl-card-pad');
-  for (const [k, label, hint] of SPOOFS) {
-    swBox.appendChild(switchRow(label, draft.spoofs[k], (on) => {
-      draft.spoofs[k] = on;
-    }, hint));
+  const spoofPanels = SPOOFS.map(([key, label, hint]) => switchRow(label, draft.spoofs[key], (on) => {
+    draft.spoofs[key] = on;
+  }, hint));
+  const spoofSection = panelGroup('伪装项', spoofPanels);
+  /* 提示放在分组之外：kl-panel-group 的子元素必须是成组的卡片行（布局自检要求 2px 缝 + 圆角）。 */
+  spoofSection.appendChild(el('p', 'kl-hint', '「商店指纹（进程）」与「商店 SDK」只改 Play 商店自己的进程：开了以后商店会按旧版行为工作，返回手势、登录、下载都可能变，确认没问题再留开。'));
+  page.appendChild(spoofSection);
+
+  /* 按应用覆盖：profiles/<包名>.prop。只换这个应用看到的机型与属性，证词仍用全局身份。 */
+  const PF_FIELDS = [
+    ['MANUFACTURER', '厂商'],
+    ['MODEL', '型号'],
+    ['SECURITY_PATCH', '安全补丁'],
+    ['OS_VERSION', '系统版本号'],
+  ];
+  const pf = await load('profile', {}, { noCache: true });
+  const pfBox = card('kl-card-pad');
+  const pfItems = (pf.data && pf.data.profiles) || [];
+  if (!pfItems.length) {
+    pfBox.appendChild(el('p', 'kl-hint', '还没有按应用覆盖：所有应用都用上面的全局身份。'));
   }
-  page.appendChild(section('伪装项', swBox));
+
+  /* 覆盖编辑器：选应用 + 覆盖字段；留空的项沿用全局身份。 */
+  const openEditor = async (existing) => {
+    const apps = await load('apps', { mode: 'user' }, { noCache: true });
+    const pkgs = (apps.data && apps.data.packages) || [];
+    const values = {};
+    for (const [k] of TEXT_KEYS) values[k] = draft.values[k] || '';
+    if (existing) for (const f of existing.fields || []) values[f.key] = f.value;
+    const chosen = { pkg: existing ? existing.pkg : (pkgs[0] || '') };
+    const box = el('div', 'kl-picker');
+    if (existing) {
+      box.appendChild(row('应用', existing.pkg, { mono: true }));
+    } else if (pkgs.length) {
+      box.appendChild(selectField({
+        label: '应用',
+        value: chosen.pkg,
+        options: pkgs.map((p) => ({ value: p, label: p })),
+        hint: '按包名覆盖；只影响这个应用看到的机型与属性',
+        onChange: (v) => { chosen.pkg = v; },
+      }));
+    } else {
+      box.appendChild(field({
+        label: '包名',
+        value: chosen.pkg,
+        mono: true,
+        placeholder: 'com.example.app',
+        onInput: (e) => { chosen.pkg = e.target.value.trim(); },
+      }));
+    }
+    box.appendChild(field({
+      label: '指纹',
+      value: values.FINGERPRINT,
+      mono: true,
+      multiline: true,
+      rows: 2,
+      onInput: (e) => { values.FINGERPRINT = e.target.value.trim(); },
+    }));
+    const grid = el('div', 'kl-form-grid');
+    for (const [k, label] of PF_FIELDS) {
+      grid.appendChild(field({
+        label,
+        value: values[k],
+        mono: k !== 'MANUFACTURER' && k !== 'MODEL',
+        onInput: (e) => { values[k] = e.target.value.trim(); },
+      }));
+    }
+    box.appendChild(grid);
+    box.appendChild(el('p', 'kl-hint', '留空的项沿用全局身份；证词里仍然是全局身份，覆盖只改应用读到的 Build / 属性，重启该应用后生效。'));
+    box.appendChild(btn('保存覆盖', {
+      icon: 'save',
+      variant: 'filled',
+      onClick: async () => {
+        if (!/^[A-Za-z0-9_]+(\.[A-Za-z0-9_]+)+$/.test(chosen.pkg)) return toast('先选一个应用或填合法包名', 'bad');
+        if (values.FINGERPRINT && values.FINGERPRINT.split('/').length < 3) return toast('指纹格式不对，至少要 brand/product/device:…', 'bad');
+        const lines = [];
+        if (values.FINGERPRINT) lines.push('FINGERPRINT=' + values.FINGERPRINT);
+        for (const [k] of PF_FIELDS) if (values[k]) lines.push(k + '=' + values[k]);
+        if (!lines.length) return toast('至少填一项；想取消覆盖就直接删掉这条', 'bad');
+        const r = await write('profile', { pkg: chosen.pkg, data: b64(lines.join('\n')) });
+        if (!r.ok) return toast('保存失败：' + r.error, 'bad');
+        toast('覆盖已保存，重启该应用后生效', 'ok');
+        closeDialog();
+        ctx.refresh();
+      },
+    }));
+    sheet({ title: existing ? '按应用覆盖' : '新建按应用覆盖', content: box });
+  };
+
+  for (const item of pfItems) {
+    const line = el('div', 'kl-row kl-row-wrap');
+    const text = el('div', 'kl-pick-text');
+    text.appendChild(el('span', 'kl-pick-name', item.pkg));
+    const m = {};
+    for (const f of item.fields || []) m[f.key] = f.value;
+    text.appendChild(el('span', 'kl-pick-sub', [m.MODEL, m.SECURITY_PATCH].filter(Boolean).join(' · ') || '仅覆盖部分字段'));
+    text.addEventListener('click', () => openEditor(item));
+    line.appendChild(text);
+    line.appendChild(iconBtn('bad', {
+      label: '删除 ' + item.pkg + ' 的覆盖',
+      onClick: async () => {
+        const r = await write('profile', { pkg: item.pkg, del: 1 });
+        if (!r.ok) return toast('删除失败：' + r.error, 'bad');
+        toast('已删除 ' + item.pkg + ' 的覆盖', 'ok');
+        ctx.refresh();
+      },
+    }));
+    pfBox.appendChild(line);
+  }
+  pfBox.appendChild(btn('新建覆盖', { icon: 'add', variant: 'tonal', onClick: () => openEditor(null) }));
+  page.appendChild(section('按应用覆盖', pfBox));
 
   /* 身份层作用域：只改 identity.prop 的一行，新启动的应用立即按新作用域走 */
   const scBox = card('kl-card-pad');
@@ -272,13 +378,8 @@ export async function render(ctx) {
   rfBox.appendChild(el('p', 'kl-hint', '拉下来的清单会缓存在模块目录，断网时退回上一份；改完身份对之后新启动的应用生效，GMS 与商店会自动重启。'));
   advSections.push(section('身份自动更新', rfBox));
 
-  // 日常只改伪装开关与明细；作用域、签名范围、自动更新都是「配一次就不动」的，收进折叠。
-  page.appendChild(disclosure('高级：作用域、签名范围、自动更新', () => advSections, {
-    hint: '配一次就不常改',
-  }));
-
   /* 编辑表单 */
-  const form = card('kl-card-pad');
+  const form = card('kl-form-card');
   form.appendChild(field({
     label: '指纹（brand/product/device:类型/构建号/时间戳:类型/签名）',
     value: draft.values.FINGERPRINT,
@@ -317,6 +418,10 @@ export async function render(ctx) {
   const note = el('p', 'kl-foot');
   note.textContent = '保存后会重启 GMS 与 Play 商店让它们重新出证；真机序列号 / IMEI 始终取自本机。';
   page.appendChild(note);
+
+  page.appendChild(disclosure('高级身份设置', () => advSections, {
+    hint: '作用域、签名范围与自动更新',
+  }));
 
   return page;
 }

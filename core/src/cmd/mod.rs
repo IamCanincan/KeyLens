@@ -3,7 +3,9 @@
 pub mod contract;
 pub mod diag;
 pub mod identity;
+pub mod import;
 pub mod keybox;
+pub mod profiles;
 pub mod props;
 pub mod settings;
 pub mod theme;
@@ -115,12 +117,14 @@ pub fn dispatch(name: &str, mut args: Args, paths: &Paths) -> Result<J> {
     match name {
         "contract" => contract::run(),
         "status" => status::run(paths),
-        "targets" | "apps" | "restore-apps" | "remove-apps" => {
+        "targets" | "apps" | "restore-apps" | "remove-apps" | "deny-apps" => {
             targets::run(name, args, paths)
         }
         "identity" | "identity-save" | "identity-scope" | "identity-refresh" => {
             identity::run(name, args, paths)
         }
+        "profile" => profiles::run(name, args, paths),
+        "import-ts" => import::run(name, args, paths),
         "props" => props::run(name, args, paths),
         n if n.starts_with("keybox-") => keybox::run(name, args, paths),
         "log" | "clear-log" | "doctor" | "auth-token" | "boot-source" => {
@@ -158,5 +162,34 @@ pub fn dispatch(name: &str, mut args: Args, paths: &Paths) -> Result<J> {
             Some(_) => Err(Error::NotImplemented(format!("{other} 尚未迁移到 v5 核心"))),
             None => Err(Error::Unknown(format!("未知命令 {other}"))),
         },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    /// 真跑一遍 dispatch：注册表里每条命令都必须在 `dispatch` 里有分支。
+    /// 2026-12-02 的 `deny-apps` 就是这么漏的——注册表、界面、夹具全绿，推到真机才回
+    /// `E_NOT_IMPLEMENTED 尚未迁移到 v5 核心`，所以这里不看名单，直接看返回值。
+    /// 联网的三条跳过：测试机与 CI 都不该为了自检去拉名单。
+    const NETWORK: &[&str] = &["keybox-fetch", "keybox-revoke-check", "identity-refresh"];
+
+    #[test]
+    fn every_registered_command_has_a_dispatch_branch() {
+        let home = std::env::temp_dir().join("kl-cmd-dispatch-home");
+        let ks = std::env::temp_dir().join("kl-cmd-dispatch-ks");
+        let paths = crate::paths::Paths {
+            moddir: home.clone(),
+            home,
+            ks,
+        };
+        for cmd in crate::registry::COMMANDS {
+            if NETWORK.contains(&cmd.name) {
+                continue;
+            }
+            let out = super::dispatch(cmd.name, super::Args::parse(&[]), &paths);
+            if let Err(crate::error::Error::NotImplemented(_)) = out {
+                panic!("{} 已在注册表里，但 cmd::dispatch 没有分支", cmd.name);
+            }
+        }
     }
 }

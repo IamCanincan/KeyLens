@@ -1,0 +1,1 @@
+{"ok":true,"api":5,"version":"5.0.0","data":{"action":"add","count":2,"resolve":"rewritten","changed":["com.android.settings"],"deny":["com.android.settings","com.tencent.tmgp.pubgmhd"]}}

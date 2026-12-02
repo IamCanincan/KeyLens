@@ -2,6 +2,32 @@
 
 ---
 
+#### 2026-12-02 按主流方案补齐能力面：排除名单、按应用覆盖、迁移入口
+
+- 目标名单多了「排除」：`deny-apps` 与名单页的「排除」页签能把指定应用钉死走真 TEE，
+  优先于固定目标和自动同步；全排除时 `targets` 快照只留 `0`，不会留下旧名单继续拦。排除
+  GMS / Vending 会失去三绿，界面上有提示。
+- 按应用覆盖有了命令面：`profile`（`pkg=` 查看、`pkg= data=` 保存、`pkg= del=1` 删除）
+  写 `profiles/<包名>.prop`，只给一个应用换机型 / 指纹 / 补丁级别，证词仍是全局身份；
+  16 个身份键 + 8 个派生键白名单，指纹会自动推导 BRAND / PRODUCT / ID 等，旧文件留 `.bak`。
+  身份页底部「按应用覆盖」直接增删改。
+- 按应用补丁级别真正生效：`profile` 里写 `SECURITY_PATCH`（或 `OS_VERSION` / `OS_PATCH` /
+  `VENDOR_PATCH` / `BOOT_PATCH`）后，core 摊平出 `.kl-uid-patch`，hook 在每次出证前按调用者
+  uid 推给 TA，只影响该应用证词里的补丁级别，不改系统属性、不动全局值。
+- 身份页把 native 早就实现的两项接到界面上：「商店指纹（进程）」与「商店 SDK」，
+  默认关，说明写清开了之后商店会按旧版行为工作（返回手势、登录、下载可能受影响）。
+- 新增 `import-ts`：从 TrickyStore 迁移时一次性拷贝 `target.txt` 与 `keybox.xml`，只拷贝不
+  共用路径，keybox 落进池里由 `keybox-use` 决定启用哪个。
+- 发布链加闸 `tools/check-release.mjs`：更新通道不许指向比模块更新、没构建过的版本；
+  同版本时校验 `zipUrl` 文件名与 `sha256`；`build.sh` 与 CI 默认模式跑，`publish-release.ps1`
+  发版后用 `--strict` 再卡一道。
+- 修掉一个只有真机才暴露的 bug：`deny-apps` 登记了却没进 `dispatch`，真机回
+  `E_NOT_IMPLEMENTED`，界面夹具回放抓不到；补了 `every_registered_command_has_a_dispatch_branch`
+  回归测试，注册表里任何命令没有分发分支都会在 `cargo test` 里炸。
+- 自检：`cargo test` 94 项、`ui-render` 79 项、`ui-layout-check` 21 项、`ui-style-check`
+  162 js / 202 css、`doc-check` 203 处引用；`build.sh` 出 `dist/KeyLens-v5.0.0.zip`；
+  真机 `verify-device` 26 项 fail=0，`contract` 回 35 条命令。
+
 #### 2026-12-01 动态取色与底栏拖拽
 
 - 系统动态取色（Material You）现在真的跟着壁纸走：新增 `theme` 命令读

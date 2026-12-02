@@ -62,6 +62,13 @@ else {
     if ($LASTEXITCODE -ne 0) { throw 'make-update-json failed' }
 }
 
+Step 'check update channel'
+if ($DryRun) { Write-Host '   would run: node tools/check-release.mjs --strict' }
+else {
+    node tools/check-release.mjs --strict
+    if ($LASTEXITCODE -ne 0) { throw 'check-release failed: update.json does not match module/module.prop' }
+}
+
 Step 'commit + push update channel'
 $branch = (git rev-parse --abbrev-ref HEAD).Trim()
 if ($DryRun) {

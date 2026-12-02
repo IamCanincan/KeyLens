@@ -1,53 +1,78 @@
-# KeyLens 与 OMK + PIF 的差距
+# KeyLens 与 PIF / TrickyStore / OMK 的能力对照
 
-核对日期：2026-11-28。KeyLens 指当前工作树的 v4 自托管实现；PIF 原仓库已不可用，
-本次以仍可获取的 PlayIntegrityFork 为对照。以下是代码/公开配置对照，
-不代表三者在同一设备上的 Play Integrity 判定实测，也不将上游文档声明视为已验证结果。
+核对日期：2026-12-02（v5.0.0 工作树）。列为**能力**而不是「谁抄谁」：三者与本模块的目标不同，
+有些能力是架构决定的（KeyLens 按 UID 把整条 KeyMint 请求路由到内嵌软件 TA，OMK 在
+IKeystoreService 层逐方法拦截），照抄没有意义。本表只回答「同一件事，用户能用什么入口、做到什么程度」。
 
-## ITxiao6666 版 OMK
+对照对象：PlayIntegrityFork（PIF 原仓库已不可用，以仍在维护的 PIFork 为准）、TrickyStore（闭源，
+按其 README 与配置文件核对）、qwq233/OhMyKeymint 与 ITxiao6666 的第三方版（按其 README 与
+`CONFIGURATION.md` 核对）。**不代表三方在同一设备上的 Play Integrity 实测**，也不把上游文档的
+声明当作已验证结果。
 
-`ITxiao6666/OhMyKeymint` 自述是基于 `qwq233/OhMyKeymint` 修改的第三方版本。2026-11-28 查询 GitHub 时，仓库有 915 个 star，11 月 26 日发布的最新版 `v1.4.6-274-a6afaa5` 的 ZIP 有 9,838 次下载。活跃用户数未知。
+## 1. 目标粒度与名单
 
-- 双方都标注 Android 12+。该版本 README 列出了多用户应用配置、每应用独立设置和运行状态诊断。KeyLens 已有应用目标列表、日志页与按应用 profile（`profiles/<包名>.prop`，见 `docs/v5/HANDOFF.md`）；多用户隔离仍待补。
-- 该版本发布记录提到 `KEY_ID` 范围与原版 keystore2 对齐、WebUI 交互改进，以及在日志中区分 StrongBox HAL 缺失和配置禁用。KeyLens 可优先验证原生兼容性、诊断能否解释失败原因，以及 v4 安装包能否稳定交付。
-- 该版本 README 已列出 Pixel PIF 配置。与独立 PIFork 的功能重叠程度仍待逐项核对。
+| 能力 | PIFork | TrickyStore | OMK | KeyLens |
+|---|---|---|---|---|
+| 按应用指定「要拦」 | 不适用（进程级开关） | `target.txt`，支持 `?`/`!` 双模式 | `[packages]` + 每应用 `?`/`!` | `targets` + 名单页；固定目标（GMS/Vending/GSF/supervision/DuckDetector）每轮补回 |
+| 按应用指定「不拦」（排除） | 不适用 | `!` 前缀 | `!` 前缀 | `deny-apps`（`home/deny`），层级 **排除 > 固定目标 > 自动同步**；全部排除时快照只留 root |
+| 新装应用自动纳入 | 不适用 | 需手工 | 有 | `autosync`，可关（`autosync mode=off`） |
+| 按应用独立 keybox | 不适用 | 不适用 | 不适用 | `keybox-bind`（每 uid 一行） |
+| 多用户 | 不适用 | 有 | 有 | 有（名单按 UID 展开副用户） |
+| isolated 进程 | 不适用 | 不适用 | 按 PID 查宿主 | 按 `/proc/<pid>/cmdline` 包名反查，默认 `by-package`，读不到即拒 |
+| 导入现有 TrickyStore 配置 | 不适用 | — | 不适用 | `import-ts`：一次性读 `target.txt` 与 `keybox.xml`，**只拷贝不共用路径** |
 
-来源见[固定版本 README](https://github.com/ITxiao6666/OhMyKeymint/blob/v1.4.6-274-a6afaa5/README.md)、[发布记录](https://github.com/ITxiao6666/OhMyKeymint/releases)和[版本资产数据](https://api.github.com/repos/ITxiao6666/OhMyKeymint/releases/tags/v1.4.6-274-a6afaa5)。
+## 2. 身份与属性
 
-## 先补什么
+| 能力 | PIFork | TrickyStore | OMK | KeyLens |
+|---|---|---|---|---|
+| 整机机型/属性伪装 | 有（`*.prop`） | 不做（只动证词） | 有（TOML） | `identity` / `identity-save` / `props` |
+| 按应用身份覆盖 | 不做 | 不做 | 有（每应用配置） | `profile`（`profiles/<包名>.prop`），**profile > 全局 > 作用域**；证词仍由全局身份决定 |
+| 指纹数据自动更新 | 云端清单 + 任务 | 不做 | 不做 | `identity-refresh` + `IDENTITY_REFRESH_URL/DAYS`，设备上每日检查 |
+| 商店指纹（只改商店进程） | `spoofVendingFinger` | 不做 | 不做 | `spoofVendingFinger`（身份页开关，默认关） |
+| 商店 SDK 版本 | `spoofVendingSdk`（32） | 不做 | 不做 | `spoofVendingSdk`（身份页开关，默认关；开了商店会按旧版行为工作） |
+| 签名伪装 | `spoofSignature` | 不做 | 不做 | `spoofSignature`（`SPOOF_SIG_SCOPE=play|all`，见 HANDOFF §11.1） |
+| `spoofProvider` | 有 | 不做 | 不做 | **按设计不做**：它让 DroidGuard 拿不到证书链，与本模块「用真 keybox 链过 STRONG」的路线冲突（§11.2） |
+| 作用域开关 | 不适用 | 不适用 | 不适用 | `identity-scope play|targets|all` |
 
-| 优先级 | 缺口与代码证据 | 下一步及验收 |
-|---|---|---|
-| P0 | 隔离进程范围过宽：`native/keymint_local.cpp` 的 `IsTarget()` 将 appId 90000–99999 全部放行，未确认宿主是否在名单；SDK sandbox/PCC 只有 UID 算术映射。OMK 文档描述了按 PID/UID 查宿主，并应用 scoop/deny 与授权检查。 | 建立可核验的宿主映射；覆盖名单内外宿主、映射失败、多用户、PID 复用、grant 与隔离进程重启。不能只依靠 UID 落在某个区间。 |
-| P0 | 认证与生命周期未闭环：`begin()` 对软件 keyblob 调用 FFI 时未传 `authToken`；`deviceLocked()`、`earlyBootEnded()`、`deleteAllKeys()` 等仍转发真实设备。`generateKey()` 对部分认证密钥回真 TEE，只能覆盖部分路径。 | 逐项明确软件 TA 与真实设备的状态归属，再验证认证密钥、锁屏/解锁、操作中途重载、删密钥、keystore2 重启后的行为。 |
-| P1 | 旧 keybox 绑定密钥：目前有「旧链」提醒，但没有 OMK 文档中的按旧 keybox 身份回收客户端密钥策略。 | 先增加可预览的关联诊断；删除/作废涉及应用已有数据，不能直接默认执行。 |
-| P1 | 启动度量来源：KeyLens 的 `bootkey` / `boothash` / module hash 主要从安装种子派生；OMK 配置提供 auto/random/显式值，并描述了从系统来源解析的顺序。 | 标明每项值的来源与采集失败原因；补真实设备采集与证词/属性一致性验收。 |
-| P1 | PIF 高级控制不齐：KeyLens 有 `spoofBuild`、`spoofProps`、`spoofVendingBuild`；PIFork 另有 `spoofProvider`、`spoofSignature`、`spoofVendingFinger`、`spoofVendingSdk`。后两者与当前整组 vending Build 开关并不等价。 | `spoofSignature` 已实现并上机验证（在 `BpBinder::transact` 上 inline hook，改写 PackageInfo 回包里的证书，见 `docs/v5/HANDOFF.md` §11.1）；`spoofProvider` 按设计不做——PIF 的做法是让 DroidGuard 拿不到证书链，与本模块用真 keybox 链过 STRONG 的路线冲突（§11.2）。`spoofVendingFinger`/`spoofVendingSdk` 仍需按具体兼容问题逐项验证，不要默认启用。 |
-| P1 | 指纹/机型数据来源：PIF 用云端清单自动更新，KeyLens 原来只能手改 `identity.prop`，补丁级别会越放越旧。 | 已补 `identity-refresh` + `IDENTITY_REFRESH_URL`/`IDENTITY_REFRESH_DAYS` + 管家轮询 + WebUI 卡片，缓存/降级/校验都过真机（`docs/v5/HANDOFF.md` §12）。剩余的是清单本身由谁维护——模块只负责拉取与校验，不代管内容。 |
-| P1 | 发布链仍混合 v3/v4：CI 已覆盖 `native/**` 并验证 v4 WebUI 构建和脚本语法。v4 ZIP 已在本地打包，CI 仍缺少原生交叉编译和 ZIP 产物；`update.json` 仍指向 v3.0.7。 | 将 v4 原生构建、WebUI、测试与打包接入同一发布闸门，再更新发布通道。 |
+## 3. 证词、密钥与生命周期
 
-## 本轮已修
+| 能力 | PIFork | TrickyStore | OMK | KeyLens |
+|---|---|---|---|---|
+| 硬件证词 patch 模式 | 不做 | 有（`?`/`!` 之外的拦截面） | 有（逐方法） | **不做**：只接 keystore2、只做证书生成；这是与 TS 最大的路线差异，不打算补 |
+| RootOfTrust 来源 | 不适用 | 固定/可配置 | `auto/random/显式` | `boot-source keybox|system|seed`（默认 keybox 扩展，否则本机真实 vbmeta，再否则种子派生） |
+| 模块哈希进证词 | 不适用 | 不做 | 有 | 有（`MODULE_HASH` 分支，`native/keymint_local.cpp:1005-1029`） |
+| 锁屏 / 早启语义 | 不适用 | 有 | 有 | 有：`earlyBootEnded` 后 `EARLY_BOOT_ONLY` 一律失败，`deviceLocked` 记日志转发 |
+| 认证绑定密钥（authToken） | 不适用 | 不适用 | 不适用 | `auth-token mode=strict|relaxed`；strict 转发真 TEE |
+| 删全部密钥 | 不适用 | 不适用 | 有 | 转发真 HAL 并清软件侧授权缓存 |
+| 换 keybox 后旧链 | 不适用 | 不做 | 默认删绑定密钥 | `keys list/dump/set` 用当前 keybox **重签同公钥**，并备份到 `home/keys-backup/<uid>/<alias>/` |
+| keybox 池与自动换箱 | 不适用 | 单文件 | 单文件 | `keybox-pool/use/next/verify/prune/fetch/sources/revoke-check` |
 
-- WebUI 成功导入/启用的 keybox 写入池内 `selected`；开机优先采用该项，过期或文件缺失时回落到自动选择。兼容没有 `selected` 的旧池。
-- 首次启用被拒绝时移除候选文件；存在旧 active 时恢复旧文件；失败不会改写开机选择。
-- 开机与 WebUI 共用临时 inode + rename 发布，避免 inotify 读取复制中的 XML；复制失败保留原文件。
-- 清单拒绝越出池目录的文件名；复制与清单写入错误返回失败。
+## 4. 交付与工程
 
-这些修复覆盖模块/WebUI 路径。`tools/install-keybox.cjs` 的旧 adb 直写流程没有接入
-hook 确认与 `selected` 提交，仍是后续待收敛路径。
+| 能力 | PIFork | TrickyStore | OMK | KeyLens |
+|---|---|---|---|---|
+| 模块自更新通道 | 有 | 有 | 有 | 有但**未发 v5**：根 `update.json` 仍是 v3.0.7（这是准确的，GitHub 上最新 release 就是 v3.0.7）；`check-release.mjs` 防止通道指向没构建过的版本 |
+| 挂载 / zygisk 痕迹隐藏 | 不做 | 不做 | 不做 | 只做到 `FORCE_DENYLIST_UNMOUNT`；更深的隐藏属 KSU/Magisk 职责 |
+| 32 位支持 | 有 | 有 | 有 | 只发 arm64-v8a |
+| 常驻 socket / 逐操作拦截开关 | 不适用 | 不适用 | 有（`[intercept]` 十项） | 不做：拦截层是 UID 路由，不是方法级开关；WebUI + CLI 已覆盖需要的能力 |
+| Action 按钮脚本 | 不做 | 不做 | 有 | 不做：装机/换箱/重签都在 WebUI 或 `keylens-core` 里，管理器里的 Action 只留提示 |
 
-## 本项目的其他边界
+## 5. 仍然缺的
 
-KeyLens 当前缺少硬件证词 patch 模式；按应用 profile 已补（`profiles/<包名>.prop`）。
-ITxiao6666 版 README 明确列出了
-每应用独立设置，硬件证词 patch 的覆盖范围仍待核对。qwq233 版 README 要求 Android 13+，
-ITxiao6666 版和 KeyLens 都声明 Android 12+，实际兼容性仍需真机验证。当前主要缺少同设备、同身份、同 keybox、
-同应用请求的对照，不能用“链自检通过”推导服务器一定返回 DEVICE 或 STRONG。
+1. **真机对照**：同设备、同身份、同 keybox 下三方判定结果的横向实测，目前只有 KeyLens 自己的
+   `pi-play` 3/3 记录（XQ-DQ72 / Android 17）。
+2. **硬件证词 patch**：与 TrickyStore 的核心差异，属路线选择，不计划补。
+3. **keybox 供应**：唯一可用的 Google 根叶证书 2026-12-04 到期，successor 未知。这不是功能问题，
+   但会直接决定 STRONG 还能维持多久（见 HANDOFF §8）。
+
+（按应用 patchlevel 已于 2026-12-02 补上：`profiles/<包名>.prop` 里写补丁键后，core 摊平成
+`.kl-uid-patch`，hook 按调用 uid 在出证前推给 TA；见 HANDOFF §28.8。）
 
 ## 对照来源
 
 - [OMK README](https://github.com/qwq233/OhMyKeymint/blob/master/README.md)
 - [OMK 配置指南](https://github.com/qwq233/OhMyKeymint/blob/master/docs/CONFIGURATION.md)
+- [ITxiao6666 版 README](https://github.com/ITxiao6666/OhMyKeymint/blob/v1.4.6-274-a6afaa5/README.md)
 - [PIFork README](https://github.com/osm0sis/PlayIntegrityFork/blob/main/README.md)
 - [PIFork 配置模板](https://github.com/osm0sis/PlayIntegrityFork/blob/main/module/example.pif.prop)
 

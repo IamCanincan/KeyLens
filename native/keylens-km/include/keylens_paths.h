@@ -8,6 +8,7 @@
 #define KL_ROOT_KS "/data/misc/keystore"
 
 #define KL_FILE_TARGETS KL_ROOT_HOME "/targets"
+#define KL_FILE_DENY KL_ROOT_HOME "/deny"
 #define KL_FILE_EVER KL_ROOT_HOME "/ever"
 #define KL_FILE_IDENTITY KL_ROOT_HOME "/identity.prop"
 #define KL_FILE_INSTALLED_LAST KL_ROOT_HOME "/installed-last"
@@ -37,6 +38,7 @@
 #define KL_FILE_ATTEST_IDS KL_ROOT_KS "/.kl-attest-ids"
 #define KL_FILE_STATUS KL_ROOT_KS "/.kl-status"
 #define KL_FILE_TARGET_UIDS KL_ROOT_KS "/.kl-target-uids"
+#define KL_FILE_UID_PATCH KL_ROOT_KS "/.kl-uid-patch"
 #define KL_FILE_ATTEST_LOG KL_ROOT_KS "/.kl-attest.log"
 #define KL_FILE_KEYLENS_SO KL_ROOT_KS "/.kl-keylens.so"
 #define KL_FILE_ROT KL_ROOT_KS "/.kl-rot"
