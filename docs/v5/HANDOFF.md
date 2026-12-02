@@ -1811,3 +1811,35 @@ fingerprint）native 早已实现，当时只是把 `webui/src/pages/identity.js
 
 自检：`cargo test` **98 项**（新增 profiles 3 项）；`ui-render` **94 项**（新增 5 项：入口、
 列表、编辑按钮、保存按钮、保存载荷）；`ui-layout-check` 21；`doc-check` 211 处引用。
+
+## §32 功能自检与界面契约（2026-12-03 深夜）
+
+前端准备重做，先把命令面按「能不能用」过了一遍：34 条命令逐条在真机上跑默认参数，
+再补参数错误、回滚、幂等三类用例。修掉的问题：
+
+- `apps` 的 `mode` 以前不校验，`mode=bogus` 会静默回全部 362 个包 → 现在 `E_USAGE`，
+  只认 user / system / all。
+- `keybox-bind` 的 `uid` 以前缺省成 0，等于「解绑 root」还回 `saved:true` → 现在 `uid` 必填、
+  必须是数字且 > 0，错误信息给用法。
+- `deny-apps add/del` 没带包名时返回成功空转 → 现在 `E_USAGE`。
+- **取消排除不回名单**：`set_deny(off)` 只删 `home/deny`，而 `autosync` 只补新装的、
+  `refresh` 也不会加回来，界面上「取消排除」看着像没生效。现在解除时若该包在 `ever` 里或仍安装，
+  就写回 `targets`（单测 `undeny_puts_the_package_back_in_the_list`）。
+- `profile pkg=…` 单查不校验包名、没覆盖时还回一条空的 `profiles` 记录 → 现在校验、
+  没覆盖回 `profiles:[]`。
+- `import-ts` 导一份与池里同内容的 keybox 时，`save_file` 的 name 提示会把**正在生效**的
+  `integritybox.xml` 改名成 `tricky-store.xml`。现在先按 sha 查池，命中就沿用现名并给 note。
+- `identity` 的 `manufacturer/model` 以前按指纹的 product 重新推导（`frankel_beta` → `frankel`），
+  与 `identity.prop` 里为证书补的 `Pixel 10` 不一致；现在优先读文件里的值。
+- `contract` 里 `apps` 只声明了 `q`、`restore-apps`/`remove-apps` 声明成无参数，
+  与实现不符；补上 `mode` 与 `pkgs`。
+
+新增 `docs/v5/FUNCTIONS.md`：契约形态、错误码、34 条命令表（参数/返回/写入/页面）、
+写命令语义、状态文件、页面↔命令映射、前端必须处理的边界、已知限制。
+重做界面时以它为准，不要改命令语义。
+
+自检：`cargo test` **99 项**、`ui-render` 94、`ui-layout-check` 21、`doc-check` 通过、
+真机 `verify-device` 28 项 fail=0。真机上额外跑过的功能用例：deny 加/删往返（数量 135↔134）、
+keybox-bind 绑定/解绑（map 文件 10246→integritybox.xml 往返）、profile 写/删（uid 行往返）、
+import-ts 预览/应用/幂等、identity-save 往返（12 字段）、`apps mode=bogus` 与
+`keybox-bind` 缺 uid 的报错。

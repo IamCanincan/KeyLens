@@ -62,17 +62,29 @@ pub fn run(name: &str, args: &Args, paths: &Paths) -> Result<J> {
             keybox_note = "keybox.xml 里没有 <Keybox> 节点，跳过".into();
         } else if apply {
             let sha = crate::sha256::digest_hex(&bytes);
-            match keybox::save_file(paths, &keybox_file.display().to_string(), Some("tricky-store")) {
-                Ok(_) => {
-                    keybox_name = keybox::pool(paths)
-                        .into_iter()
-                        .find(|e| e.sha == sha)
-                        .map(|e| e.name)
-                        .unwrap_or_default();
-                }
-                Err(e) => {
-                    keybox_ok = false;
-                    keybox_note = format!("keybox.xml 导入失败：{e}");
+            // 池里已有同内容：沿用现有文件名。直接再 save 一遍会按 name_hint
+            // 把正在生效的那份改名（用户看到「integ… 变成 tricky-store」）。
+            let existing = keybox::pool(paths).into_iter().find(|e| e.sha == sha);
+            if let Some(e) = existing {
+                keybox_name = e.name;
+                keybox_note = "池里已经有同样的 keybox，沿用现有文件名".into();
+            } else {
+                match keybox::save_file(
+                    paths,
+                    &keybox_file.display().to_string(),
+                    Some("tricky-store"),
+                ) {
+                    Ok(_) => {
+                        keybox_name = keybox::pool(paths)
+                            .into_iter()
+                            .find(|e| e.sha == sha)
+                            .map(|e| e.name)
+                            .unwrap_or_default();
+                    }
+                    Err(e) => {
+                        keybox_ok = false;
+                        keybox_note = format!("keybox.xml 导入失败：{e}");
+                    }
                 }
             }
         }

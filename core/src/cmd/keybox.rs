@@ -30,7 +30,22 @@ pub fn run(name: &str, args: &Args, paths: &Paths) -> Result<J> {
         "keybox-delete" => keybox::delete(paths, args.req("name")?),
         "keybox-prune" => Ok(keybox::prune_json(paths)),
         "keybox-bind" => {
-            let uid = args.int_or("uid", 0).unwrap_or(0);
+            // uid 必填：以前缺省会退化成 0，绑定/解绑都作用在 root 上还回 saved:true。
+            let uid = match args.get("uid") {
+                Some(v) => v
+                    .trim()
+                    .parse::<i64>()
+                    .map_err(|_| Error::Usage("uid 必须是数字".into()))?,
+                None => {
+                    return Err(Error::Usage(
+                        "用法：keybox-bind uid=<应用 uid> [name=<池内文件名>]；省略 name 即解除该应用的绑定"
+                            .into(),
+                    ))
+                }
+            };
+            if uid <= 0 {
+                return Err(Error::Usage("uid 必须是应用 uid（大于 0）".into()));
+            }
             keybox::bind(paths, uid, args.get("name"))
         }
         "keybox-bind-list" => keybox::bind_list(paths),

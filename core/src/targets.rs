@@ -140,6 +140,22 @@ pub fn set_deny(paths: &Paths, pkg: &str, on: bool) -> Result<bool> {
             let kept: Vec<String> = list.into_iter().filter(|p| p != pkg).collect();
             write_list(paths, &kept)?;
         }
+    } else {
+        // 取消排除要把包名放回名单，否则界面上「取消排除」看起来没生效
+        // （autosync 只补新装的，refresh 也不会把它加回来）。
+        let known = read_list_opt(paths, "ever").iter().any(|p| p == pkg)
+            || installed_index()
+                .map(|list| list.iter().any(|(p, _)| p == pkg))
+                .unwrap_or(false);
+        if known {
+            let mut list = read_list(paths);
+            if !list.iter().any(|p| p == pkg) {
+                list.push(pkg.to_string());
+                list.sort();
+                list.dedup();
+                write_list(paths, &list)?;
+            }
+        }
     }
     Ok(true)
 }
@@ -468,6 +484,19 @@ mod tests {
         assert!(read_deny(&paths).is_empty());
     }
 
+    #[test]
+    fn undeny_puts_the_package_back_in_the_list() {
+        let paths = tmp_paths("deny-restore");
+        write_list(&paths, &["a.b".to_string(), "c.d".to_string()]).unwrap();
+        write_ever(&paths, &["a.b".to_string(), "c.d".to_string()]).unwrap();
+        assert!(set_deny(&paths, "a.b", true).unwrap());
+        assert_eq!(read_list(&paths), vec!["c.d".to_string()]);
+        assert!(set_deny(&paths, "a.b", false).unwrap());
+        assert_eq!(
+            read_list(&paths),
+            vec!["a.b".to_string(), "c.d".to_string()]
+        );
+    }
     #[test]
     fn denied_uid_never_reaches_the_hook_snapshot() {
         let paths = tmp_paths("deny-resolve");

@@ -2,6 +2,17 @@
 
 ---
 
+#### 2026-12-03 功能自检：补参数校验、修「取消排除不回名单」，新增功能契约文档
+
+- `apps` 的 `mode` 只认 user / system / all，别的值以前会静默当成「全部」。
+- `keybox-bind` 的 `uid` 改为必填且必须大于 0；以前缺省会退化成 0，绑定/解绑都作用在 root 上还回 `saved:true`。
+- `deny-apps add/del` 没给包名时报 `E_USAGE`；`deny-apps del` 会把包名放回名单（以前取消排除后它不会回来）。
+- `profile pkg=…` 单查会校验包名，没覆盖时回 `profiles:[]` 而不是一条空记录。
+- `import-ts` 遇到池里已有同内容的 keybox 时沿用现有文件名，不再把正在生效的那份改名成 `tricky-store.xml`。
+- `identity` 报的是文件里真正写进证词的 MANUFACTURER/MODEL（以前按 product 重新推导，会和证书对不上）。
+- `contract` 补上了 `apps mode`、`restore-apps`/`remove-apps`/`deny-apps` 的包名参数，界面自描述不再缺项。
+- 新增 `docs/v5/FUNCTIONS.md`：34 条命令的参数、返回、写入与页面映射，给界面重做当契约。
+
 #### 2026-12-03 按应用覆盖：只给一个应用换机型、指纹或补丁级别
 
 - 恢复 `profile` 命令（第三十四条）：写 `/data/adb/keylens/profiles/<包名>.prop`，

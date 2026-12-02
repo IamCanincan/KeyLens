@@ -99,10 +99,17 @@ fn deny_apps(args: &Args, paths: &Paths) -> Result<J> {
     }
     let on = action == "add";
     let mut changed = Vec::new();
+    let mut any = false;
     for pkg in rest.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+        any = true;
         if targets::set_deny(paths, pkg, on)? {
             changed.push(pkg.to_string());
         }
+    }
+    if !any {
+        return Err(crate::error::Error::Usage(format!(
+            "deny-apps {action} 后面要跟包名（逗号分隔）"
+        )));
     }
     let resolved = targets::resolve_uids(paths)?;
     let deny = targets::read_deny(paths);
@@ -117,6 +124,11 @@ fn deny_apps(args: &Args, paths: &Paths) -> Result<J> {
 
 fn apps(args: &Args) -> Result<J> {
     let mode = args.get("mode").unwrap_or("user");
+    if !matches!(mode, "user" | "system" | "all") {
+        return Err(crate::error::Error::Usage(format!(
+            "mode 只能是 user / system / all，收到 {mode:?}"
+        )));
+    }
     let q = args.get("q");
     let mut pairs: Vec<(String, i32)> = targets::installed_mode(mode).unwrap_or_default();
     if let Some(q) = q {

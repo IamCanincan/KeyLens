@@ -80,12 +80,18 @@ fn profile(args: &Args, paths: &Paths) -> Result<J> {
                 .str("note", "新启动的应用立即按这个覆盖走；只影响它自己，不动证词");
             return Ok(d);
         }
+        if !profiles::valid_pkg(&pkg) {
+            return Err(Error::Usage(format!("包名不合法：{pkg:?}")));
+        }
         let pairs = profiles::get(paths, &pkg);
-        let empty = pairs.is_empty();
         let mut d = J::obj();
-        d.uint("count", if empty { 0 } else { 1 })
-            .str("pkg", &pkg)
-            .raw("profiles", &items_json(&[(pkg.clone(), pairs)]));
+        if pairs.is_empty() {
+            d.uint("count", 0).str("pkg", &pkg).raw("profiles", "[]");
+        } else {
+            d.uint("count", 1)
+                .str("pkg", &pkg)
+                .raw("profiles", &items_json(&[(pkg.clone(), pairs)]));
+        }
         return Ok(d);
     }
 

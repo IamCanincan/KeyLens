@@ -83,9 +83,22 @@ pub fn run(paths: &Paths) -> Result<J> {
         pairs.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
     let fp = map.get("FINGERPRINT").copied().unwrap_or("");
     let (brand, product, device) = fingerprint_parts(fp);
-    let manufacturer = manufacturer_of(&brand);
-    let model = model_of(&product);
-    let (osv, _, _, _) = effective_patch(&state::read_kv(&paths.file("identity")));
+    let stored = state::read_kv(&paths.file("identity"));
+    // 机型/厂商优先用文件里的（保存时从指纹目录补齐的才是真正写进证词的值），
+    // 老配置没有这两个键时再按指纹推导。
+    let manufacturer = stored
+        .get("MANUFACTURER")
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| manufacturer_of(&brand));
+    let model = stored
+        .get("MODEL")
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| model_of(&product));
+    let (osv, _, _, _) = effective_patch(&stored);
     let mut d = J::obj();
     d.str("fingerprint", fp)
         .str("brand", &brand)
@@ -571,6 +584,12 @@ mod tests {
         assert_eq!(saved.get("spoofBuild").map(String::as_str), Some("true"));
         let patch = state::read_text(&p.file("uid_patch")).unwrap();
         assert!(patch.contains("default 170000 202611 20261105 20261105"));
+        // identity 命令要报文件里真正写进证词的机型，而不是再按 product 推一遍
+        // （frankel 会推成 "frankel"，和证书里的 "Pixel 10" 对不上）。
+        let shown = run(&p).unwrap().finish();
+        assert!(shown.contains("\"model\":\"Pixel 10\""), "{shown}");
+        assert!(shown.contains("\"manufacturer\":\"Google\""), "{shown}");
         let _ = std::fs::remove_dir_all(p.home.parent().unwrap_or(std::path::Path::new("/tmp")));
+        let _ = p;
     }
 }
