@@ -1731,11 +1731,14 @@ fingerprint）native 早已实现，当时只是把 `webui/src/pages/identity.js
 （`labelRes` / `icon`），没有现成文本，而 core 自己解析 `resources.arsc` + 二进制 XML 的代价
 （800–1200 行、361 个包）不值得。最终走系统自己的入口：
 
-- `native/klapps/src/com/keylens/KlApps.java`：用 `app_process` 起一个小 dex，反射
-  `ActivityThread.systemMain().getSystemContext()` 拿 `PackageManager`，对每个包取
-  `getApplicationLabel` 与 `getApplicationIcon`（缩到 64px，`WEBP_LOSSY` 80 编码成 base64）。
-  `Looper.prepareMainLooper()` 必须先调，否则 `systemMain()` 直接抛「thread has not called
-  Looper.prepare()」。
+- **按视口懒加载**（2026-12-03 晚补）：一次 `app_process` 约 1 秒，361 个包一次问回来是
+  860 KB，第一次上机会明显卡顿。现在列表先按包名画出来，只对进入视口（上下各留 240px）
+  的行排队，每批 40 个合并成一次 `app-meta`，一批回来原地换掉这一行的图标与文字，
+  并预取下一批；结果留在页面内存里，切页签、重新渲染都不重复问。思路参照
+  `Tricky-Addon-Update-Target-List` 的 `IntersectionObserver` 懒加载图标，但它用的是
+  `kernelsu-alt` 的 `pm.getPackagesInfo`（KSU 私有 API，跨管理器不通用），这里仍走 core。
+- 行内不再挂 `已选 / 排除 / 系统` 药丸（2026-12-03 晚）：选中用行底色、排除用虚线边，
+  图标落在行的垂直中轴上，行高也压回一行。
 - `tools/build-klapps.ps1` 用 JDK 21 + `android.jar` + `d8 --min-api 30` 编出
   `native/klapps/klapps.dex`（约 4.7 KB，**产物入库**，CI 不依赖 JDK）。
 - `core/src/cmd/appmeta.rs` 是 `app-meta` 命令：`pkgs=` 逗号分隔（最多 400 个），

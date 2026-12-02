@@ -4,7 +4,7 @@
  */
 
 import { load, write } from '../api.js';
-import { el, field, chip, btn, icon, iconBtn, toast, empty, errorBox, debounce, pageHead, switchRow } from '../ui.js';
+import { el, field, btn, icon, iconBtn, toast, empty, errorBox, debounce, pageHead, switchRow } from '../ui.js';
 
 const FILTERS = [
   { id: 'third', label: '第三方', cmd: 'apps', args: { mode: 'user' } },
@@ -14,42 +14,99 @@ const FILTERS = [
 
 const view = { tab: 'third', q: '' };
 
-function badgeFor(pkg, isSelected, isDenied, systemSet) {
-  const wrap = el('div', 'kl-pkg-tags');
-  if (isDenied) wrap.appendChild(chip('排除', 'bad'));
-  else if (isSelected) wrap.appendChild(chip('已选', 'ok'));
-  if (systemSet.has(pkg)) wrap.appendChild(chip('系统'));
-  return wrap;
+/* app-meta 每跑一次 app_process 约 1 秒，一次问四百个包会卡住整页：
+   只对快进入视口的行取，分批合并请求，结果留在内存里供切页签复用。 */
+const META_BATCH = 40;
+const metaCache = new Map();
+const metaTried = new Set();
+const metaQueue = new Set();
+let metaFlushTimer = 0;
+let metaBusy = false;
+let metaPaint = null;
+let metaWarm = null;
+
+function queueMeta(pkgs) {
+  let added = false;
+  for (const p of pkgs) {
+    if (!metaCache.has(p) && !metaTried.has(p) && !metaQueue.has(p)) {
+      metaQueue.add(p);
+      added = true;
+    }
+  }
+  if (!added || metaFlushTimer) return;
+  metaFlushTimer = setTimeout(() => {
+    metaFlushTimer = 0;
+    pumpMeta();
+  }, 50);
+}
+
+function pumpMeta() {
+  if (metaBusy || !metaQueue.size) return;
+  const chunk = [...metaQueue].slice(0, META_BATCH);
+  for (const p of chunk) {
+    metaQueue.delete(p);
+    metaTried.add(p);
+  }
+  metaBusy = true;
+  load('app-meta', { pkgs: chunk.join(',') }, { noCache: true })
+    .then((r) => {
+      const apps = r && r.data && r.data.apps;
+      if (Array.isArray(apps)) for (const a of apps) metaCache.set(a.pkg, a);
+    })
+    .catch(() => {
+      /* 这一批失败就放开重试，但不立刻重新排队（只在滚回来时再试）。 */
+      for (const p of chunk) metaTried.delete(p);
+    })
+    .finally(() => {
+      metaBusy = false;
+      if (metaPaint) metaPaint(chunk);
+      if (metaQueue.size) pumpMeta();
+      /* 一批补完就顺手预取下一批，滚动时不至于每屏都等一次 app_process。 */
+      else if (metaWarm) metaWarm();
+    });
+}
+
+function fillRow(row, pkg) {
+  const info = metaCache.get(pkg);
+  if (!info) return;
+  const label = info.label || pkg;
+  const avatar = row.querySelector('.kl-app-icon');
+  const names = row.querySelector('.kl-pkg-names');
+  if (avatar) {
+    avatar.textContent = '';
+    avatar.classList.toggle('kl-app-icon-img', !!info.icon);
+    if (info.icon) {
+      const img = el('img', 'kl-app-pic');
+      img.src = 'data:image/webp;base64,' + info.icon;
+      img.alt = '';
+      avatar.appendChild(img);
+    } else {
+      avatar.textContent = label.slice(0, 1).toUpperCase();
+    }
+  }
+  if (names) {
+    names.textContent = '';
+    names.appendChild(el('span', 'kl-pkg-name', label));
+    /* 显示名和包名不同时把包名保留成副标题，方便核实到底动了哪个包。 */
+    if (label !== pkg) names.appendChild(el('span', 'kl-pkg-id', pkg));
+  }
 }
 
 function pkgRow(pkg, opts) {
   const r = el('div', 'kl-pkg' + (opts.selected ? ' kl-pkg-on' : '') + (opts.denied ? ' kl-pkg-off' : ''));
+  r.dataset.pkg = pkg;
   const main = el('div', 'kl-pkg-main');
   const head = el('div', 'kl-pkg-head');
 
-  /* 图标与显示名由 core 的 app-meta 提供；拿不到时用首字母占位，界面不至于空一块。 */
-  const info = opts.info || {};
-  const label = info.label || pkg;
-  const avatar = el('span', 'kl-app-icon' + (info.icon ? ' kl-app-icon-img' : ''));
-  if (info.icon) {
-    const img = el('img', 'kl-app-pic');
-    img.src = 'data:image/webp;base64,' + info.icon;
-    img.alt = '';
-    img.loading = 'lazy';
-    avatar.appendChild(img);
-  } else {
-    avatar.textContent = label.slice(0, 1).toUpperCase();
-  }
-
+  /* 图标与显示名由 app-meta 异步补；先画包名占位，数据到了原地换掉。 */
+  const avatar = el('span', 'kl-app-icon');
+  avatar.textContent = pkg.slice(0, 1).toUpperCase();
   const names = el('div', 'kl-pkg-names');
-  names.appendChild(el('span', 'kl-pkg-name', label));
-  /* 显示名和包名不同时把包名保留成副标题，方便核实到底动了哪个包。 */
-  if (label !== pkg) names.appendChild(el('span', 'kl-pkg-id', pkg));
+  names.appendChild(el('span', 'kl-pkg-name', pkg));
 
   head.appendChild(avatar);
   head.appendChild(names);
   main.appendChild(head);
-  main.appendChild(badgeFor(pkg, opts.selected, opts.denied, opts.systemSet));
   r.appendChild(main);
   const actions = el('div', 'kl-pkg-actions');
   /* 排除优先：已排除时只留「取消排除」，否则「加入」勾了也不生效。 */
@@ -138,22 +195,16 @@ export async function render(ctx) {
   const denied = new Set(targets.deny || []);
   const systemSet = new Set((appsSystem.data && appsSystem.data.packages) || []);
 
-  /* 显示名与图标：core 用 app_process 跑 klapps.dex，问 PackageManager 要 label 与 64px WebP。
-     先按包名把列表画出来，拿到结果后只重画列表，不整页刷新。 */
-  const meta = new Map();
-  const metaPkgs = [...new Set([
-    ...((appsThird.data && appsThird.data.packages) || []),
-    ...systemSet,
-    ...denied,
-  ])].slice(0, 400);
-  if (metaPkgs.length) {
-    load('app-meta', { pkgs: metaPkgs.join(',') }).then((r) => {
-      const found = r.data && r.data.apps;
-      if (!Array.isArray(found) || !found.length) return;
-      for (const a of found) meta.set(a.pkg, a);
-      renderList();
-    });
-  }
+  /* 显示名与图标由 app-meta 渐进补：列表先画出来，行进入视口才排队；
+     结果进 metaCache，同一次会话里切页签、重新渲染都不再重复要。 */
+  let metaRows = new Map();
+  metaPaint = (pkgs) => {
+    for (const pkg of pkgs) {
+      const row = metaRows.get(pkg);
+      if (row) fillRow(row, pkg);
+    }
+  };
+  let metaObserver = null;
 
   const page = el('div', 'kl-page');
   page.appendChild(pageHead('', '选中的应用走模块内软件 KeyMint；排除的应用强制走真 TEE'));
@@ -209,11 +260,16 @@ export async function render(ctx) {
 
   function renderList() {
     listHost.textContent = '';
+    if (metaObserver) {
+      metaObserver.disconnect();
+      metaObserver = null;
+    }
+    metaRows = new Map();
     const q = view.q.trim().toLowerCase();
     let list = currentPackages();
     if (q) {
       list = list.filter((p) => {
-        const label = (meta.get(p) || {}).label || '';
+        const label = (metaCache.get(p) || {}).label || '';
         return p.toLowerCase().includes(q) || label.toLowerCase().includes(q);
       });
     }
@@ -247,16 +303,36 @@ export async function render(ctx) {
        不再塞进一张大卡再用 1px 分隔线切开。 */
     const cardBox = el('div', 'kl-pkg-list');
     for (const pkg of list) {
-      cardBox.appendChild(pkgRow(pkg, {
+      const row = pkgRow(pkg, {
         selected: selected.has(pkg),
         denied: denied.has(pkg),
-        systemSet,
-        info: meta.get(pkg),
         onToggle: (p, on) => toggle(p, on, ctx),
         onDeny: (p, on) => setDeny(p, on, ctx),
-      }));
+      });
+      metaRows.set(pkg, row);
+      if (metaCache.has(pkg)) fillRow(row, pkg);
+      cardBox.appendChild(row);
     }
     listHost.appendChild(cardBox);
+
+    /* 预取：一批补完后按列表顺序再要 40 个，滚动不至于每屏都卡一次。 */
+    metaWarm = () => {
+      const more = list.filter((p) => !metaCache.has(p) && !metaQueue.has(p)).slice(0, META_BATCH);
+      if (more.length) queueMeta(more);
+    };
+
+    /* 只给快进视口的行排队（上下一屏的余量），滚动到哪补到哪。 */
+    if (typeof IntersectionObserver === 'function') {
+      metaObserver = new IntersectionObserver((entries) => {
+        const hit = [];
+        for (const e of entries) if (e.isIntersecting && e.target.dataset) hit.push(e.target.dataset.pkg);
+        if (hit.length) queueMeta(hit);
+      }, { rootMargin: '240px 0px' });
+      for (const row of metaRows.values()) metaObserver.observe(row);
+    } else {
+      /* 假 DOM（自检）与老 WebView 没有 IntersectionObserver：直接排队。 */
+      queueMeta([...metaRows.keys()]);
+    }
   }
 
   renderList();

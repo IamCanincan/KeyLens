@@ -1545,7 +1545,6 @@ button.kl-kb-row {
 }
 
 .kl-pick-sub,
-.kl-pkg-tags,
 .kl-kb-sub,
 .kl-kb-meta {
   font-size: 12px;
@@ -1554,14 +1553,7 @@ button.kl-kb-row {
 }
 
 /* 应用名下面可能同时挂「已选」「系统」「排除」几个药丸，别让它们贴成一串。 */
-.kl-pkg-tags {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-top: 2px;
-}
-
-/* 应用行：图标 + 显示名 + 包名副标题，状态药丸挂在下面。 */
+/* 应用行：图标 + 显示名 + 包名副标题；选中/排除只用行底色与虚线表达，不再挂药丸。 */
 .kl-pkg-head {
   display: flex;
   align-items: center;
