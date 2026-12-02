@@ -329,7 +329,7 @@ fn quoted_strings(seg: &[u8]) -> Vec<String> {
 }
 
 /// teesim_list.awk：profiles → default → {…} → "apps" → [ … ] 里的字符串。
-fn teesim_apps(buf: &[u8]) -> Option<Vec<String>> {
+pub(crate) fn teesim_apps(buf: &[u8]) -> Option<Vec<String>> {
     let pp = find_from(buf, 0, b"\"profiles\"")?;
     let dp = find_from(buf, pp, b"\"default\"")?;
     let ob = find_from(buf, dp + 9, b"{")?;
@@ -350,7 +350,7 @@ fn teesim_apps(buf: &[u8]) -> Option<Vec<String>> {
 }
 
 /// omk_list.awk：行首（可缩进）`scoop = [` … `]` 里的字符串。
-fn omk_scoop(buf: &[u8]) -> Option<Vec<String>> {
+pub(crate) fn omk_scoop(buf: &[u8]) -> Option<Vec<String>> {
     let mut i = 0usize;
     let mut found = None;
     while i < buf.len() {
