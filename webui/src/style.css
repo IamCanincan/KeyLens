@@ -84,7 +84,7 @@
   --kl-panel-outer-radius: 28px;
   --kl-panel-surface: var(--md-sys-color-surface-container-high);
   --kl-content-inset: 16px;
-  --kl-content-radius: 9px;
+  --kl-content-radius: var(--md-sys-shape-xl);
   --kl-content-surface: var(--md-sys-color-surface-container);
   --kl-gap-group: 2px;
 
@@ -718,7 +718,7 @@ a {
   min-height: 72px;
   padding: 12px var(--kl-content-inset);
   border: 0;
-  border-radius: var(--kl-content-radius);
+  border-radius: var(--md-sys-shape-xs);
   background: var(--kl-content-surface);
   color: inherit;
   text-align: left;
