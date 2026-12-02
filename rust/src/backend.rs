@@ -4,7 +4,7 @@
 //!   1. teesim 模块目录存在且没有 `disable` 文件 → teesim
 //!   2. tricky 模块目录同上 → tricky
 //!   3. omk 模块目录同上 → omk
-//!   4. 都没有时：`config.json` 存在 → teesim，否则 → tricky
+//!   4. 都没有启用时：兼容仅有配置文件且无对应模块目录的安装。
 //!
 //! 路径与 `lib/core.sh` 的常量一致；测试可用 `KEYLENS_ROOT` 改写根前缀
 //! （生产环境不设，就是绝对路径）。
@@ -20,6 +20,11 @@ pub struct Root {
 impl Root {
     pub fn from_env() -> Self {
         Root { prefix: PathBuf::from(std::env::var("KEYLENS_ROOT").unwrap_or_default()) }
+    }
+
+    /// 把绝对路径落到指定前缀下（测试用；生产走 `from_env`）。
+    pub fn at(prefix: PathBuf) -> Self {
+        Root { prefix }
     }
 
     /// 把 `/data/...` 这类绝对路径落到根前缀下。
@@ -84,8 +89,14 @@ impl Paths {
     }
 }
 
+pub fn state(dir: &Path) -> &'static str {
+    if !dir.is_dir() { "absent" }
+    else if ["disable", "remove"].iter().any(|marker| dir.join(marker).exists()) { "disabled" }
+    else { "active" }
+}
+
 pub fn active(module_dir: &Path) -> bool {
-    module_dir.is_dir() && !module_dir.join("disable").exists()
+    state(module_dir) == "active"
 }
 
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
@@ -121,8 +132,10 @@ pub fn detect(p: &Paths) -> Backend {
         tricky(p)
     } else if active(&p.omk_module) {
         omk(p)
-    } else if p.teesim_config.is_file() {
+    } else if !p.teesim_module.is_dir() && p.teesim_config.is_file() {
         teesim(p)
+    } else if !p.omk_module.is_dir() && p.omk_injector.is_file() {
+        omk(p)
     } else {
         tricky(p)
     }
@@ -180,6 +193,21 @@ mod tests {
         fs::create_dir_all(root.join("data/adb/teesim")).unwrap();
         fs::write(root.join("data/adb/teesim/config.json"), b"{}").unwrap();
         assert_eq!(detect(&p).id, BackendId::Teesim);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn skips_removed_teesim_and_finds_config_only_omk() {
+        let root = tmp("removed");
+        let paths = Paths::new(&Root { prefix: root.clone() });
+        fs::create_dir_all(&paths.teesim_module).unwrap();
+        fs::write(paths.teesim_module.join("remove"), "").unwrap();
+        fs::create_dir_all(&paths.teesim_dir).unwrap();
+        fs::write(&paths.teesim_config, "{}").unwrap();
+        fs::create_dir_all(&paths.omk_dir).unwrap();
+        fs::write(&paths.omk_injector, "scoop = []").unwrap();
+        assert_eq!(state(&paths.teesim_module), "disabled");
+        assert_eq!(detect(&paths).id, BackendId::Omk);
         let _ = fs::remove_dir_all(&root);
     }
 

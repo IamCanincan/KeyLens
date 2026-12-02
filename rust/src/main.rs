@@ -6,6 +6,10 @@
 
 mod b64;
 mod backend;
+mod backend_config;
+// 重构 P1 的多后端模型：先并入、由单测覆盖；P2 起才有命令调用它，暂不产生未使用告警。
+#[allow(dead_code)]
+mod backends;
 mod json_flat;
 mod keybox;
 mod payload;
