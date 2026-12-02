@@ -224,19 +224,44 @@ fn activate(paths: &Paths, bytes: &[u8]) -> Result<i64> {
 
 /// keybox-save：`data=<b64 的 XML>`（也接受位置参数）。
 pub fn save(paths: &Paths, raw_b64: &str, name_hint: Option<&str>) -> Result<J> {
+    save_flagged(paths, raw_b64, name_hint, None)
+}
+
+/// 带 `activate` 提示的导入：`Some(true)` 一定切过去，`Some(false)` 只入池，
+/// `None` 时沿用旧规则（池里没有生效箱才自动启用）。
+pub fn save_flagged(
+    paths: &Paths,
+    raw_b64: &str,
+    name_hint: Option<&str>,
+    activate_hint: Option<bool>,
+) -> Result<J> {
     let decoded = crate::b64::decode(raw_b64)
         .ok_or_else(|| Error::Usage("payload 不是合法 base64".into()))?;
-    store(paths, decoded, name_hint)
+    store(paths, decoded, name_hint, activate_hint)
 }
 
 /// 从设备上的文件导入（`adb push` 之后用），省掉把 XML 塞进 base64 的一步。
 pub fn save_file(paths: &Paths, file: &str, name_hint: Option<&str>) -> Result<J> {
-    let p = std::path::Path::new(file);
-    let bytes = fs::read(p).map_err(|e| Error::io(format!("读 {}", p.display()), e))?;
-    store(paths, bytes, name_hint)
+    save_file_flagged(paths, file, name_hint, None)
 }
 
-fn store(paths: &Paths, decoded: Vec<u8>, name_hint: Option<&str>) -> Result<J> {
+pub fn save_file_flagged(
+    paths: &Paths,
+    file: &str,
+    name_hint: Option<&str>,
+    activate_hint: Option<bool>,
+) -> Result<J> {
+    let p = std::path::Path::new(file);
+    let bytes = fs::read(p).map_err(|e| Error::io(format!("读 {}", p.display()), e))?;
+    store(paths, bytes, name_hint, activate_hint)
+}
+
+fn store(
+    paths: &Paths,
+    decoded: Vec<u8>,
+    name_hint: Option<&str>,
+    activate_hint: Option<bool>,
+) -> Result<J> {
     if decoded.is_empty() {
         return Err(Error::Usage("empty keybox".into()));
     }
@@ -247,6 +272,7 @@ fn store(paths: &Paths, decoded: Vec<u8>, name_hint: Option<&str>) -> Result<J> 
         }
     }
     state::ensure_dir_private(&dir(paths)).map_err(|e| Error::io("建池目录", e))?;
+    let had_active = pool(paths).into_iter().any(|e| e.selected);
     let sha = sha256::digest_hex(&decoded);
     // 同一份内容重复导入时复用旧条目：再写一份新文件会留下「内容等于 active、删不掉」的重复项。
     // 但如果这次明确给了名字，就按名字给旧条目改名——否则用户改的名字永远不生效。
@@ -296,10 +322,16 @@ fn store(paths: &Paths, decoded: Vec<u8>, name_hint: Option<&str>) -> Result<J> 
     // 只有「根是 Google + 链连续 + 叶没过期」的箱子才自动启用。导入一份坏箱子时如果顺手把它
     // 设成生效箱，用户看到的就是 STRONG 无声消失（而且过期箱会被 hook 补成 now+1h，事后看不出来）。
     let usable = chain.google_root && chain.linked && chain.certs > 0 && chain.not_after * 1000 > now_ms();
-    let not_after = if usable { activate(paths, &decoded)? } else { chain.not_after * 1000 };
+    // 导入不等于启用：池里已经有一份在生效时，默认只入池，避免「刚导进去就悄悄切走」。
+    let switch_now = usable && activate_hint.unwrap_or(!had_active);
+    let not_after = if switch_now {
+        activate(paths, &decoded)?
+    } else {
+        chain.not_after * 1000
+    };
     let mut entries = pool(paths);
     entries.retain(|e| e.name != name && e.sha != sha);
-    if usable {
+    if switch_now {
         for e in entries.iter_mut() {
             e.selected = false;
         }
@@ -308,16 +340,16 @@ fn store(paths: &Paths, decoded: Vec<u8>, name_hint: Option<&str>) -> Result<J> 
         name: name.clone(),
         sha,
         not_after: Some(not_after),
-        selected: usable,
+        selected: switch_now,
         size: decoded.len() as u64,
     });
     write_manifest(paths, &entries)?;
-    if usable {
+    if switch_now {
         remember(paths, &name)?;
     }
     let mut d = J::obj();
     d.boolean("saved", true)
-        .boolean("activated", usable)
+        .boolean("activated", switch_now)
         .str("file", &name)
         .uint("bytes", decoded.len() as u64)
         .int("not_after", not_after)
@@ -329,6 +361,8 @@ fn store(paths: &Paths, decoded: Vec<u8>, name_hint: Option<&str>) -> Result<J> 
     let mut warnings: Vec<String> = Vec::new();
     if !usable {
         warnings.push("已放进池里但没有启用：根不是 Google、链不连续或叶证书已过期；修好后再「启用」".into());
+    } else if !switch_now {
+        warnings.push("已放进池里但没有切换：现在生效的还是原来那份，点「启用」才会换过去".into());
     }
     if !chain.google_root {
         warnings.push("这份 keybox 的根不是 Google Key Attestation CA，STRONG 不会通过".into());
@@ -409,7 +443,7 @@ pub fn prune_json(paths: &Paths) -> J {
     d
 }
 
-pub fn use_name(paths: &Paths, name: &str, force: bool) -> Result<J> {
+pub fn use_name(paths: &Paths, name: &str, force: bool, resign_now: bool) -> Result<J> {
     let name = check_name(name)?;
     let bytes = read(paths, name)?;
     // 已过期的 keybox 一旦生效，链里的叶证书立刻过期，STRONG 会直接掉；
@@ -424,14 +458,19 @@ pub fn use_name(paths: &Paths, name: &str, force: bool) -> Result<J> {
     // 换了链，GMS/Vending 手里还是旧链的缓存；重启它们让应用重新出证，
     // 不然用户要等到「下次装新应用」才看到三绿回来。
     let restarted = crate::identity::restart_consumers();
-    // 换链之后，目标应用**已经存在**的密钥还挂在旧叶子上；顺手重签一遍，
-    // 不让用户自己去翻「旧链」。失败不影响换箱本身（有的设备/应用没有链可换）。
-    let resign = crate::keys::resign_targets(paths, false, false);
     let mut d = J::obj();
     d.boolean("used", true)
         .str("file", name)
         .int("not_after", not_after)
         .arr_str("restarted", &restarted);
+    /* 换链之后，目标应用已经存在的密钥还挂在旧叶子上；重签一遍最稳，但 135 个
+     * uid、几千把密钥在真机上是半分钟级：界面会一直转圈，还会被当成「卡死」再点
+     * 一次、叠出并发重签。所以默认交给 6 小时管家，只有显式 resign=1 才当场做。 */
+    if !resign_now {
+        d.boolean("resign_pending", true);
+        return Ok(d);
+    }
+    let resign = crate::keys::resign_targets(paths, false, false);
     match resign {
         Ok(body) => {
             d.raw("resign", &body.finish());
@@ -680,7 +719,7 @@ pub fn next(paths: &Paths) -> Result<J> {
     // 只按到期时间挑会出事：池里放着一份很晚到期的自制根时，手动「换下一份」会把三绿换没。
     match pick_best(paths) {
         Some(name) => {
-            let mut d = use_name(paths, &name, false)?;
+            let mut d = use_name(paths, &name, false, false)?;
             d.str("rotated", &name);
             Ok(d)
         }
@@ -692,7 +731,7 @@ pub fn next(paths: &Paths) -> Result<J> {
 pub fn rotate_to_best(paths: &Paths) -> Result<Option<String>> {
     match pick_best(paths) {
         Some(name) => {
-            use_name(paths, &name, false)?;
+            use_name(paths, &name, false, false)?;
             Ok(Some(name))
         }
         None => Ok(None),
@@ -1155,7 +1194,7 @@ mod tests {
         fs::write(d.join(POOL_SELECTED), b"old.xml").unwrap();
         assert!(expired(&p, "old.xml", now_ms()));
         assert!(!expired(&p, "new.xml", now_ms()));
-        let blocked = matches!(use_name(&p, "old.xml", false), Err(Error::BadState(_)));
+        let blocked = matches!(use_name(&p, "old.xml", false, false), Err(Error::BadState(_)));
         assert!(blocked, "过期的 keybox 必须被拒绝");
     }
 

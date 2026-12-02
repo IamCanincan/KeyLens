@@ -47,12 +47,15 @@ function keyboxRow(e, ctx) {
 }
 
 async function useKeybox(e, ctx) {
+  toast('正在切换…');
   const r = await write('keybox-use', { name: e.name });
   if (!r.ok) {
     toast('启用失败：' + r.error, 'bad');
     return;
   }
-  toast('已切换到 ' + e.name + '，GMS 正在重新出证', 'ok');
+  const restarted = Array.isArray(r.data && r.data.restarted) && r.data.restarted.length;
+  toast('已切换到 ' + e.name + (restarted ? '，GMS 正在重新出证' : '') +
+    '；旧链密钥会在后台巡检时重签', 'ok');
   ctx.refresh();
 }
 

@@ -14,7 +14,12 @@ pub fn run(name: &str, args: &Args, paths: &Paths) -> Result<J> {
         "keybox-pool" => keybox::show(paths),
         "keybox-save" => import(args, paths),
         "keybox-import" => unreachable!("keybox-import 已并入 keybox-save"),
-        "keybox-use" => keybox::use_name(paths, args.req("name")?, args.flag("force")),
+        "keybox-use" => keybox::use_name(
+            paths,
+            args.req("name")?,
+            args.flag("force"),
+            args.flag("resign"),
+        ),
         "keybox-verify" => keybox::verify(paths, args.get("name")),
         "keybox-fetch" => keybox::fetch_sources(paths, args.get("url")),
         "keybox-sources" => match args.get("data") {
@@ -37,11 +42,12 @@ pub fn run(name: &str, args: &Args, paths: &Paths) -> Result<J> {
 /// 导入一份 keybox：`data=<b64>` / `path=<设备上的 XML>` / `url=<https>` 三选一。
 fn import(args: &Args, paths: &Paths) -> Result<J> {
     let name = args.get("name");
+    let activate = args.get("activate").map(|v| v != "0");
     if let Some(data) = args
         .get("data")
         .or_else(|| args.positional().first().map(String::as_str))
     {
-        return keybox::save(paths, data, name);
+        return keybox::save_flagged(paths, data, name, activate);
     }
     if let Some(url) = args.get("url") {
         let tmp = paths.home.join(".keybox.download");
@@ -59,14 +65,14 @@ fn import(args: &Args, paths: &Paths) -> Result<J> {
             let err = String::from_utf8_lossy(&out.stderr);
             return Err(Error::BadState(format!("下载失败：{}", err.trim())));
         }
-        let res = keybox::save_file(paths, &tmp.to_string_lossy(), name);
+        let res = keybox::save_file_flagged(paths, &tmp.to_string_lossy(), name, activate);
         let _ = std::fs::remove_file(&tmp);
         let mut d = res?;
         d.str("source", url);
         return Ok(d);
     }
     if let Some(file) = args.get("path") {
-        return keybox::save_file(paths, file, name);
+        return keybox::save_file_flagged(paths, file, name, activate);
     }
     Err(Error::Usage(
         "keybox-save 需要 data=<b64 的 XML> / path=<设备上的 XML> / url=<https 链接>".into(),

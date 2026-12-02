@@ -89,7 +89,7 @@ pub fn run(name: &str, args: &Args, paths: &Paths) -> Result<J> {
             targets::resolve_uids(paths)?;
         }
         if keybox_ok && use_now && !keybox_name.is_empty() {
-            keybox::use_name(paths, &keybox_name, true)?;
+            keybox::use_name(paths, &keybox_name, true, true)?;
         }
     }
 
