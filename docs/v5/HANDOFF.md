@@ -1572,16 +1572,19 @@ fingerprint）native 已实现（`identity.cpp:313-324`、`:1036-1042`），只�
   `zipUrl` 文件名、`sha256` 与 `dist/` 里实际文件一致。`--strict` 要求两边完全一致，
   给 `publish-release.ps1` 发完版当门禁。
 - `tools/build.sh` 与 CI 都跑默认模式；`publish-release.ps1` 在 `--write-root` 之后跑 `--strict`。
+- `publish-release.ps1` 的 `-Version` 接受 `5.0.0` 或 `v5.0.0`：脚本统一补 `v` 前缀，否则会去找
+  `dist/KeyLens-5.0.0.zip`，而构建产物叫 `KeyLens-v5.0.0.zip`。`-DryRun` 可以完整演练到
+  `gh release` 之前，不需要凭据。
 
 真发版仍然需要 `gh` 登录或 `GH_TOKEN`：`powershell -File tools/publish-release.ps1 -Version v5.0.0`
 （本机 `gh auth status` 是未登录，所以这一步只能由有凭据的人做，或者先 `gh auth login`）。
 
 ### 28.6 本轮验证
 
-- `cargo test` **94 项**（注册表断言 35 条；deny 3 个、profiles 3 个、import-ts 2 个、
-  dispatch 覆盖 1 个）。
-- `node tools/ui-render.mjs` 79 项；`ui-style-check`（162 js / 202 css 类）与 `doc-check`
-  （202 处引用）通过；`check-release.mjs` 通过。
+- `cargo test` **97 项**（注册表断言 35 条；deny 3 个、profiles 3 个、import-ts 2 个、
+  dispatch 覆盖 1 个、keybox 取箱 1 个）。
+- `node tools/ui-render.mjs` 79 项；`ui-style-check`（162 js / 202 css 类）、`doc-check`
+  （204 处引用）、`check-release.mjs`、`check-uninstall.mjs`（14 个 ks 文件全覆盖）通过。
 - `sh tools/build.sh` 全绿：结构校验、AArch64 ELF 断言、`check-release`、`check-revoke`、
   `check-robust`、TA 单测交叉编译，产出 `dist/KeyLens-v5.0.0.zip`（3,227,379 B）。
 - 真机（XQ-DQ72 / Android 17）：只热换了 `bin/keylens-core` 与 `webroot/index.html`
@@ -1623,5 +1626,22 @@ fingerprint）native 已实现（`identity.cpp:313-324`、`:1036-1042`），只�
 语义与 TrickyStore 一致的地方：按调用者 uid 生效、只影响证词、不改系统属性。
 不一致但刻意保留的：没有 `no` / `device_default` 两个特殊值——留空即「沿用全局」，
 比多一套字面量更好解释；`OS_VERSION` 的缺省仍是种子派生的 170000，不回落到真机值。
+
+### 28.9 卸载自检（`check-uninstall.mjs`）
+
+`/data/misc/keystore/.kl-*` 是运行期产物，卸载必须清干净，否则下一个模块或 app 侧仍可能读到。
+以前靠 `uninstall.sh` 里手写 `rm -f` 清单，新增一个文件很容易漏——实际上这次就漏了
+`.kl-uid-patch`，另外 5 个旧文件（`.kl-auth-mode` / `.kl-hook-state` / `.kl-attest.log` /
+`.kl-boot-source` / `.kl-early-boot`）从来没在清单里。
+
+现在 `tools/check-uninstall.mjs` 直接读 `schema/paths.json`，要求每个 `scope: "ks"` 的文件名都
+出现在 `module/uninstall.sh` 里；`build.sh` 与 CI 都跑它。新增 keystore 运行期文件时，要么加
+`rm`，要么构建直接失败。
+
+### 28.10 keybox 取箱口径
+
+`keybox-fetch` 原来「第一个通过校验的来源即采纳」，清单里若同时有短命箱和长命箱，先试到短的
+就少活几个月。现在把每个可用候选都比一遍，只保存叶证书到期最晚的那一箱（`should_replace`），
+与「换下一份」的 `pick_next` 口径一致；下载失败的来源照旧进 `rejected`，不阻塞后面的候选。
 
 

@@ -21,6 +21,9 @@ rm -f /data/misc/keystore/.kl-keylens.so /data/misc/keystore/.kl-keymint.so
 rm -f /data/misc/keystore/.kl-seed /data/misc/keystore/.kl-hal-info
 rm -f /data/misc/keystore/.kl-attest-ids /data/misc/keystore/.kl-status
 rm -f /data/misc/keystore/.kl-target-uids /data/misc/keystore/.kl-keybox.xml
+rm -f /data/misc/keystore/.kl-uid-patch /data/misc/keystore/.kl-auth-mode
+rm -f /data/misc/keystore/.kl-hook-state /data/misc/keystore/.kl-attest.log
+rm -f /data/misc/keystore/.kl-boot-source /data/misc/keystore/.kl-early-boot
 
 # 运行期状态（用户数据不在其中）
 rm -f "$HOME_DIR/keylens.log" "$HOME_DIR/env.cache" "$HOME_DIR/boot.cache"
