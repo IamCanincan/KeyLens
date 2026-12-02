@@ -148,6 +148,21 @@ await tick(20);
   }
 }
 
+/* 顶部卡片「看完整链」：验证的是生效那份，不能把 "active" 当池内文件名传下去 */
+await app.show('evidence');
+await tick(20);
+{
+  const heroBtn = globalThis.document.getElementById('kl-view').querySelectorAll('button')
+    .find((b) => b.textContent.trim() === '看完整链');
+  check('evidence · 有看完整链按钮', !!heroBtn);
+  if (heroBtn) {
+    heroBtn.click();
+    const ok = await until(() => bodyText().includes('本地证书检查通过') && bodyText().includes('Droid CA3'), 2000);
+    check('evidence · 顶部看完整链有内容且不报读取失败',
+      ok && !bodyText().includes('读取失败'), bodyText().slice(-40));
+  }
+}
+
 /* 身份页：只剩指纹与安全补丁两项，保存的载荷里不能出现推导键或伪装开关。 */
 await app.show('identity');
 await tick(20);

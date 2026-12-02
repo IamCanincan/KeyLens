@@ -734,6 +734,11 @@ pub fn chain_ready(chain: &crate::x509::Chain, now_ms: i64) -> bool {
 }
 
 pub fn verify(paths: &Paths, name: Option<&str>) -> Result<J> {
+    /* "active" 是 verify 自己回的显示名，命令行/旧界面可能原样传回来，按「生效那份」处理。 */
+    let name = match name {
+        Some("active") | Some("") => None,
+        other => other,
+    };
     let (label, bytes) = match name {        Some(n) => (n.to_string(), read(paths, n)?),
         None => (
             "active".to_string(),

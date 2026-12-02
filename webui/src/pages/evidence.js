@@ -66,7 +66,8 @@ function chainSheet(data) {
   if (data.error) wrap.appendChild(el('p', 'kl-hint', '读取失败：' + data.error));
 
   const meta = card('kl-card-pad');
-  meta.appendChild(row('文件', data.name || '当前 keybox'));
+  /* 不带 name 去验证时，core 用 "active" 当显示名；那不是池里的文件名，别直接展示。 */
+  meta.appendChild(row('文件', data.name === 'active' ? '当前生效的 keybox' : (data.name || '当前 keybox')));
   meta.appendChild(row('大小', fmtBytes(data.bytes)));
   meta.appendChild(row('证书', (data.certs || 0) + ' 张'));
   meta.appendChild(row('链连续', data.linked ? '是' : '否'));
@@ -316,7 +317,12 @@ export async function render(ctx) {
     meta.appendChild(chip(st.linked ? '链接完整' : '链断开', st.linked ? '' : 'bad'));
     meta.appendChild(chip(st.rot_present ? 'ROT 来自证书' : 'ROT 来自种子'));
     hero.appendChild(meta);
-    hero.appendChild(btn('看完整链', { icon: 'chain', variant: 'text', onClick: () => verifyKeybox(st.name, st) }));
+    hero.appendChild(btn('看完整链', {
+      icon: 'chain',
+      variant: 'text',
+      /* "active" 是 verify 的显示名，不是池里的文件名；顶部卡片验证的就是生效那份。 */
+      onClick: () => verifyKeybox(st.name && st.name !== 'active' ? st.name : null, st),
+    }));
     page.appendChild(hero);
   }
 
