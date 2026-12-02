@@ -27,7 +27,7 @@ function keyboxRow(e, ctx) {
   if (!e.active) {
     ops.appendChild(iconBtn('play', { label: '启用', title: '启用', onClick: () => useKeybox(e, ctx) }));
   }
-  ops.appendChild(iconBtn('search', { label: '验证', title: '验证链', onClick: () => verifyKeybox(e.name) }));
+  ops.appendChild(iconBtn('search', { label: '验证', title: '验证链', onClick: () => verifyKeybox(e.name, e) }));
   if (!e.active) {
     ops.appendChild(iconBtn('trash', { label: '删除', title: '删除', onClick: () => delKeybox(e, ctx) }));
   }
@@ -63,8 +63,10 @@ function chainSheet(data) {
   top.appendChild(el('span', 'kl-chain-title', ok ? '本地证书检查通过' : '本地证书检查未通过'));
   wrap.appendChild(top);
 
+  if (data.error) wrap.appendChild(el('p', 'kl-hint', '读取失败：' + data.error));
+
   const meta = card('kl-card-pad');
-  meta.appendChild(row('文件', data.name));
+  meta.appendChild(row('文件', data.name || '当前 keybox'));
   meta.appendChild(row('大小', fmtBytes(data.bytes)));
   meta.appendChild(row('证书', (data.certs || 0) + ' 张'));
   meta.appendChild(row('链连续', data.linked ? '是' : '否'));
@@ -86,17 +88,43 @@ function chainSheet(data) {
       box.appendChild(item);
     });
     wrap.appendChild(box);
+  } else {
+    wrap.appendChild(el('p', 'kl-hint', '这份 keybox 没有可展开的中间证书，只能核对根与到期日。'));
   }
   return wrap;
 }
 
-async function verifyKeybox(name) {
-  const r = await load('keybox-verify', name ? { name } : {}, { noCache: true });
-  if (r.error) {
-    toast('验证失败：' + r.error, 'bad');
+function errText(err) {
+  if (!err) return '未知错误';
+  if (typeof err === 'string') return err;
+  if (err.message) return err.message + (err.code ? '（' + err.code + '）' : '');
+  if (err.code) return err.code;
+  try {
+    return JSON.stringify(err);
+  } catch {
+    return String(err);
+  }
+}
+
+async function verifyKeybox(name, entry) {
+  /* 先开弹层再读：读的慢或失败时，用户看到的是「正在读取」/具体错误，而不是一个只有标题的空壳。 */
+  const body = el('div');
+  body.appendChild(el('p', 'kl-hint', '正在读取证书链…'));
+  sheet({ title: '证书链', content: body });
+  let r;
+  try {
+    r = await load('keybox-verify', name ? { name } : {}, { noCache: true });
+  } catch (err) {
+    /* load 在超时/通道断开时会直接抛，别让异常吞掉整个点击。 */
+    r = { ok: false, error: err };
+  }
+  if (!r || r.ok === false || !r.data) {
+    /* 命令失败也要把已知信息摆出来：池里有这份 keybox 的字节数、张数与到期日。 */
+    const fallback = Object.assign({}, entry || {}, { error: errText(r && r.error) });
+    body.replaceChildren(chainSheet(fallback));
     return;
   }
-  sheet({ title: '证书链', content: chainSheet(r.data) });
+  body.replaceChildren(chainSheet(r.data));
 }
 
 function importSheet(ctx) {
@@ -288,7 +316,7 @@ export async function render(ctx) {
     meta.appendChild(chip(st.linked ? '链接完整' : '链断开', st.linked ? '' : 'bad'));
     meta.appendChild(chip(st.rot_present ? 'ROT 来自证书' : 'ROT 来自种子'));
     hero.appendChild(meta);
-    hero.appendChild(btn('看完整链', { icon: 'chain', variant: 'text', onClick: () => verifyKeybox(st.name) }));
+    hero.appendChild(btn('看完整链', { icon: 'chain', variant: 'text', onClick: () => verifyKeybox(st.name, st) }));
     page.appendChild(hero);
   }
 
