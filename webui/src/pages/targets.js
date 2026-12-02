@@ -80,6 +80,29 @@ async function setAutosync(on, ctx) {
   ctx.refresh();
 }
 
+/**
+ * 批量操作：一次把当前页签（含搜索过滤）里的包交给 core。
+ * core 的 restore-apps / remove-apps / deny-apps 都吃逗号分隔的位置参数，
+ * 所以这里只拼一个列表，不逐条往返。
+ */
+async function bulk(pkgs, action, ctx) {
+  if (!pkgs.length) {
+    toast('当前列表没有可操作的包', 'warn');
+    return;
+  }
+  const r = action === 'add' ? await write('restore-apps', { _: pkgs })
+    : action === 'remove' ? await write('remove-apps', { _: pkgs })
+      : action === 'deny' ? await write('deny-apps', { _: ['add', ...pkgs] })
+        : await write('deny-apps', { _: ['del', ...pkgs] });
+  if (!r.ok) {
+    toast('批量操作失败：' + r.error, 'bad');
+    return;
+  }
+  const label = action === 'add' ? '加入' : action === 'remove' ? '移出' : action === 'deny' ? '排除' : '取消排除';
+  toast('已' + label + ' ' + pkgs.length + ' 个应用', 'ok');
+  ctx.refresh();
+}
+
 export async function render(ctx) {
   const [tg, appsThird, appsSystem] = await Promise.all([
     load('targets'),
@@ -152,6 +175,28 @@ export async function render(ctx) {
       ));
       return;
     }
+    /* 批量操作只作用于「当前页签 + 当前搜索词」看到的这批包。 */
+    const bar = el('div', 'kl-bulk');
+    if (view.tab === 'third' || view.tab === 'system') {
+      const toAdd = list.filter((p) => !selected.has(p));
+      const toRemove = list.filter((p) => selected.has(p));
+      bar.appendChild(btn('全选' + (toAdd.length ? ' ' + toAdd.length : ''), {
+        variant: 'text', onClick: () => bulk(toAdd, 'add', ctx),
+      }));
+      bar.appendChild(btn('全不选' + (toRemove.length ? ' ' + toRemove.length : ''), {
+        variant: 'text', onClick: () => bulk(toRemove, 'remove', ctx),
+      }));
+    } else if (view.tab === 'selected') {
+      bar.appendChild(btn('全部移出 ' + list.length, {
+        variant: 'text', onClick: () => bulk([...list], 'remove', ctx),
+      }));
+    } else if (view.tab === 'deny') {
+      bar.appendChild(btn('全部取消排除 ' + list.length, {
+        variant: 'text', onClick: () => bulk([...list], 'undeny', ctx),
+      }));
+    }
+    listHost.appendChild(bar);
+
     /* 每个包是一块独立的窄缝板块（2px 缝、首末块外角 28、中间块 8），
        不再塞进一张大卡再用 1px 分隔线切开。 */
     const cardBox = el('div', 'kl-pkg-list');

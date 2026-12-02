@@ -204,6 +204,18 @@ await tick(20);
     check('targets · restore-apps 用位置参数', ok && /^restore-apps [a-z0-9_.]+$/.test(line), line);
   }
 
+  /* 批量操作：全选 / 全不选，只作用于当前页签（含搜索词）看到的包。 */
+  const bulkBar = globalThis.document.querySelector('.kl-bulk');
+  check('targets · 有批量操作条', !!bulkBar);
+  const allBtn = bulkBar && [...bulkBar.querySelectorAll('button')].find((b) => (b.textContent || '').trim().startsWith('全选'));
+  check('targets · 全选按钮在', !!allBtn);
+  if (allBtn) {
+    allBtn.click();
+    const ok = await until(() => (EXEC_LOG.filter((l) => l.startsWith('restore-apps')).pop() || '').includes(','), 2000);
+    const line = EXEC_LOG.filter((l) => l.startsWith('restore-apps')).pop() || '';
+    check('targets · 全选一次写入多个包', ok && /^restore-apps [a-z0-9_.]+,[a-z0-9_.]+/.test(line), line.slice(0, 48));
+  }
+
   /* 第三态「排除」：强制走真 TEE。写入必须是 deny-apps add <pkg>（位置参数）。 */
   const denyTab = globalThis.document.getElementById('kl-view').querySelectorAll('button').find((b) => (b.textContent || '').startsWith('排除'));
   check('targets · 有排除 tab', !!denyTab);

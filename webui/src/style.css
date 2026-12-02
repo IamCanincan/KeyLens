@@ -1437,6 +1437,19 @@ textarea.kl-input {
 
 /* ---------- 选择器 / 列表 ---------- */
 
+/* 批量操作条：只作用于「当前页签 + 当前搜索词」这一批包，靠右放，不抢标题。 */
+.kl-bulk {
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 2px;
+  margin: 2px 2px -4px;
+}
+
+.kl-bulk:empty {
+  display: none;
+}
+
 .kl-picker,
 .kl-pkg-list,
 .kl-kb-list,
