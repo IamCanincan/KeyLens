@@ -32,7 +32,7 @@ const KL_API: &str = "4";
 const COMMANDS: &[&str] = &[
     "status", "env", "targets", "target-meta", "apps", "icons", "log", "clear-log",
     "props", "props-apply", "props-on", "props-off", "boot-hash", "props-boot-hash",
-    "restore-app", "restore-apps", "remove-apps", "set-mode", "backend-info",
+    "restore-app", "restore-apps", "remove-apps", "set-mode", "backend-info", "backends",
     "teesim-save", "omk-save-injector", "omk-save-config", "tricky-save-patch",
     "tricky-drop-patch", "keybox-save", "sync", "help", "contract", "excluded",
     "teesim-profiles", "tee-status", "tricky-patches", "omk-restart",
@@ -339,6 +339,7 @@ fn main() {
         "omk-save-injector" => read_cmds::omk_save_injector(arg),
         "omk-save-config" => read_cmds::omk_save_config(arg),
         "backend-info" => read_cmds::backend_info(),
+        "backends" => emit(&backends::listing_from_env()),
         "env" => read_cmds::env_cmd(),
         "sync" => read_cmds::sync(),
         "icons" => read_cmds::icons(arg),

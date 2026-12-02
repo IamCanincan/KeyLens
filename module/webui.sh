@@ -93,7 +93,7 @@ ICONS_SUBDIR="icons"
 KL_API=4
 KL_COMMANDS="status env targets target-meta apps icons log clear-log props props-apply \
 props-on props-off boot-hash props-boot-hash restore-app restore-apps remove-apps set-mode \
-backend-info teesim-save omk-save-injector omk-save-config tricky-save-patch tricky-drop-patch keybox-save \
+backend-info backends teesim-save omk-save-injector omk-save-config tricky-save-patch tricky-drop-patch keybox-save \
 sync help contract excluded teesim-profiles tee-status tricky-patches omk-restart teesim-overrides \
 teesim-save-overrides teesim-profile-new teesim-profile-del doctor backups backup-restore update-fetch update-install"
 
@@ -759,6 +759,34 @@ cmd_backend_info() {
     # 解析器输出的字段（Tricky 的 patch_*、TEESim 的 default_*、OMK 的 trust_*）
     [ -n "$info" ] && printf '%s\n' "$info"
     return 0
+}
+
+# 所有装着的后端与能力，供界面渲染后端卡。
+# 输出与 Rust 版逐字节一致：首行 count=N，其余每行 id<TAB>state<TAB>version<TAB>caps。
+cmd_backends() {
+    local id dir caps state ver n=0 out=""
+    for id in tricky teesim omk; do
+        case $id in
+            tricky) dir=$TRICKY_MODULE; caps="targets,keybox,patches,per_app" ;;
+            teesim) dir=$TEESIM_MODULE; caps="targets,keybox,patches,identity,per_app,hot_apply" ;;
+            omk)    dir=$OMK_MODULE;    caps="targets,keybox,patches,identity,per_app,hot_apply,intercept" ;;
+        esac
+        state=""
+        if [ -d "$dir" ]; then
+            if [ -f "$dir/disable" ] || [ -f "$dir/remove" ]; then state=disabled; else state=active; fi
+        elif [ "$id" = "teesim" ] && [ ! -d "$TEESIM_MODULE" ] && [ -f "$TEESIM_CONFIG" ]; then
+            state=config-only
+        elif [ "$id" = "omk" ] && [ ! -d "$OMK_MODULE" ] && [ -f "$OMK_DIR/injector.toml" ]; then
+            state=config-only
+        fi
+        [ -n "$state" ] || continue
+        ver=$(sed -n 's/^version=//p' "$dir/module.prop" 2>/dev/null | head -n 1)
+        [ -n "$ver" ] || ver="-"
+        out="${out}${id}	${state}	${ver}	${caps}
+"
+        n=$((n + 1))
+    done
+    printf 'count=%s\n%s' "$n" "$out"
 }
 
 cmd_status() {
@@ -1650,6 +1678,7 @@ case "$CMD" in
         cmd_set_mode "$_pkg" "$_mode"
         ;;
     backend-info) cmd_backend_info ;;
+    backends) cmd_backends ;;
     teesim-profiles) cmd_teesim_profiles ;;
     tee-status)    cmd_tee_status ;;
     teesim-overrides) cmd_teesim_overrides ;;

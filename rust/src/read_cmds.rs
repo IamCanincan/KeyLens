@@ -3987,7 +3987,7 @@ fn jlit(s: &str) -> String {
 }
 
 /// 在对象文本里求某个值的区间（用于 replace_scalar）：跳过空白后取字符串/嵌套/裸值。
-fn value_span(obj: &[u8], at: usize) -> Option<(usize, usize)> {
+pub(crate) fn value_span(obj: &[u8], at: usize) -> Option<(usize, usize)> {
     let mut i = at;
     while i < obj.len() && matches!(obj[i], b' ' | b'\t' | b'\r' | b'\n') { i += 1; }
     if i >= obj.len() { return None; }

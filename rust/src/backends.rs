@@ -13,7 +13,7 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::backend::{state, BackendId, Paths};
+use crate::backend::{state, BackendId, Paths, Root};
 
 /// 能力表：界面只看这个，不再按后端名字分支。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -220,6 +220,64 @@ fn version_of(module_dir: &Path) -> String {
         .unwrap_or_default()
 }
 
+/// 命令层用的稳定名字（与 shell 侧 `cmd_backends` 一致）。
+pub fn id_str(id: BackendId) -> &'static str {
+    match id {
+        BackendId::Tricky => "tricky",
+        BackendId::Teesim => "teesim",
+        BackendId::Omk => "omk",
+    }
+}
+
+/// 能力表压成逗号串，顺序固定——界面按它渲染，对拍也按它逐字节比。
+pub fn caps_csv(c: Caps) -> String {
+    let mut names: Vec<&str> = Vec::new();
+    if c.targets {
+        names.push("targets");
+    }
+    if c.keybox {
+        names.push("keybox");
+    }
+    if c.patches {
+        names.push("patches");
+    }
+    if c.identity {
+        names.push("identity");
+    }
+    if c.per_app {
+        names.push("per_app");
+    }
+    if c.hot_apply {
+        names.push("hot_apply");
+    }
+    if c.intercept {
+        names.push("intercept");
+    }
+    names.join(",")
+}
+
+/// `backends` 命令的输出：首行 `count=N`，其余每行 `id<TAB>state<TAB>version<TAB>caps`。
+pub fn listing(p: &Paths) -> String {
+    let all = detect_all(p);
+    let mut out = format!("count={}\n", all.len());
+    for d in &all {
+        let ver = if d.version.is_empty() { "-" } else { d.version.as_str() };
+        out.push_str(&format!(
+            "{}\t{}\t{}\t{}\n",
+            id_str(d.id),
+            d.state,
+            ver,
+            caps_csv(d.caps)
+        ));
+    }
+    out
+}
+
+/// 命令入口：从环境变量取根目录。
+pub fn listing_from_env() -> String {
+    listing(&Paths::new(&Root::from_env()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -308,6 +366,27 @@ mod tests {
         // 缺这个键时退回约定路径。
         fs::write(&p.teesim_config, "{\"version\": 1}").unwrap();
         assert_eq!(probe_teesim(&p).unwrap().keybox, p.teesim_dir.join("keybox.xml"));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn listing_has_header_and_tab_separated_rows() {
+        let root = tmp("listing");
+        module(&root, "tricky_store", "v1.9.0");
+        module(&root, "teesim", "v2.1.0");
+        let p = paths(&root);
+        let text = listing(&p);
+        let mut lines = text.lines();
+        assert_eq!(lines.next(), Some("count=2"));
+        assert_eq!(
+            lines.next(),
+            Some("tricky\tactive\tv1.9.0\ttargets,keybox,patches,per_app")
+        );
+        assert_eq!(
+            lines.next(),
+            Some("teesim\tactive\tv2.1.0\ttargets,keybox,patches,identity,per_app,hot_apply")
+        );
+        assert_eq!(lines.next(), None);
         let _ = fs::remove_dir_all(&root);
     }
 
