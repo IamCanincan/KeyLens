@@ -420,6 +420,42 @@ fn changed_fields(paths: &Paths, chosen: &BTreeMap<String, String>) -> Vec<Strin
     out
 }
 
+/// 设备上已有的 PIF / PIFork 清单位置（按优先级）。
+/// 只看 `/data/adb` 下的模块目录，只读不写、不软链、不共用路径。
+fn local_candidates(root: &Path) -> Vec<std::path::PathBuf> {
+    let mut out: Vec<std::path::PathBuf> = Vec::new();
+    let mut push = |p: std::path::PathBuf| {
+        if p.is_file() && !out.contains(&p) {
+            out.push(p);
+        }
+    };
+    push(root.join("modules/playintegrityfix/pif.json"));
+    push(root.join("pif.json"));
+    let modules = root.join("modules");
+    if let Ok(rd) = fs::read_dir(&modules) {
+        let mut dirs: Vec<std::path::PathBuf> = rd.flatten().map(|e| e.path()).collect();
+        dirs.sort();
+        for d in dirs {
+            push(d.join("pif.json"));
+            push(d.join("pif.prop"));
+        }
+    }
+    out
+}
+
+fn find_local_source() -> Option<(std::path::PathBuf, String)> {
+    for root in ["/data/adb"] {
+        for p in local_candidates(Path::new(root)) {
+            if let Ok(text) = fs::read_to_string(&p) {
+                if text.contains("FINGERPRINT") {
+                    return Some((p, text));
+                }
+            }
+        }
+    }
+    None
+}
+
 /// `identity-refresh [url=] [force=1] [dry_run=1]`。
 pub fn run(paths: &Paths, url: Option<&str>, force: bool, dry_run: bool) -> Result<J> {
     let cfg_url = crate::identity::get(paths, "IDENTITY_REFRESH_URL").unwrap_or_default();
@@ -427,26 +463,40 @@ pub fn run(paths: &Paths, url: Option<&str>, force: bool, dry_run: bool) -> Resu
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
         .unwrap_or(cfg_url);
-    if url.is_empty() {
-        return Err(Error::Usage(
-            "未配置指纹来源：identity-save IDENTITY_REFRESH_URL=<https 链接>（或用 url= 临时指定）"
-                .into(),
-        ));
-    }
-    if !url.starts_with("https://") && !url.starts_with("http://") {
+    if !url.is_empty() && !url.starts_with("https://") && !url.starts_with("http://") {
         return Err(Error::Usage("指纹来源必须是 http(s) 链接".into()));
     }
     let days = crate::identity::get(paths, "IDENTITY_REFRESH_DAYS")
         .and_then(|v| v.parse::<i64>().ok())
         .unwrap_or(DEFAULT_DAYS);
     let cache_path = paths.file("identity_cache");
-    let cached = read_cache(&cache_path).filter(|(u, _, _)| u == &url);
+    let cached = read_cache(&cache_path).filter(|(u, _, _)| *u == url);
 
     let mut source = "cache";
     let mut cache_age: i64 = 0;
     let mut stale = false;
+    let mut source_path: Option<String> = None;
     let mut body: Option<String> = None;
-    if !force {
+
+    if url.is_empty() {
+        // 没配远程来源时，先看设备上已有的 PIF / PIFork 清单：那本来就是最新的 Pixel 指纹，
+        // 只读不写、不共用路径，和 import-ts 一个思路。
+        match find_local_source() {
+            Some((path, text)) => {
+                source = "local";
+                source_path = Some(path.display().to_string());
+                body = Some(text);
+            }
+            None => {
+                return Err(Error::Usage(
+                    "没有可用的指纹来源：配置 IDENTITY_REFRESH_URL=<https 链接>，\
+                     或在设备上装着 PIF / PIFork（会读 /data/adb/modules/*/pif.json）"
+                        .into(),
+                ))
+            }
+        }
+    }
+    if body.is_none() && !force {
         if let Some((_, text, age)) = cached.clone() {
             if days <= 0 || age < days * 86_400 {
                 cache_age = age;
@@ -488,6 +538,9 @@ pub fn run(paths: &Paths, url: Option<&str>, force: bool, dry_run: bool) -> Resu
         .opt_int("release", os_major.map(|v| v as i64));
     if stale {
         out.boolean("stale", true);
+    }
+    if let Some(p) = &source_path {
+        out.str("path", p);
     }
     let Some((chosen, eligible)) = select(&entries, current_fp.as_deref(), os_major, &today) else {
         out.uint("eligible", 0)
@@ -612,8 +665,7 @@ mod tests {
     }
 
     #[test]
-    fn parses_pif_json_array() {
-        let body = r#"[
+    fn parses_pif_json_array() {        let body = r#"[
             {"MANUFACTURER":"Google","MODEL":"Pixel 10","FINGERPRINT":"google/frankel_beta/frankel:17/BP1A/1:user/release-keys","SECURITY_PATCH":"2026-11-05"},
             {"MANUFACTURER":"Google","MODEL":"Pixel 10 Pro","FINGERPRINT":"google/frankel/frankel:17/BP1A/1:user/release-keys"}
         ]"#;
@@ -793,5 +845,27 @@ mod tests {
         let (chosen, _) = select(&entries, Some(&seed_fp), Some(17), &today_utc())
             .expect("种子清单应当至少一条可用");
         assert!(parse_fp(chosen.get("FINGERPRINT").unwrap()).is_some());
+    }
+
+    /// 没配远程来源时，设备上装着 PIF / PIFork 也能直接用它的清单。
+    #[test]
+    fn finds_pif_json_under_the_modules_dir() {
+        let root = std::env::temp_dir().join(format!("kl-fp-{}", std::process::id()));
+        let dir = root.join("modules/playintegrityfix");
+        std::fs::create_dir_all(&dir).unwrap();
+        let body = r#"{"MANUFACTURER":"Google","MODEL":"Pixel 10","FINGERPRINT":"google/frankel_beta/frankel:CANARY/ZP11.261016.008/16754936:user/release-keys","SECURITY_PATCH":"2026-11-05","FIRST_API_LEVEL":36}"#;
+        std::fs::write(dir.join("pif.json"), body).unwrap();
+
+        let found = local_candidates(&root);
+        assert_eq!(found.len(), 1);
+        assert!(found[0].ends_with("modules/playintegrityfix/pif.json"));
+
+        let entries = parse_entries(body);
+        assert_eq!(entries.len(), 1);
+        assert_eq!(
+            entries[0].get("DEVICE_INITIAL_SDK_INT").map(String::as_str),
+            Some("36")
+        );
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

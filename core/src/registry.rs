@@ -41,7 +41,7 @@ pub const COMMANDS: &[Cmd] = &[
 
     Cmd { name: "identity", group: "identity", summary: "当前伪装身份（brand/device/…）", args: &[], writes: &[], page: "identity" },
     Cmd { name: "identity-save", group: "identity", summary: "保存身份并应用到证词与属性", args: &[arg("data", false, "b64 的 KEY=VALUE；也可直接 FINGERPRINT=… MODEL=…")], writes: &["identity", "hal_info", "attest_ids"], page: "identity" },
-    Cmd { name: "identity-refresh", group: "identity", summary: "从指纹源拉候选并更新身份（补丁最新优先，失败退回缓存）", args: &[arg("url", false, "单个来源，缺省读 IDENTITY_REFRESH_URL"), arg("force", false, "忽略缓存立刻拉"), arg("dry_run", false, "1 = 只选不写")], writes: &["identity", "hal_info", "attest_ids", "identity_cache"], page: "identity" },
+    Cmd { name: "identity-refresh", group: "identity", summary: "从指纹源拉候选并更新身份（补丁最新优先，失败退回缓存）", args: &[arg("url", false, "单个来源，缺省读 IDENTITY_REFRESH_URL；再缺省读设备上的 PIF / PIFork 清单"), arg("force", false, "忽略缓存立刻拉"), arg("dry_run", false, "1 = 只选不写")], writes: &["identity", "hal_info", "attest_ids", "identity_cache"], page: "identity" },
     Cmd { name: "import-ts", group: "targets", summary: "一次性导入 TrickyStore 的 target.txt 与 keybox.xml（只拷贝，不共用路径）", args: &[arg("dir", false, "TrickyStore 目录，默认 /data/adb/tricky_store"), arg("apply", false, "1 = 真正写入；省略只预览"), arg("keybox", false, "0 = 只导名单，不导 keybox"), arg("use", false, "1 = 导入的 keybox 立刻切换")], writes: &["targets", "ever", "pool_dir"], page: "targets" },
     Cmd { name: "profile", group: "identity", summary: "按应用身份覆盖：只给一个应用换机型/指纹/补丁级别，不动证词", args: &[arg("pkg", false, "包名；省略则列出全部覆盖"), arg("data", false, "b64 的 KEY=VALUE 行（写入）"), arg("del", false, "1 = 删除该应用的覆盖")], writes: &["profiles_dir", "uid_patch"], page: "identity" },
 

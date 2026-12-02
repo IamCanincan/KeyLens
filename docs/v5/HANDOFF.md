@@ -1843,3 +1843,18 @@ fingerprint）native 早已实现，当时只是把 `webui/src/pages/identity.js
 keybox-bind 绑定/解绑（map 文件 10246→integritybox.xml 往返）、profile 写/删（uid 行往返）、
 import-ts 预览/应用/幂等、identity-save 往返（12 字段）、`apps mode=bogus` 与
 `keybox-bind` 缺 uid 的报错。
+
+## §33 指纹来源：优先用设备上已有的 PIF 清单（2026-12-03 深夜）
+
+`identity-refresh` 以前只认 `IDENTITY_REFRESH_URL`，没配就报「未配置指纹来源」。
+现在多一条本地来源：设备上装着 PIF / PIFork 时，直接读它的清单，不联网也不写别人的目录。
+
+- 查找顺序：`/data/adb/modules/playintegrityfix/pif.json` → `/data/adb/pif.json` →
+  `/data/adb/modules/*/pif.json|pif.prop`（按目录名排序）。
+- 结果里 `source:"local"` + `path`；解析、筛选、写回与远程来源同一套（按系统大版本、
+  补丁不晚于今天、补丁最新优先），`dry_run=1` 只选不写。
+- 都没有时仍然报 `E_USAGE`，消息同时给「配 URL」与「装 PIF」两条路。
+- 单测 `finds_pif_json_under_the_modules_dir`；真机验证：临时放一份 `pif.json` 到
+  `/data/adb/modules/zz-pif-test/`，`identity-refresh dry_run=1` 返回
+  `source:"local"`、`entries:1`、`eligible:1`、`changed:["FINGERPRINT","SECURITY_PATCH"]`，
+  验证后目录已删除。

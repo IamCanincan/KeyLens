@@ -42,7 +42,7 @@ keylens-core <command> k=v [k=v ...] [位置参数 ...]
 | `app-meta` | 显示名与图标 | `pkgs=`（≤400） | `count`、`apps[{pkg,label,icon}]`，`icon` 是 WebP 的 base64（可能为空串） | — |
 | `identity` | 当前身份 | — | `fingerprint`、`brand/product/device`、`manufacturer`、`model`、`security_patch`、`os_version`、`fields[]`、`refresh_*` | — |
 | `identity-save` | 保存身份 | `data=<b64 KEY=VALUE>` 或直接 `FINGERPRINT=… SECURITY_PATCH=…` | `saved`、`fields`（真机 12）、`restarted`（重启过哪些进程） | identity、hal_info、attest_ids |
-| `identity-refresh` | 拉指纹源 | `url=`、`force=1`、`dry_run=1` | 候选与应用结果 | identity、hal_info、attest_ids、identity_cache |
+| `identity-refresh` | 拉指纹源 | `url=`（省略则读 `IDENTITY_REFRESH_URL`，再省略读设备上的 PIF/PIFork 清单）、`force=1`、`dry_run=1` | `source`（net/cache/cache-stale/local）、`path`、`entries`、`fingerprint`、`security_patch`、`changed[]`、`applied`、`stale` | identity、hal_info、attest_ids、identity_cache |
 | `profile` | 按应用覆盖 | `pkg=`、`data=<b64>`、`del=1` | 列表 `count/profiles[{pkg,fields[]}]`；单查 `count:0/1,pkg,profiles[]`；写 `saved/fields`；删 `removed` | profiles_dir、uid_patch |
 | `import-ts` | 迁移 TrickyStore | `dir=`、`apply=1`、`keybox=0`、`use=1` | `found{targets,keybox}`、`parsed/already/added[]/denied[]`、`keybox{valid,imported,name,selected,note}` | targets、ever、pool_dir |
 | `keybox-pool` | 池 | — | `count`、`active_not_after`、`expired`、`spare_ready`、`entries[{name,sha,bytes,not_after,days_left,selected,active,status}]` | — |

@@ -2,6 +2,14 @@
 
 ---
 
+#### 2026-12-03 指纹来源不再只认远程 URL
+
+- `identity-refresh` 在没配 `IDENTITY_REFRESH_URL` 时，会去读设备上已有的 PIF / PIFork 清单：
+  `/data/adb/modules/playintegrityfix/pif.json`、`/data/adb/pif.json`，以及
+  `/data/adb/modules/*/pif.json`（只读、不软链、不共用路径）。
+- 返回里多了 `source:"local"` 与 `path`，方便界面显示「这次用的是哪份清单」。
+- 都没有时才报错，错误信息同时给出「配 URL」和「装 PIF」两条路。
+
 #### 2026-12-03 功能自检：补参数校验、修「取消排除不回名单」，新增功能契约文档
 
 - `apps` 的 `mode` 只认 user / system / all，别的值以前会静默当成「全部」。
