@@ -72,10 +72,11 @@ for b in keylens-inject keylens-watch keylens-km-selftest keylens-keys; do
     fi
     cp -f "native/out/$b" "$MOD/bin/$b"
 done
-for so in libkeylens.so libkeylens_identity.so; do
+for so in libkeylens.so; do
     [ -f "native/out/$so" ] || { echo "build: 缺 native/out/$so" >&2; exit 1; }
     cp -f "native/out/$so" "$MOD/lib/$so"
 done
+# lib/libkeylens_identity.so 是 zygisk 模块的重复副本：Zygisk 只读 zygisk/，没人读 lib/ 那份。
 cp -f build/webroot/index.html "$MOD/webroot/index.html"
 # 身份目录：随包发一份，界面先试远端再读本地，离线也能选机型
 [ -f identities.json ] && cp -f identities.json "$MOD/webroot/identities.json"
@@ -87,7 +88,7 @@ chmod 0644 "$MOD/lib/"*.so "$MOD/zygisk/arm64-v8a.so" "$MOD/identity.prop" "$MOD
 echo "== 结构校验"
 for f in module.prop customize.sh post-fs-data.sh service.sh uninstall.sh webui.sh \
          identity.prop sepolicy.rule bin/keylens-core bin/keylens-inject bin/keylens-watch \
-         lib/libkeylens.so lib/libkeylens_identity.so zygisk/arm64-v8a.so webroot/index.html; do
+         lib/libkeylens.so zygisk/arm64-v8a.so webroot/index.html; do
     [ -f "$MOD/$f" ] || { echo "build: 缺 $f" >&2; exit 1; }
 done
 [ -x "$MOD/bin/keylens-core" ] || { echo "build: keylens-core 不可执行" >&2; exit 1; }

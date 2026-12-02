@@ -49,7 +49,6 @@
 #define KL_FILE_BIN_KEYS KL_ROOT_MODDIR "/bin/keylens-keys"
 #define KL_FILE_BIN_SELFTEST KL_ROOT_MODDIR "/bin/keylens-km-selftest"
 #define KL_FILE_LIB_KEYLENS KL_ROOT_MODDIR "/lib/libkeylens.so"
-#define KL_FILE_LIB_IDENTITY KL_ROOT_MODDIR "/lib/libkeylens_identity.so"
 #define KL_FILE_WEBROOT KL_ROOT_MODDIR "/webroot/index.html"
 
 #define KL_POOL_MANIFEST "manifest.tsv"

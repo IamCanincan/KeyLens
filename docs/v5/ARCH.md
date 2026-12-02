@@ -20,8 +20,8 @@ Play Integrity 三绿（BASIC / DEVICE / STRONG）+ 体检 `bad=0` + 全部闸�
 ```
 module/                 运行时树，原样刷入 /data/adb/modules/keylens
   module.prop  customize.sh  post-fs-data.sh  service.sh  uninstall.sh
-  bin/      keylens-core  keylens-inject  keylens-watch
-  lib/      libkeylens.so  libkeylens_identity.so
+  bin/      keylens-core  keylens-inject  keylens-watch  keylens-km-selftest
+  lib/      libkeylens.so（身份库只发一份，在 zygisk/arm64-v8a.so）
   webroot/  index.html（构建产物，不入库）
 core/                   Rust 核心：唯一命令实现 + 启动编排 + 状态读写
   src/main.rs  src/registry.rs  src/cmd/*.rs  src/state/*.rs  src/gen/*.rs

@@ -28,7 +28,7 @@ i=0
 for f in "$AIDL_GEN"/src/android/hardware/security/*/*.cpp; do
   [ -f "$f" ] || continue
   i=$((i + 1))
-  "$CXX" -std=c++17 -fPIC -O2 \
+  "$CXX" -std=c++17 -fPIC -Os \
     -I"$AIDL_GEN/include" \
     -I"$BINDER/include_ndk" \
     -I"$BINDER/include_cpp" \
@@ -38,14 +38,14 @@ for f in "$AIDL_GEN"/src/android/hardware/security/*/*.cpp; do
 done
 
 # Our local device and the transact hook.
-"$CXX" -std=c++17 -fPIC -O2 -fvisibility=hidden \
+"$CXX" -std=c++17 -fPIC -Os -fvisibility=hidden \
   -I"$AIDL_GEN/include" \
   -I"$BINDER/include_ndk" \
   -I"$BINDER/include_cpp" \
   -I"$BINDER/include_platform" \
   -I"$HERE/keylens-km/include" \
   -c "$HERE/keymint_local.cpp" -o "$OUT/obj/native/keymint_local.o"
-"$CXX" -std=c++17 -fPIC -O2 -fvisibility=hidden -pthread \
+"$CXX" -std=c++17 -fPIC -Os -fvisibility=hidden -pthread \
   -I"$AIDL_GEN/include" \
   -I"$BINDER/include_ndk" \
   -I"$BINDER/include_cpp" \

@@ -30,3 +30,11 @@ kmr-common = { path = "../third_party/keymint/common" }
 kmr-crypto-boring = { path = "../third_party/keymint/boringssl" }
 kmr-ta = { path = "../third_party/keymint/ta" }
 kmr-wire = { path = "../third_party/keymint/wire" }
+
+# 这个 crate 编进 keystore2 的注入库、也单独产出自检二进制，两边都吃镜像大小；
+# panic 本来就不能跨 FFI 展开，abort 只是去掉展开表。
+[profile.release]
+opt-level = "z"
+codegen-units = 1
+panic = "abort"
+strip = true

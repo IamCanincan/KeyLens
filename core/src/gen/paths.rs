@@ -66,6 +66,5 @@ pub const FILES: &[FileSpec] = &[
     FileSpec { id: "bin_keys", scope: Scope::Moddir, name: "bin/keylens-keys", owner: "root:root", mode: 0o755, label: None, dir: false },
     FileSpec { id: "bin_selftest", scope: Scope::Moddir, name: "bin/keylens-km-selftest", owner: "root:root", mode: 0o755, label: None, dir: false },
     FileSpec { id: "lib_keylens", scope: Scope::Moddir, name: "lib/libkeylens.so", owner: "root:root", mode: 0o644, label: None, dir: false },
-    FileSpec { id: "lib_identity", scope: Scope::Moddir, name: "lib/libkeylens_identity.so", owner: "root:root", mode: 0o644, label: None, dir: false },
     FileSpec { id: "webroot", scope: Scope::Moddir, name: "webroot/index.html", owner: "root:root", mode: 0o644, label: None, dir: false },
 ];

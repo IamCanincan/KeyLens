@@ -2,6 +2,18 @@
 
 ---
 
+#### 2026-12-03 瘦身：模块包减 30%，注入库减 26%
+
+- `native/keylens-km` 加了 release 体积配置（`opt-level="z"`、`codegen-units=1`、
+  `panic="abort"`、`strip=true`）：注入进 keystore2 的 `libkeylens.so` 2,444,240 →
+  1,819,688 字节（−26%），`keylens-km-selftest` 2,621,488 → 1,199,936（−54%）。
+  panic 本来就不能跨 FFI 展开，abort 只是去掉展开表，行为不变。
+- `lib/libkeylens_identity.so` 是 `zygisk/arm64-v8a.so` 的逐字节副本，运行期没人读它，
+  从包和 `schema/paths.json` 里删掉（−401 KB）；C++ 侧编译从 `-O2` 降到 `-Os`
+  （身份库 401,528 → 394,248）。
+- 结果：模块树 8.89 MB → 6.2 MB，`dist/KeyLens-v5.0.0.zip` 3,219,412 → 2,561,705 字节。
+  真机复测 `verify-device` 26 项 fail=0、`pi-play` 3/3。
+
 #### 2026-12-02 身份精简：界面只填指纹与安全补丁
 
 - 身份页从「九个输入框 + 六个伪装开关 + 按应用覆盖」缩成两项：`FINGERPRINT` 与
