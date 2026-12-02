@@ -14,55 +14,45 @@ const FILTERS = [
 
 const view = { tab: 'third', q: '' };
 
-/* app-meta 每跑一次 app_process 约 1 秒，一次问四百个包会卡住整页：
-   只对快进入视口的行取，分批合并请求，结果留在内存里供切页签复用。 */
-const META_BATCH = 40;
+/* app-meta 每次都要起一个 app_process，实测冷启动 ~1 秒、361 个包和 24 个包一样是 ~1 秒：
+   成本在进程启动，不在包数。所以一次问完、只问一次，然后分帧把结果贴回行里；
+   拆成每批 40 个反而会连起十来个 app_process，把手机拖住十几秒。 */
+const META_PAINT_CHUNK = 40;
 const metaCache = new Map();
-const metaTried = new Set();
-const metaQueue = new Set();
-let metaFlushTimer = 0;
-let metaBusy = false;
+let metaRows = new Map();
+let metaState = 'idle';
 let metaPaint = null;
-let metaWarm = null;
 
-function queueMeta(pkgs) {
-  let added = false;
-  for (const p of pkgs) {
-    if (!metaCache.has(p) && !metaTried.has(p) && !metaQueue.has(p)) {
-      metaQueue.add(p);
-      added = true;
+function paintMetaRows() {
+  const rows = [...metaRows];
+  let i = 0;
+  const raf = globalThis.requestAnimationFrame || ((fn) => setTimeout(fn, 0));
+  const step = () => {
+    const end = Math.min(i + META_PAINT_CHUNK, rows.length);
+    for (; i < end; i += 1) {
+      const [pkg, row] = rows[i];
+      if (metaCache.has(pkg)) fillRow(row, pkg);
     }
-  }
-  if (!added || metaFlushTimer) return;
-  metaFlushTimer = setTimeout(() => {
-    metaFlushTimer = 0;
-    pumpMeta();
-  }, 50);
+    if (i < rows.length) raf(step);
+  };
+  step();
 }
 
-function pumpMeta() {
-  if (metaBusy || !metaQueue.size) return;
-  const chunk = [...metaQueue].slice(0, META_BATCH);
-  for (const p of chunk) {
-    metaQueue.delete(p);
-    metaTried.add(p);
-  }
-  metaBusy = true;
-  load('app-meta', { pkgs: chunk.join(',') }, { noCache: true })
+function ensureMeta(pkgs) {
+  if (metaState === 'loading' || metaState === 'done' || !pkgs.length) return;
+  metaState = 'loading';
+  load('app-meta', { pkgs: pkgs.slice(0, 400).join(',') }, { noCache: true })
     .then((r) => {
       const apps = r && r.data && r.data.apps;
       if (Array.isArray(apps)) for (const a of apps) metaCache.set(a.pkg, a);
+      metaState = 'done';
     })
     .catch(() => {
-      /* 这一批失败就放开重试，但不立刻重新排队（只在滚回来时再试）。 */
-      for (const p of chunk) metaTried.delete(p);
+      /* 失败就退回未加载，下次进页面（或手动刷新）再试，不在后台重试。 */
+      metaState = 'idle';
     })
     .finally(() => {
-      metaBusy = false;
-      if (metaPaint) metaPaint(chunk);
-      if (metaQueue.size) pumpMeta();
-      /* 一批补完就顺手预取下一批，滚动时不至于每屏都等一次 app_process。 */
-      else if (metaWarm) metaWarm();
+      if (metaPaint) metaPaint();
     });
 }
 
@@ -195,16 +185,10 @@ export async function render(ctx) {
   const denied = new Set(targets.deny || []);
   const systemSet = new Set((appsSystem.data && appsSystem.data.packages) || []);
 
-  /* 显示名与图标由 app-meta 渐进补：列表先画出来，行进入视口才排队；
+  /* 显示名与图标由 app-meta 一次性补：列表先按包名画出来，回来以后分帧贴回。
      结果进 metaCache，同一次会话里切页签、重新渲染都不再重复要。 */
-  let metaRows = new Map();
-  metaPaint = (pkgs) => {
-    for (const pkg of pkgs) {
-      const row = metaRows.get(pkg);
-      if (row) fillRow(row, pkg);
-    }
-  };
-  let metaObserver = null;
+  metaRows = new Map();
+  metaPaint = () => paintMetaRows();
 
   const page = el('div', 'kl-page');
   page.appendChild(pageHead('', '选中的应用走模块内软件 KeyMint；排除的应用强制走真 TEE'));
@@ -212,22 +196,24 @@ export async function render(ctx) {
   page.appendChild(switchRow('自动同步', targets.autosync, (next) => setAutosync(next, ctx), '新安装的应用自动加入名单（排除的除外）'));
 
   const tabs = el('div', 'kl-tabs');
+  const tabBtns = [];
   for (const f of FILTERS) {
     const b = el('button', 'kl-tab' + (view.tab === f.id ? ' active' : ''));
     b.type = 'button';
-    const n = f.id === 'selected'
-      ? selected.size
-      : f.id === 'deny'
-        ? denied.size
-        : f.id === 'system'
-          ? systemSet.size
-          : ((appsThird.data && appsThird.data.packages) || []).length;
+    const n = f.id === 'deny'
+      ? denied.size
+      : f.id === 'system'
+        ? systemSet.size
+        : ((appsThird.data && appsThird.data.packages) || []).length;
     b.appendChild(el('span', null, f.label));
     b.appendChild(el('span', 'kl-tab-count', String(n)));
+    /* 切页签只换本地列表：数据早就在内存里，没必要再回 core 取一遍。 */
     b.addEventListener('click', () => {
       view.tab = f.id;
-      ctx.refresh();
+      for (const [id, btn] of tabBtns) btn.classList.toggle('active', id === f.id);
+      renderList();
     });
+    tabBtns.push([f.id, b]);
     tabs.appendChild(b);
   }
   page.appendChild(tabs);
@@ -260,10 +246,6 @@ export async function render(ctx) {
 
   function renderList() {
     listHost.textContent = '';
-    if (metaObserver) {
-      metaObserver.disconnect();
-      metaObserver = null;
-    }
     metaRows = new Map();
     const q = view.q.trim().toLowerCase();
     let list = currentPackages();
@@ -314,27 +296,14 @@ export async function render(ctx) {
       cardBox.appendChild(row);
     }
     listHost.appendChild(cardBox);
-
-    /* 预取：一批补完后按列表顺序再要 40 个，滚动不至于每屏都卡一次。 */
-    metaWarm = () => {
-      const more = list.filter((p) => !metaCache.has(p) && !metaQueue.has(p)).slice(0, META_BATCH);
-      if (more.length) queueMeta(more);
-    };
-
-    /* 只给快进视口的行排队（上下一屏的余量），滚动到哪补到哪。 */
-    if (typeof IntersectionObserver === 'function') {
-      metaObserver = new IntersectionObserver((entries) => {
-        const hit = [];
-        for (const e of entries) if (e.isIntersecting && e.target.dataset) hit.push(e.target.dataset.pkg);
-        if (hit.length) queueMeta(hit);
-      }, { rootMargin: '240px 0px' });
-      for (const row of metaRows.values()) metaObserver.observe(row);
-    } else {
-      /* 假 DOM（自检）与老 WebView 没有 IntersectionObserver：直接排队。 */
-      queueMeta([...metaRows.keys()]);
-    }
   }
 
   renderList();
+  /* 一次问全量（三档去重，最多 400 个），只问一次；回来以后分帧贴。 */
+  ensureMeta([...new Set([
+    ...((appsThird.data && appsThird.data.packages) || []),
+    ...systemSet,
+    ...denied,
+  ])]);
   return page;
 }
