@@ -1455,7 +1455,8 @@ textarea.kl-input {
   justify-content: flex-start;
   flex-wrap: wrap;
   gap: 6px;
-  margin: 0;
+  /* 和下方列表之间留出与页间距同档的空，别贴着第一行。 */
+  margin: 0 0 var(--kl-gap-list);
   padding: 0 2px;
 }
 
