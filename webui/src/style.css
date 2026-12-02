@@ -1418,6 +1418,19 @@ textarea.kl-input {
   box-shadow: inset 0 0 0 1px var(--md-sys-color-primary);
 }
 
+/* 只读字段：看得出来不能改，但不算禁用（仍可选中复制）。 */
+.kl-input.kl-readonly {
+  background: transparent;
+  border-style: dashed;
+  color: var(--md-sys-color-on-surface-variant);
+  cursor: default;
+}
+
+.kl-input.kl-readonly:focus {
+  border-color: var(--kl-hairline);
+  box-shadow: none;
+}
+
 .kl-select {
   appearance: none;
   background-image: linear-gradient(45deg, transparent 50%, currentColor 50%),

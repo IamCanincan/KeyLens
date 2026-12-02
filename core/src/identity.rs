@@ -228,13 +228,20 @@ pub fn save(paths: &Paths, raw_b64: &str) -> Result<J> {
         }
     }
     let (osv, osp, vp, bp) = effective_patch(&fields);
+    // OS_*/VENDOR/BOOT 都从 SECURITY_PATCH 推：用户只改补丁时，目录条目里那份旧的
+    // 补丁级别必须被覆盖掉，否则 identity.prop 与 .kl-hal-info 会互相矛盾。
+    // 只有调用方显式给了这几个键时才尊重它。
+    let explicit: std::collections::BTreeSet<&str> =
+        submitted.iter().map(|(k, _)| k.as_str()).collect();
     for (k, v) in [
         ("OS_VERSION", osv),
         ("OS_PATCH", osp),
         ("VENDOR_PATCH", vp),
         ("BOOT_PATCH", bp),
     ] {
-        fields.entry(k.to_string()).or_insert(v);
+        if !explicit.contains(k) {
+            fields.insert(k.to_string(), v);
+        }
     }
     for k in ["spoofBuild", "spoofProps", "spoofVendingBuild"] {
         fields.insert(k.to_string(), "true".to_string());
@@ -589,6 +596,19 @@ mod tests {
         let shown = run(&p).unwrap().finish();
         assert!(shown.contains("\"model\":\"Pixel 10\""), "{shown}");
         assert!(shown.contains("\"manufacturer\":\"Google\""), "{shown}");
+
+        // 只改补丁日期时，目录里旧的 OS_PATCH/VENDOR_PATCH 必须被重新推导覆盖，
+        // 否则 identity.prop 与 .kl-hal-info 会一个说 11 月、一个说 12 月。
+        let b64 = crate::b64::encode(b"SECURITY_PATCH=2026-12-05\n");
+        save(&p, &b64).unwrap();
+        let saved = state::read_kv(&p.file("identity"));
+        assert_eq!(saved.get("SECURITY_PATCH").map(String::as_str), Some("2026-12-05"));
+        assert_eq!(saved.get("OS_PATCH").map(String::as_str), Some("202612"));
+        assert_eq!(saved.get("VENDOR_PATCH").map(String::as_str), Some("20261205"));
+        assert_eq!(saved.get("BOOT_PATCH").map(String::as_str), Some("20261205"));
+        let hal = state::read_kv(&p.file("hal_info"));
+        assert_eq!(hal.get("os_patch").map(String::as_str), Some("202612"));
+
         let _ = std::fs::remove_dir_all(p.home.parent().unwrap_or(std::path::Path::new("/tmp")));
         let _ = p;
     }

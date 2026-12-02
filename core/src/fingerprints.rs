@@ -457,7 +457,14 @@ fn find_local_source() -> Option<(std::path::PathBuf, String)> {
 }
 
 /// `identity-refresh [url=] [force=1] [dry_run=1]`。
-pub fn run(paths: &Paths, url: Option<&str>, force: bool, dry_run: bool) -> Result<J> {
+pub fn run(
+    paths: &Paths,
+    url: Option<&str>,
+    file: Option<&str>,
+    data: Option<&str>,
+    force: bool,
+    dry_run: bool,
+) -> Result<J> {
     let cfg_url = crate::identity::get(paths, "IDENTITY_REFRESH_URL").unwrap_or_default();
     let url = url
         .map(|s| s.trim().to_string())
@@ -478,7 +485,21 @@ pub fn run(paths: &Paths, url: Option<&str>, force: bool, dry_run: bool) -> Resu
     let mut source_path: Option<String> = None;
     let mut body: Option<String> = None;
 
-    if url.is_empty() {
+    // 直接给内容或给设备上的文件时，优先级最高：不碰网络、也不读缓存。
+    if let Some(b64) = data.map(str::trim).filter(|s| !s.is_empty()) {
+        let bytes = crate::b64::decode(b64)
+            .ok_or_else(|| Error::Usage("data 不是合法 base64".into()))?;
+        body = Some(String::from_utf8_lossy(&bytes).into_owned());
+        source = "file";
+    } else if let Some(p) = file.map(str::trim).filter(|s| !s.is_empty()) {
+        body = Some(
+            fs::read_to_string(p).map_err(|e| Error::Io(format!("读指纹文件 {p}: {e}")))?,
+        );
+        source = "file";
+        source_path = Some(p.to_string());
+    }
+
+    if body.is_none() && url.is_empty() {
         // 没配远程来源时，先看设备上已有的 PIF / PIFork 清单：那本来就是最新的 Pixel 指纹，
         // 只读不写、不共用路径，和 import-ts 一个思路。
         match find_local_source() {

@@ -14,6 +14,8 @@ pub fn run(name: &str, args: &Args, paths: &Paths) -> Result<J> {
         "identity-refresh" => fingerprints::run(
             paths,
             args.get("url"),
+            args.get("file"),
+            args.get("data"),
             args.flag("force"),
             args.flag("dry_run"),
         ),

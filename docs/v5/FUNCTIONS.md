@@ -77,6 +77,8 @@ keylens-core <command> k=v [k=v ...] [位置参数 ...]
 - **身份**：只接受 `FINGERPRINT` 与 `SECURITY_PATCH`；保存时按指纹去 `webroot/identities.json`
   查同一条目，把 MANUFACTURER/MODEL/OS_*/DEVICE_INITIAL_SDK_INT 一起写进 `identity.prop`。
   界面上只露两项是对的，别把文件里的键全摊出来。
+  补丁必须与指纹的构建一致（实测往前往后改都只给 BASIC），所以界面上「安全补丁」是只读的，
+  换补丁只能整条换指纹；OS_*/VENDOR/BOOT 一律由 SECURITY_PATCH 重新推导。
 - **按应用覆盖**：`profile` 写 `profiles/<包名>.prop`，只改该应用进程看到的机型/属性；
   补丁键同时摊进 `.kl-uid-patch`，该应用出证时带自己的补丁级别。证词仍是全局身份。
 - **换箱**：`keybox-use` 只切箱 + 重启 GMS/Vending（≈0.5 s），不会同步重签；旧链交给 6 小时管家

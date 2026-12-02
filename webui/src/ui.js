@@ -263,6 +263,10 @@ export function field(opts = {}) {
   if (opts.inputmode) input.setAttribute('inputmode', opts.inputmode);
   if (opts.rows) input.setAttribute('rows', String(opts.rows));
   if (opts.spellcheck === false) input.setAttribute('spellcheck', 'false');
+  if (opts.readonly) {
+    input.readOnly = true;
+    input.classList.add('kl-readonly');
+  }
   if (opts.onInput) input.addEventListener('input', opts.onInput);
   wrap.appendChild(input);
   if (opts.hint) wrap.appendChild(el('span', 'kl-field-hint', opts.hint));

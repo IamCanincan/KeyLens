@@ -121,9 +121,8 @@ export async function render(ctx) {
     label: '安全补丁',
     value: draft.patch,
     mono: true,
-    placeholder: '2026-11-05',
-    hint: '同时决定证词里的系统/厂商/启动补丁级别',
-    onInput: (e) => { draft.patch = e.target.value.trim(); },
+    readonly: true,
+    hint: '跟着指纹走，不能单独改：实测补丁与构建不一致时 Play 只给 BASIC。要换补丁就用「从目录选择」整条换。',
   }));
   const acts = el('div', 'kl-actions');
   acts.appendChild(btn('从目录选择', {

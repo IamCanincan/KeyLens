@@ -2,6 +2,16 @@
 
 ---
 
+#### 2026-12-03 身份补丁只读，补丁级别一律重推
+
+- 实测：把 `SECURITY_PATCH` 改成 2026-12-05（未来）或 2026-10-05（更旧），Play 都从 3/3 掉到 BASIC；
+  回滚 2026-11-05 立刻恢复。补丁与 fingerprint 的构建强绑定，不能单独改。
+- `identity-save` 只改补丁时，`OS_PATCH/VENDOR_PATCH/BOOT_PATCH` 以前仍沿用目录旧值，
+  导致 `identity.prop` 与 `.kl-hal-info` 不一致；现在除非调用方显式给出，一律按新补丁重推。
+- 身份页「安全补丁」改为只读（跟着指纹走），要换补丁只能「从目录选择」整条换。
+- `identity-refresh` 支持 `file=路径` 与 `data=<b64>`：不联网、不读缓存，直接导入一份指纹清单
+  （自足用法：把 OTA 包里 `META-INF/com/android/metadata` 的 `post-build=` 那行贴进来）。
+
 #### 2026-12-03 指纹来源不再只认远程 URL
 
 - `identity-refresh` 在没配 `IDENTITY_REFRESH_URL` 时，会去读设备上已有的 PIF / PIFork 清单：

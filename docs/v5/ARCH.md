@@ -125,8 +125,9 @@ profile 三条），理由与替代路径见 `docs/v5/HANDOFF.md` §24。
 - `/data/misc/keystore/`（`keystore:keystore 0600`，label `keystore_data_file`）：`.kl-seed`、
   `.kl-keybox.xml`、`.kl-hal-info`、`.kl-attest-ids`、`.kl-target-uids`、`.kl-uid-patch`、`.kl-status`、
   `.kl-attest.log`、`.kl-early-boot`、`.kl-keylens.so`。`.kl-uid-patch` 是「uid → 补丁级别」的摊平表
-  （首行 `default` 全局值，其余行留给按应用覆盖；2026-12-02 精简后只写 default 行），hook 出证前
-  按调用 uid 查表再推给 TA。
+  （首行 `default` 全局值，其余行来自 `profiles/<包名>.prop` 里显式写过的补丁键，见 §31），hook 出证前
+  按调用 uid 查表再推给 TA。补丁与指纹的构建强绑定：`SECURITY_PATCH` 只能随指纹整条换
+  （实测单独改往前往后都会掉到 BASIC），界面只读。
 - 写盘统一走 `write_atomic(path, bytes, owner, mode)`：同目录 tmp → chmod → **chown** → rename →
   fsync(dir)。顺序是踩坑换来的：`chown` 在 `rename` 前，否则 hook 收不到 `IN_MOVED_TO`（见
   v4 的 `common.sh` 2026-11-17（文件已随单树收口删除） 三红事故注释）。
