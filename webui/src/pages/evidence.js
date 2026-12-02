@@ -288,7 +288,7 @@ export async function render(ctx) {
     meta.appendChild(chip(st.linked ? '链接完整' : '链断开', st.linked ? '' : 'bad'));
     meta.appendChild(chip(st.rot_present ? 'ROT 来自证书' : 'ROT 来自种子'));
     hero.appendChild(meta);
-    hero.appendChild(btn('看完整链', { icon: 'cert', variant: 'text', onClick: () => verifyKeybox(st.name) }));
+    hero.appendChild(btn('看完整链', { icon: 'chain', variant: 'text', onClick: () => verifyKeybox(st.name) }));
     page.appendChild(hero);
   }
 

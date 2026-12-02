@@ -2,6 +2,17 @@
 
 ---
 
+#### 2026-12-03 界面图标换成 Material Symbols Rounded
+
+- 图标从手写的 30 个填充路径换成 Material Symbols Rounded 的 24px 字形
+  （`webui/src/icons.js`，轮廓 + 实心两套，Apache-2.0），统一成同一套比例与留白。
+- 底栏选中项用实心字形、其余用轮廓；状态类字形（警告、错误）固定实心，避免在
+  浅色底上发虚。`webui/src/ui.js` 的 `icon(name, { filled })` 负责选套。
+- `webui/src/icons.js` 由一次性脚本 `tools/fetch-icons.mjs` 从 fonts.gstatic.com 取回
+  后写死；运行时没有外部字体或网络请求，打包体积 +24 KB。
+- 顺手修掉 keybox 行里「体积 · 天数」和短 sha 挤成一句的问题：两行各自用 flex
+  排布，短 sha 靠右；「看完整链」的徽章图标换成语义更准的链字形。
+
 #### 2026-12-03 名单页显示应用名与图标
 
 - 新增 `app-meta` 命令（`core/src/cmd/appmeta.rs`）：用 `bin/klapps.dex` 走 `app_process`，

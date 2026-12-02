@@ -2,6 +2,8 @@
  * 组件都返回普通节点，页面负责拼装与状态；样式在 style.css。
  */
 
+import { ICONS, ICONS_FILLED } from './icons.js';
+
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
 export function el(tag, cls, ...kids) {
@@ -22,50 +24,22 @@ export function frag(...kids) {
 
 /* ---------- 图标 ---------- */
 
-const PATHS = {
-  home: ['M12 3 3 11h2v9h6v-6h2v6h6v-9h2z'],
-  /* 功能：Opticon 的 tab 用 Icons.Default.Build（扳手） */
-  apps: ['M22.7 19l-9.1-9.1c.9-2.3.4-5-1.5-6.9-2-2-5-2.4-7.4-1.3L9 6 6 9 1.6 4.7C.4 7.1.9 10.1 2.9 12.1c1.9 1.9 4.6 2.4 6.9 1.5l9.1 9.1c.4.4 1 .4 1.4 0l2.3-2.3c.5-.4.5-1.1.1-1.4z'],
-  list: ['M4 6h16v2H4zm0 5h16v2H4zm0 5h16v2H4z'],
-  identity: ['M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zm0 2c-4 0-8 2-8 4v2h16v-2c0-2-4-4-8-4z'],
-  shield: ['M12 2 4 5v6c0 5 3.4 9.5 8 11 4.6-1.5 8-6 8-11V5z'],
-  more: ['M6 10a2 2 0 1 0 0 4 2 2 0 0 0 0-4zm6 0a2 2 0 1 0 0 4 2 2 0 0 0 0-4zm6 0a2 2 0 1 0 0 4 2 2 0 0 0 0-4z'],
-  refresh: ['M12 5V2L7 6.5 12 11V8a5 5 0 1 1-5 5H5a7 7 0 1 0 7-8z'],
-  check: ['M9 16.2 4.8 12l-1.4 1.4L9 19 21 7l-1.4-1.4z'],
-  warn: ['M12 2 1 21h22z', 'M11 9h2v6h-2zm0 8h2v2h-2z'],
-  bad: ['M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm5 13.6-1.4 1.4L12 13.4l-3.6 3.6L7 15.6 10.6 12 7 8.4 8.4 7l3.6 3.6L15.6 7 17 8.4 13.4 12z'],
-  key: ['M14.5 9.5a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0z', 'M12 2a7.5 7.5 0 0 0-2.3 14.6L9 22h6l-.7-5.4A7.5 7.5 0 0 0 12 2z'],
-  cert: ['M12 2l2.3 1.7 2.9-.3 1 2.7 2.5 1.5-1 2.7 1 2.7-2.5 1.5-1 2.7-2.9-.3L12 19l-2.3-1.7-2.9.3-1-2.7L3.3 13.3l1-2.7-1-2.7 2.5-1.5 1-2.7 2.9.3z', 'M10.8 13.6 8.6 11.4l-1.2 1.2 3.4 3.4 5.6-5.6-1.2-1.2z'],
-  search: ['M15.5 14h-.8l-.3-.3a6.5 6.5 0 1 0-.7.7l.3.3v.8l5 5 1.5-1.5zM10 14a4 4 0 1 1 0-8 4 4 0 0 1 0 8z'],
-  close: ['M18.3 5.7 12 12l6.3 6.3-1.4 1.4L10.6 13.4 4.3 19.7 2.9 18.3 9.2 12 2.9 5.7 4.3 4.3l6.3 6.3 6.3-6.3z'],
-  trash: ['M6 7h12l-1 14H7z', 'M9 4h6v2H9z'],
-  add: ['M11 5h2v6h6v2h-6v6h-2v-6H5v-2h6z'],
-  save: ['M5 3h11l3 3v15H5z', 'M8 5v5h7V5z', 'M9 13h6v6H9z'],
-  download: ['M11 3h2v9l3.2-3.2 1.4 1.4L12 16l-5.6-5.8 1.4-1.4L11 12z', 'M4 19h16v2H4z'],
-  backup: ['M12 3a9 9 0 1 0 9 9h-2a7 7 0 1 1-7-7v4l5-4-5-4z'],
-  /* 日志：Opticon 用 AutoMirrored.Filled.List（三条等长横线） */
-  logs: ['M3 13h2v-2H3v2zm0 4h2v-2H3v2zm0-8h2V7H3v2zm4 4h14v-2H7v2zm0 4h14v-2H7v2zM7 7v2h14V7H7z'],
-  info: ['M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm1 15h-2v-6h2zm0-8h-2V7h2z'],
-  settings: ['M12 8.6a3.4 3.4 0 1 0 0 6.8 3.4 3.4 0 0 0 0-6.8z', 'M19.4 13a7.6 7.6 0 0 0 0-2l2-1.5-2-3.4-2.3 1a7.6 7.6 0 0 0-1.7-1L15 3.6h-4l-.4 2.5c-.6.2-1.2.6-1.7 1l-2.3-1-2 3.4L6.6 11a7.6 7.6 0 0 0 0 2l-2 1.5 2 3.4 2.3-1c.5.4 1.1.8 1.7 1l.4 2.5h4l.4-2.5c.6-.2 1.2-.6 1.7-1l2.3 1 2-3.4z'],
-  chevron: ['M9.5 6.5 15 12l-5.5 5.5L8 16l4-4-4-4z'],
-  back: ['M14.5 6.5 8 12l6.5 5.5L16 16l-4-4 4-4z'],
-  copy: ['M8 2h10a2 2 0 0 1 2 2v12h-2V4H8z', 'M6 6h10v16H6z'],
-  lock: ['M12 2a4 4 0 0 0-4 4v3H7v13h10V9h-1V6a4 4 0 0 0-4-4zm-2 7V6a2 2 0 0 1 4 0v3z'],
-  clock: ['M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm1 10.4V6h-2v7.6l5.2 3.1 1-1.7z'],
-  update: ['M12 3a9 9 0 0 1 9 9h2l-4 4-4-4h2a5 5 0 1 0-5 5v2a7 7 0 1 1 0-14z'],
-  dot: ['M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z'],
-  play: ['M8 5v14l11-7z'],
-  stop: ['M6 6h12v12H6z'],
-  eye: ['M12 5c-5 0-9 4.5-9 7s4 7 9 7 9-4.5 9-7-4-7-9-7zm0 11a4 4 0 1 1 0-8 4 4 0 0 1 0 8z'],
-};
+/* 两套同源图标：默认轮廓（界面里的常规图标），`filled: true` 取实心（底栏选中态）。
+ * 状态类字形（警告、错误）固定用实心——它们要够醒目，轮廓在大片浅色里会发虚。 */
+const PATHS = ICONS;
+const PATHS_FILLED = ICONS_FILLED;
+const SOLID = new Set(['bad', 'warn']);
 
 export function icon(name, opts = {}) {
   const svg = document.createElementNS(SVG_NS, 'svg');
-  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('viewBox', '0 -960 960 960');
   svg.setAttribute('aria-hidden', 'true');
   svg.setAttribute('class', 'kl-icon' + (opts.cls ? ' ' + opts.cls : ''));
-  const paths = PATHS[name] || PATHS.info;
-  for (const d of paths) {
+  const solid = (opts.filled === undefined ? SOLID.has(name) : opts.filled);
+  const set = solid ? PATHS_FILLED : PATHS;
+  const paths = set[name] || set.info;
+  /* icons.js 里的值可能是单个 d，也可能是 d 的数组（少数图标由两段组成）。 */
+  for (const d of Array.isArray(paths) ? paths : [paths]) {
     const p = document.createElementNS(SVG_NS, 'path');
     p.setAttribute('d', d);
     svg.appendChild(p);

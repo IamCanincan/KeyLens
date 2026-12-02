@@ -367,7 +367,12 @@ function attachNavDrag(nav, order, select) {
 
 function setVisualTab(tab) {
   for (const [id, button] of Object.entries(shell.navButtons)) {
-    button.classList.toggle('active', id === tab);
+    const on = id === tab;
+    button.classList.toggle('active', on);
+    /* 底栏选中态用实心图标，其余保持轮廓：同一套字形，切换时只换填充。 */
+    const halo = button.querySelector('.kl-nav-halo');
+    const def = TAB_BY_ID[id];
+    if (halo && def) halo.replaceChildren(icon(def.icon, { filled: on }));
   }
 }
 

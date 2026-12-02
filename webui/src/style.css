@@ -1474,13 +1474,21 @@ textarea.kl-input {
 .kl-picker,
 .kl-pkg-list,
 .kl-kb-list,
-.kl-kb,
 .kl-pick-list,
 .kl-check-list,
 .kl-chain {
   display: flex;
   flex-direction: column;
   gap: var(--kl-gap-group);
+}
+
+.kl-kb {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  min-width: 0;
+  width: 100%;
 }
 
 .kl-pick-item,
@@ -1653,10 +1661,35 @@ button.kl-kb-row {
   overflow-wrap: anywhere;
 }
 
+/* 名称 + 状态药丸、体积/天数 + 短 sha 各自一行，别让它们按行内文本连成一句。 */
+.kl-kb-line1 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: nowrap;
+}
+
+.kl-kb-line2 {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+/* keybox 文件名是定长哈希，字号小一点才放得下「名字 + 状态」一行。 */
+.kl-kb .kl-kb-name {
+  font-size: 13px;
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .kl-kb-sha {
   font-family: var(--kl-mono);
   font-size: 11px;
   color: var(--md-sys-color-on-surface-variant);
+  margin-left: auto;
   overflow-wrap: anywhere;
 }
 
