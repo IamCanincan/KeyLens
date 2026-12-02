@@ -23,6 +23,9 @@ if (-not $Version) {
     if (-not $m.Success) { throw 'module/module.prop has no version' }
     $Version = $m.Groups[1].Value.Trim()
 }
+# The zip, the release tag and update.json all carry the "v" prefix (v5.0.0);
+# accept -Version 5.0.0 and normalise to v5.0.0 so the zip path matches the build.
+if ($Version -notmatch '^v') { $Version = "v$Version" }
 $zip = "dist/KeyLens-$Version.zip"
 
 if (-not $SkipBuild) {
