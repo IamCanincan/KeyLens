@@ -117,21 +117,12 @@ fn deny_apps(args: &Args, paths: &Paths) -> Result<J> {
 
 fn apps(args: &Args) -> Result<J> {
     let mode = args.get("mode").unwrap_or("user");
-    let (third, q) = match mode {
-        "system" => (false, args.get("q")),
-        "launchable" => (false, args.get("q")),
-        _ => (true, args.get("q")),
-    };
-    let mut list: Vec<String> = targets::installed(third)
+    let q = args.get("q");
+    let mut list: Vec<String> = targets::installed_mode(mode)
         .unwrap_or_default()
         .into_iter()
         .map(|(p, _)| p)
         .collect();
-    if mode == "system" {
-        if let Some(all) = targets::installed(false) {
-            list = all.into_iter().map(|(p, _)| p).collect();
-        }
-    }
     if let Some(q) = q {
         let q = q.to_lowercase();
         list.retain(|p| p.to_lowercase().contains(&q));

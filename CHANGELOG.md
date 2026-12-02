@@ -2,6 +2,13 @@
 
 ---
 
+#### 2026-12-03 修名单页「第三方显示成系统」
+
+- `apps mode=system` 以前会落到 `pm list packages`（全量）：「系统」页签其实列出全部 361 个包，
+  第三方应用行也因此挂上「系统」标签。现在按模式分开问 `pm`：`user` → `-3`、`system` → `-s`，
+  真机实测 130 / 231，两档互不重叠。
+- `tools/verify-device.ps1` 新增 `apps.split` 检查：两档出现交集就 FAIL，防止再退回「拿全量当系统」。
+
 #### 2026-12-03 再瘦身：watch / inject / keys 合成一个多入口二进制
 
 - 三个小工具（`keylens-watch` 801,808、`keylens-inject` 787,776、`keylens-keys` 579,600）

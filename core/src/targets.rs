@@ -43,10 +43,25 @@ pub fn parse_installed(text: &str) -> Vec<(String, i32)> {
 
 /// 已安装包 → uid。`pm` 失败或输出为空时返回 None（调用方保留旧快照）。
 pub fn installed(third_party_only: bool) -> Option<Vec<(String, i32)>> {
+    installed_mode(if third_party_only { "user" } else { "all" })
+}
+
+/// `pm list packages` 的三种口径：`all` 全部、`user` 仅第三方（`-3`）、`system` 仅系统（`-s`）。
+///
+/// 名单页的「第三方 / 系统」两档必须分开问 `pm`，不能拿「全部减去第三方」凑：
+/// 装了应用市场之后系统区和数据区会互相覆盖，`pm` 自己按 PackageManager 的安装位置判，
+/// 才是用户看到的那个「系统应用」。
+pub fn installed_mode(mode: &str) -> Option<Vec<(String, i32)>> {
     let mut cmd = Command::new("pm");
     cmd.arg("list").arg("packages");
-    if third_party_only {
-        cmd.arg("-3");
+    match mode {
+        "user" => {
+            cmd.arg("-3");
+        }
+        "system" => {
+            cmd.arg("-s");
+        }
+        _ => {}
     }
     cmd.arg("-U");
     let out = cmd.output().ok()?;

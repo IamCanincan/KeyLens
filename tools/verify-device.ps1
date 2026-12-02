@@ -123,6 +123,19 @@ if ($shim -like '*"ok":true*') { Report 'shim.status' 'PASS' 'ok' } else { Repor
 $rc = Sh ("$MOD/bin/keylens-core bogus-command >/dev/null 2>&1; echo `$?")
 if ($rc -eq '3') { Report 'exit.unknown' 'PASS' '3' } else { Report 'exit.unknown' 'FAIL' ("rc=" + $rc) }
 
+# 名单页「第三方 / 系统」两档必须互斥：mode=system 若把第三方也吐出来，页面上每个第三方应用
+# 都会挂一个「系统」标签（2026-12-03 真机就是这个问题，根因是 system 档没带 -s 而返回了全量）。
+$appsUser = CoreJson 'apps mode=user'
+$appsSys = CoreJson 'apps mode=system'
+if ($appsUser.ok -and $appsSys.ok) {
+    $overlap = @($appsUser.data.packages | Where-Object { $appsSys.data.packages -contains $_ })
+    if ($overlap.Count -eq 0) {
+        Report 'apps.split' 'PASS' ('user=' + $appsUser.data.count + ' system=' + $appsSys.data.count)
+    } else {
+        Report 'apps.split' 'FAIL' ('overlap=' + (($overlap | Select-Object -First 3) -join ','))
+    }
+} else { Report 'apps.split' 'WARN' 'apps command unavailable' }
+
 # 三绿就绪（模块自己看得见的前置条件）：链到 Google 根 + 未过期 + TA 接管 + 名单含 GMS。
 $pi = CoreJson 'pi'
 if ($pi -and $pi.ok) {
