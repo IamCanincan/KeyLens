@@ -14,7 +14,7 @@ if [ -f "$HOME_DIR/housekeeping.pid" ]; then
     rm -f "$HOME_DIR/housekeeping.pid"
 fi
 rm -f /data/misc/keystore/.kl-rot
-for p in $(pidof keylens-watch 2>/dev/null); do kill "$p" 2>/dev/null; done
+for p in $(pidof keylens-watch 2>/dev/null) $(pidof keylens-toolbox 2>/dev/null); do kill "$p" 2>/dev/null; done
 
 # keystore2 运行期产物（不能留给下一个模块或 app 侧读取）
 rm -f /data/misc/keystore/.kl-keylens.so /data/misc/keystore/.kl-keymint.so

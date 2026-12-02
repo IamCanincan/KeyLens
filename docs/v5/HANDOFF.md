@@ -35,8 +35,9 @@ userdebug / 第三方 ROM 上拿到 **BASIC + DEVICE + STRONG 三绿**。
 
 ```
 module/      运行时树：module.prop、post-fs-data.sh、service.sh、webui.sh、customize.sh、
-             uninstall.sh、sepolicy.rule、identity.prop、bin/（keylens-core、inject、watch、
-             selftest）、lib/libkeylens.so、webroot/index.html（构建产物）
+             uninstall.sh、sepolicy.rule、identity.prop、bin/（keylens-core、toolbox、
+             selftest；inject/watch/keys 是 toolbox 的 exec 包装）、lib/libkeylens.so、
+             webroot/index.html（构建产物）
 core/        Rust 唯一命令实现（bin = keylens-core），零依赖；根目录 fingerprints.json
              是随包的种子指纹清单（identity-refresh 的离线兜底）
 native/      TA 与注入层：keylens-km/（Rust TA）、keymint_hook.cpp、keymint_local.cpp、
@@ -1707,6 +1708,23 @@ fingerprint）native 早已实现，当时只是把 `webui/src/pages/identity.js
   `DEVICE_INITIAL_SDK_INT=36`），`pi-play.mjs` **3/3**；`verify-device.ps1` 26 项 fail=0。
 - 反向实验（记录在案）：2 键文件 1/3；加回 Build 开关 1/3；加厂商/机型 1/3；加 OS 四值 1/3；
   再加 `DEVICE_INITIAL_SDK_INT=36` 才 3/3；改成 37 又掉 1/3。
+
+### 29.5 三个小工具合成一个多入口二进制
+
+- `keylens-watch`（801,808 B）、`keylens-inject`（787,776 B）、`keylens-keys`（579,600 B）
+  各自只有几千行代码，体积几乎全是静态链接的 libc++/binder。合成 `keylens-toolbox`
+  （1,020,496 B）后模块树 6.23 MB → **5.28 MB**，zip 2.56 MB → **2.21 MB**。
+- 入口分派两种：`keylens-toolbox watch|inject|keys …`；或按 `argv[0]` 末段认旧名字。
+  发布包里 `bin/keylens-inject|watch|keys` 是三个 `exec "$(dirname "$0")/keylens-toolbox …"` 包装，
+  所以 `paths.json`、`keys.rs`、`boot.rs`、`service.sh` 的调用路径都不用改。
+- 注意两点：watch 的进程名变成 `keylens-toolbox`，`service.sh` 与 `uninstall.sh` 的
+  `pidof` 已经两个名字都杀；`keylens-watch` 的入口本来就是 `int main()`（不带参数），
+  包装脚本多传的参数由 toolbox 丢弃。
+- 构建：`native/build-toolbox.sh`（需要设备 `libbinder_ndk.so` + `build/aidl-ks2-ndk`），
+  `tools/build-native.sh` 在 keys 之后串一步；`tools/build.sh` 只拷 toolbox 与 selftest，
+  并生成三个包装脚本。真机验证：重启后 `status` 显示 `injected:true`、`lib_bytes:1819688`，
+  `pidof keylens-toolbox` 有值（watch 在跑），`keylens-keys list 10099` 正常。
+
 
 
 

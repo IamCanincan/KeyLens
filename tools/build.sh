@@ -61,16 +61,21 @@ cp -f module/module.prop module/customize.sh module/post-fs-data.sh module/servi
       module/THIRD_PARTY_NOTICES.md "$MOD/"
 cp -rf module/META-INF "$MOD/"
 cp -f "$CORE" "$MOD/bin/keylens-core"
-for b in keylens-inject keylens-watch keylens-km-selftest keylens-keys; do
-    if [ ! -f "native/out/$b" ]; then
-        if [ "$b" = keylens-keys ]; then
-            echo "build: 跳过 $b（缺 aidl / 设备 libbinder_ndk）" >&2
-            continue
-        fi
-        echo "build: 缺 native/out/$b（先跑 native/build-*.sh）" >&2
-        exit 1
-    fi
-    cp -f "native/out/$b" "$MOD/bin/$b"
+# watch / inject / keys 三个小工具合成一个多入口 ELF，省一份静态 libc++（约 1.1 MB）。
+# 对外仍保留原文件名：bin/ 下放三个 exec 包装脚本，argv[1] 指明入口。
+if [ ! -f native/out/keylens-toolbox ]; then
+    echo "build: 缺 native/out/keylens-toolbox（先跑 native/build-toolbox.sh 或 tools/build-native.sh）" >&2
+    exit 1
+fi
+cp -f native/out/keylens-toolbox "$MOD/bin/keylens-toolbox"
+if [ ! -f native/out/keylens-km-selftest ]; then
+    echo "build: 缺 native/out/keylens-km-selftest（先跑 native/build-*.sh）" >&2
+    exit 1
+fi
+cp -f native/out/keylens-km-selftest "$MOD/bin/keylens-km-selftest"
+for t in inject watch keys; do
+    printf '#!/system/bin/sh\nexec "$(dirname "$0")/keylens-toolbox" %s "$@"\n' "$t" \
+        > "$MOD/bin/keylens-$t"
 done
 for so in libkeylens.so; do
     [ -f "native/out/$so" ] || { echo "build: 缺 native/out/$so" >&2; exit 1; }
@@ -88,6 +93,7 @@ chmod 0644 "$MOD/lib/"*.so "$MOD/zygisk/arm64-v8a.so" "$MOD/identity.prop" "$MOD
 echo "== 结构校验"
 for f in module.prop customize.sh post-fs-data.sh service.sh uninstall.sh webui.sh \
          identity.prop sepolicy.rule bin/keylens-core bin/keylens-inject bin/keylens-watch \
+         bin/keylens-keys bin/keylens-toolbox \
          lib/libkeylens.so zygisk/arm64-v8a.so webroot/index.html; do
     [ -f "$MOD/$f" ] || { echo "build: 缺 $f" >&2; exit 1; }
 done

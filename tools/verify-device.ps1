@@ -58,6 +58,7 @@ if ($boot -eq '1') { Report 'boot_completed' 'PASS' '1' } else { Report 'boot_co
 CheckFile "$MOD/bin/keylens-core" '-rwxr-xr-x'
 CheckFile "$MOD/bin/keylens-inject" '-rwxr-xr-x'
 CheckFile "$MOD/bin/keylens-watch" '-rwxr-xr-x'
+CheckFile "$MOD/bin/keylens-toolbox" '-rwxr-xr-x'
 CheckFile "$MOD/lib/libkeylens.so" '-rw-r--r--'
 CheckFile "$MOD/sepolicy.rule" '-rw-r--r--'
 

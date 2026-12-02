@@ -87,5 +87,15 @@ if want keys; then
   fi
 fi
 
+# --- toolbox：watch/inject/keys 多合一（发布用，省一份静态 libc++）----------
+if want toolbox || want inject || want watch || want keys; then
+  say "keylens-toolbox（watch/inject/keys 多合一）"
+  if [ -f native/out/device-libs/libbinder_ndk.so ] && [ -d build/aidl-ks2-ndk/include ]; then
+    sh native/build-toolbox.sh
+  else
+    skip "keylens-toolbox" "缺 native/out/device-libs/libbinder_ndk.so 或 build/aidl-ks2-ndk（先 --only keys）"
+  fi
+fi
+
 say "产物"
 ls -l native/out/*.so native/out/keylens-* 2>/dev/null || true

@@ -2,6 +2,18 @@
 
 ---
 
+#### 2026-12-03 再瘦身：watch / inject / keys 合成一个多入口二进制
+
+- 三个小工具（`keylens-watch` 801,808、`keylens-inject` 787,776、`keylens-keys` 579,600）
+  各自只有几千行代码，体积几乎全是同一份静态 libc++/binder。合成 `keylens-toolbox`
+  （新增 `native/keylens-toolbox.cpp` + `native/build-toolbox.sh`）后只留一份运行时。
+- 发布包里 `bin/keylens-inject|watch|keys` 变成三行 `exec` 包装脚本，调用路径、`paths.json`、
+  `boot.rs`/`keys.rs`/`service.sh` 全不用改；watch 的进程名变成 `keylens-toolbox`，
+  `service.sh`/`uninstall.sh` 的 `pidof` 已两个名字都杀。
+- 结果：模块树 6.23 MB → **5.28 MB**，`dist/KeyLens-v5.0.0.zip` 2,561,705 → **2,210,838** 字节。
+  真机重启验证：`status` 为 `injected:true`、`pidof keylens-toolbox` 有值（watch 在跑）、
+  `keylens-keys list 10099` 正常。
+
 #### 2026-12-03 瘦身：模块包减 30%，注入库减 26%
 
 - `native/keylens-km` 加了 release 体积配置（`opt-level="z"`、`codegen-units=1`、

@@ -22,7 +22,8 @@ if [ -f "$HOME_DIR/housekeeping.pid" ]; then
     kill "$(cat "$HOME_DIR/housekeeping.pid" 2>/dev/null)" 2>/dev/null
     rm -f "$HOME_DIR/housekeeping.pid"
 fi
-for p in $(pidof keylens-watch 2>/dev/null); do kill "$p" 2>/dev/null; done
+# watch 现在跑在 keylens-toolbox 里（comm 是 toolbox），旧版仍是独立进程，两个都杀。
+for p in $(pidof keylens-watch 2>/dev/null) $(pidof keylens-toolbox 2>/dev/null); do kill "$p" 2>/dev/null; done
 # 老版本（做过常驻 socket 实验的构建）留下的文件，顺手清掉。
 rm -f "$HOME_DIR/core.sock" "$HOME_DIR/core.pid"
 
