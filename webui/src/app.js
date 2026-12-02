@@ -3,7 +3,7 @@
  */
 
 import { checkContract, state, hasBridge } from './api.js';
-import { el, icon, iconBtn, spinner, errorBox } from './ui.js';
+import { el, icon, iconBtn, spinner, errorBox, handleBack } from './ui.js';
 import { attachPager } from './pager.js';
 import * as theme from './theme.js';
 import { applyDynamicColor } from './dynamic-color.js';
@@ -493,6 +493,8 @@ function seedHistory() {
  * 于是管理器拿到 canGoBack() === false，把控制权交回它自己的返回处理。
  */
 function onPopState() {
+  /* 弹层自己压了一条历史：这次返回只关弹层，别把页面也翻走。 */
+  if (handleBack()) return;
   if (pendingRoute) {
     const next = pendingRoute;
     pendingRoute = null;

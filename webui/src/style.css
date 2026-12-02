@@ -770,7 +770,8 @@ a {
   position: relative;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  /* 徽章行、标题、药丸行、按钮是四种不同重量的东西，12px 会挤在一起。 */
+  gap: 16px;
   padding: 20px var(--kl-content-inset);
   border-radius: var(--kl-content-radius);
   background: var(--md-sys-color-primary-container);
@@ -822,6 +823,11 @@ a {
 .kl-hero-meta {
   font-size: 14px;
   opacity: 0.86;
+}
+
+/* 药丸行紧挨着底部那个整宽按钮会显得贴死，单独再垫一点。 */
+.kl-hero > .kl-btn {
+  margin-top: 2px;
 }
 
 .kl-hero-version {

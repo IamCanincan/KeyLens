@@ -356,14 +356,40 @@ export function toast(message, tone = 'info') {
   toastTimer = setTimeout(() => layer && layer.textContent && (layer.textContent = ''), tone === 'bad' ? 6000 : 3200);
 }
 
-export function closeDialog() {
+/* 弹层也要吃系统返回键：开的时候压一条历史，返回或点关闭都把它弹掉。
+   否则返回键会把页面往后翻，弹层却还盖在上面。 */
+let sheetHistory = false;
+let swallowPop = 0;
+
+function detachScrim() {
   const s = document.getElementById('kl-scrim');
   if (s) s.remove();
 }
 
+export function closeDialog() {
+  if (!document.getElementById('kl-scrim')) return;
+  detachScrim();
+  if (sheetHistory) {
+    sheetHistory = false;
+    swallowPop += 1;
+    try { history.back(); } catch (e) { swallowPop -= 1; }
+  }
+}
+
+/** 返回键交给弹层处理：true 表示这次返回只关了弹层，不要再走路由。 */
+export function handleBack() {
+  if (swallowPop > 0) { swallowPop -= 1; return true; }
+  if (!sheetHistory) return false;
+  sheetHistory = false;
+  detachScrim();
+  return true;
+}
+
 /** 通用底部弹层：返回 { close }，content 是节点或 (close) => 节点。 */
 export function sheet(opts = {}) {
-  closeDialog();
+  /* 换内容时沿用已有那条历史记录，别一条弹层压两层。 */
+  const reused = !!document.getElementById('kl-scrim');
+  detachScrim();
   const scrim = el('div', 'kl-scrim');
   scrim.id = 'kl-scrim';
   scrim.addEventListener('click', (e) => {
@@ -386,6 +412,14 @@ export function sheet(opts = {}) {
   }
   scrim.appendChild(panel);
   document.body.appendChild(scrim);
+  if (!reused && typeof history !== 'undefined' && history && history.pushState) {
+    try {
+      history.pushState({ klSheet: true }, '');
+      sheetHistory = true;
+    } catch (e) {
+      sheetHistory = false; /* 地址栏不让压栈时退回「只能用关闭按钮」 */
+    }
+  }
   return { close: closeDialog, panel, body };
 }
 
