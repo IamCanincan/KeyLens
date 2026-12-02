@@ -55,7 +55,7 @@ schema/contract.json ──▶ 已取消：注册表手写在 core/src/registry.
 
 依赖只能向下：`webui → contract.json → core`，`native ← paths.h`。
 **禁止**再出现同一常量在 C++/Rust TA/Rust core/shell 各写一遍（现状 4 份），也禁止命令层与 shell
-双实现（现状 17/33 条双实现）。
+双实现（现状 17/34 条双实现）。
 
 ## 4. 命令契约
 
@@ -70,12 +70,12 @@ schema/contract.json ──▶ 已取消：注册表手写在 core/src/registry.
   WebUI 启动时校验 `api` 并据此渲染；缺字段即报错，不再靠 `KV_REQUIRED` 手写表。
 - 参数只允许 `k=v` 形式（位置参数只保留 `contract`、`doctor` 这类无参命令），值里含空格的用 JSON 字符串。
 
-命令清单以 `keylens-core contract` 为准（注册表手写在 `core/src/registry.rs`），共 33 条，分六块：
+命令清单以 `keylens-core contract` 为准（注册表手写在 `core/src/registry.rs`），共 34 条，分六块：
 状态与契约（contract、status、doctor、pi、log、clear-log）、名单（targets、apps、restore-apps、
 remove-apps、deny-apps（action=list/add/del，排除名单）、app-meta（按包名取应用显示名与图标，
 给名单页用）、import-ts（一次性导入 TrickyStore 的
 target.txt + keybox.xml）、autosync（mode=on/off））、身份（identity、identity-save、
-identity-refresh）、
+identity-refresh、profile（按应用覆盖，pkg/data/del））、
 keybox（keybox-pool、keybox-save、keybox-use、keybox-next、keybox-delete、keybox-bind、
 keybox-bind-list、keybox-verify、keybox-prune、keybox-fetch、keybox-sources、keybox-revoke-check、
 keys）、两个策略开关（auth-token、boot-source）、外观（theme：读系统动态取色的角色色）。
@@ -96,9 +96,13 @@ profile 三条），理由与替代路径见 `docs/v5/HANDOFF.md` §24。
 `.kl-uid-patch` 只剩全局行。
 
 2026-12-03 名单页要显示应用名与图标，补回一条 `app-meta`（`bin/klapps.dex` + `app_process`
-问 PackageManager 要 label 与 64px WebP，界面自己回填），命令面回到 **33 条**。它是纯读命令，
+问 PackageManager 要 label 与 64px WebP，界面自己回填），命令面回到 **34 条**。它是纯读命令，
 不进路由、不改名单。同一天 `apps` 的返回里多了 `rows`（`[{pkg,uid}]`）：按应用绑定 keybox 要
 用 uid 下命令，界面不想为一屏列表再查一遍 `targets`；`packages` 保留给只关心包名的调用方。
+
+2026-12-03 晚用户说「能加就去加」，把 `profile` 恢复成第三十四条命令：写 `profiles/<包名>.prop`，
+界面只暴露指纹/厂商/机型/安全补丁四个字段；补丁键同时摊平进 `.kl-uid-patch` 的 uid 行，
+该应用出证时就带自己的补丁级别。它的 `writes` 含 `profiles_dir`/`uid_patch`，会拿模块锁。
 
 同一轮 WebUI 多了第一个三级页 `#/evidence/bind`（按应用绑定）：列表复用名单页那套板块行
 （图标 + 显示名 + 包名、第三方/系统两档、搜索），顶部选一份池里的 keybox，行内「绑定/解除」
@@ -116,7 +120,8 @@ profile 三条），理由与替代路径见 `docs/v5/HANDOFF.md` §24。
 
 - `/data/adb/keylens/`：`targets`、`deny`（排除名单：这些应用强制走真 TEE）、`ever`、`identity.prop`、
   `identity.cache`（identity-refresh 的清单缓存）、`props.json`、`keyboxes/{manifest.tsv,selected,*.xml}`、
-  `backups/`、`autosync_off`、`keylens.log`、`env.cache`、`boot.cache`、`.lock`。
+  `profiles/<包名>.prop`（按应用身份覆盖，0600）、`backups/`、`autosync_off`、`keylens.log`、
+  `env.cache`、`boot.cache`、`.lock`。
 - `/data/misc/keystore/`（`keystore:keystore 0600`，label `keystore_data_file`）：`.kl-seed`、
   `.kl-keybox.xml`、`.kl-hal-info`、`.kl-attest-ids`、`.kl-target-uids`、`.kl-uid-patch`、`.kl-status`、
   `.kl-attest.log`、`.kl-early-boot`、`.kl-keylens.so`。`.kl-uid-patch` 是「uid → 补丁级别」的摊平表
@@ -384,7 +389,7 @@ v5 判定顺序（`route.cpp`，纯函数，主机可单测）：
 
 | 维度 | v4 现状 | v5 |
 | --- | --- | --- |
-| 命令层 | shell 861 行 + Rust 11 条，17/33 双实现，api 三处不一致 | Rust 单实现，contract 生成，api=5 |
+| 命令层 | shell 861 行 + Rust 11 条，17/34 双实现，api 三处不一致 | Rust 单实现，contract 生成，api=5 |
 | 常量 | 路径 4 份、派生 4 份 | `schema/paths.json` 生成 |
 | 目标判定 | isolated fail-open、uid 0/2000 恒真、读失败降级 | 显式 deny、按包名、fail-closed |
 | 认证 | token 丢弃、deleteAllKeys 分裂 | 策略化 + TA 状态同步 |

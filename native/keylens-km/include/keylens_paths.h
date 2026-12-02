@@ -28,6 +28,7 @@
 #define KL_FILE_IDENTITY_CACHE KL_ROOT_HOME "/identity.cache"
 #define KL_FILE_KEYBOX_SOURCES KL_ROOT_HOME "/keybox.sources"
 #define KL_FILE_POOL_DIR KL_ROOT_HOME "/keyboxes"
+#define KL_FILE_PROFILES_DIR KL_ROOT_HOME "/profiles"
 #define KL_FILE_BACKUPS_DIR KL_ROOT_HOME "/backups"
 #define KL_FILE_SEED KL_ROOT_KS "/.kl-seed"
 #define KL_FILE_KEYBOX KL_ROOT_KS "/.kl-keybox.xml"

@@ -206,7 +206,7 @@ pub fn resolve_uids(paths: &Paths) -> Result<&'static str> {
 
 /// 已安装包 → uid 的全表。优先 `/data/system/packages.list`（一次读文件，0 fork）；
 /// 读不到才回落 `pm list packages -U`（~75ms/次）。一次刷新里要解析多轮，别重复 fork。
-fn installed_index() -> Option<Vec<(String, i32)>> {
+pub(crate) fn installed_index() -> Option<Vec<(String, i32)>> {
     crate::sys::packages_index().map(|m| m.iter().map(|(k, v)| (k.clone(), *v)).collect())
 }
 

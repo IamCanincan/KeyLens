@@ -37,6 +37,7 @@ const SUB_TITLES = {
   identity: '设备身份',
   evidence: 'keybox 与出证',
   'evidence/bind': '绑定应用',
+  'identity/profiles': '按应用覆盖',
 };
 
 const shell = {

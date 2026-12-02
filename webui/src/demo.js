@@ -133,11 +133,31 @@ const APP_META = {
   ],
 };
 
+const PROFILE = {
+  count: 2,
+  profiles: [
+    {
+      pkg: 'com.tencent.mm',
+      fields: [
+        { key: 'MODEL', value: 'Pixel 10' },
+        { key: 'SECURITY_PATCH', value: '2025-10-05' },
+      ],
+    },
+    {
+      pkg: 'com.openai.chatgpt',
+      fields: [
+        { key: 'MANUFACTURER', value: 'Google' },
+        { key: 'MODEL', value: 'Pixel 9 Pro' },
+      ],
+    },
+  ],
+};
+
 const CONTRACT = {
   api: 5, binary: 'keylens-core', version: '5.0.0',
   commands: [
     'contract', 'status', 'targets', 'apps', 'restore-apps', 'remove-apps', 'deny-apps', 'app-meta',
-    'identity', 'identity-save', 'identity-refresh',
+    'identity', 'identity-save', 'identity-refresh', 'profile',
     'keybox-pool', 'keybox-save', 'keybox-use', 'keybox-next', 'keybox-delete',
     'keybox-bind', 'keybox-bind-list', 'keybox-prune', 'keybox-verify',
     'keybox-fetch', 'keybox-sources', 'keybox-revoke-check', 'keys',
@@ -150,6 +170,7 @@ const WRITES = {
   'restore-apps': { restored: 1 },
   'remove-apps': { removed: 1 },
   'deny-apps': { count: 1, deny: ['com.tencent.tmgp.pubgmhd'] },
+  'profile': { pkg: 'com.tencent.mm', saved: true, fields: 2 },
 };
 
 const MAP = {
@@ -162,6 +183,7 @@ const MAP = {
   apps: APPS,
   'app-meta': APP_META,
   identity: IDENTITY,
+  profile: PROFILE,
   'keybox-pool': KEYBOX_POOL,
   'keybox-verify': KEYBOX_VERIFY,
   log: LOG,

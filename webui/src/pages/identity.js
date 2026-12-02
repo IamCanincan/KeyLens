@@ -4,7 +4,9 @@
 import { load, write, identities, b64 } from '../api.js';
 import {
   el, card, chip, btn, iconBtn, toast, field, row, pageHead, empty, icon, sheet, closeDialog,
+  menuRow, panelGroup,
 } from '../ui.js';
+import { render as profilesPage } from './profiles.js';
 
 const draft = { loaded: false, fingerprint: '', patch: '', label: '' };
 
@@ -69,6 +71,7 @@ function picker(ctx) {
 }
 
 export async function render(ctx) {
+  if (ctx && ctx.sub === 'profiles') return profilesPage(ctx);
   const id = await load('identity', {}, { noCache: true });
   if (!id.data) {
     return card('kl-card-pad', el('p', 'kl-hint', '读不到身份：' + id.error));
@@ -115,7 +118,7 @@ export async function render(ctx) {
   const acts = el('div', 'kl-actions');
   acts.appendChild(btn('从目录选择', {
     variant: 'text',
-    onClick: () => sheet({ title: '选择身份', body: picker(ctx) }),
+    onClick: () => sheet({ title: '选择身份', content: picker(ctx) }),
   }));
   acts.appendChild(btn('保存并生效', { variant: 'filled', onClick: () => save(ctx) }));
   edit.appendChild(acts);
@@ -129,6 +132,16 @@ export async function render(ctx) {
   derived.appendChild(row('品牌 / 产品 / 设备', [id.data.brand, id.data.product, id.data.device].filter(Boolean).join(' · ') || '—'));
   derived.appendChild(row('系统版本号', id.data.os_version || '—'));
   page.appendChild(derived);
+
+  /* 按应用覆盖：给单个应用换机型/指纹/补丁，不影响别人。 */
+  page.appendChild(panelGroup('按应用', [
+    menuRow({
+      icon: 'identity',
+      label: '按应用覆盖',
+      desc: '只给一个应用换机型、指纹或补丁级别',
+      onClick: () => ctx.go('identity/profiles'),
+    }),
+  ]));
 
   return page;
 }

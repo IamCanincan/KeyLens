@@ -1,0 +1,1 @@
+{"ok":true,"api":5,"version":"5.0.0","data":{"count":2,"profiles":[{"pkg":"com.tencent.mm","fields":[{"key":"MODEL","value":"Pixel 10"},{"key":"SECURITY_PATCH","value":"2025-10-05"}]},{"pkg":"com.openai.chatgpt","fields":[{"key":"MANUFACTURER","value":"Google"},{"key":"MODEL","value":"Pixel 9 Pro"}]}],"saved":true,"fields":2,"note":"ok"}}

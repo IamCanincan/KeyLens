@@ -43,6 +43,7 @@ pub const COMMANDS: &[Cmd] = &[
     Cmd { name: "identity-save", group: "identity", summary: "保存身份并应用到证词与属性", args: &[arg("data", false, "b64 的 KEY=VALUE；也可直接 FINGERPRINT=… MODEL=…")], writes: &["identity", "hal_info", "attest_ids"], page: "identity" },
     Cmd { name: "identity-refresh", group: "identity", summary: "从指纹源拉候选并更新身份（补丁最新优先，失败退回缓存）", args: &[arg("url", false, "单个来源，缺省读 IDENTITY_REFRESH_URL"), arg("force", false, "忽略缓存立刻拉"), arg("dry_run", false, "1 = 只选不写")], writes: &["identity", "hal_info", "attest_ids", "identity_cache"], page: "identity" },
     Cmd { name: "import-ts", group: "targets", summary: "一次性导入 TrickyStore 的 target.txt 与 keybox.xml（只拷贝，不共用路径）", args: &[arg("dir", false, "TrickyStore 目录，默认 /data/adb/tricky_store"), arg("apply", false, "1 = 真正写入；省略只预览"), arg("keybox", false, "0 = 只导名单，不导 keybox"), arg("use", false, "1 = 导入的 keybox 立刻切换")], writes: &["targets", "ever", "pool_dir"], page: "targets" },
+    Cmd { name: "profile", group: "identity", summary: "按应用身份覆盖：只给一个应用换机型/指纹/补丁级别，不动证词", args: &[arg("pkg", false, "包名；省略则列出全部覆盖"), arg("data", false, "b64 的 KEY=VALUE 行（写入）"), arg("del", false, "1 = 删除该应用的覆盖")], writes: &["profiles_dir", "uid_patch"], page: "identity" },
 
     Cmd { name: "keybox-pool", group: "keybox", summary: "keybox 池（选中/启用/到期）", args: &[], writes: &[], page: "keybox" },
     Cmd { name: "keybox-save", group: "keybox", summary: "导入 keybox（data=b64 / path=<XML> / url=<https> 三选一）", args: &[arg("data", false, "b64 的 keybox XML"), arg("path", false, "设备上的 keybox XML 路径"), arg("url", false, "https 链接，模块下载后导入"), arg("name", false, "池内名字（默认 sha 前 16 位）"), arg("activate", false, "1=导入后立即启用；缺省只在池里没有生效箱时启用")], writes: &["pool_dir", "keybox"], page: "keybox" },
@@ -91,7 +92,7 @@ mod tests {
             assert!(seen.insert(c.name), "重复命令 {}", c.name);
             assert!(!c.summary.is_empty());
         }
-        assert_eq!(COMMANDS.len(), 33, "命令数变了就同步这行（WebUI/文档按它核对）");
+        assert_eq!(COMMANDS.len(), 34, "命令数变了就同步这行（WebUI/文档按它核对）");
     }
 
     #[test]

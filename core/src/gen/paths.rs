@@ -45,6 +45,7 @@ pub const FILES: &[FileSpec] = &[
     FileSpec { id: "identity_cache", scope: Scope::Home, name: "identity.cache", owner: "root:root", mode: 0o600, label: None, dir: false },
     FileSpec { id: "keybox_sources", scope: Scope::Home, name: "keybox.sources", owner: "root:root", mode: 0o600, label: None, dir: false },
     FileSpec { id: "pool_dir", scope: Scope::Home, name: "keyboxes", owner: "root:root", mode: 0o700, label: None, dir: true },
+    FileSpec { id: "profiles_dir", scope: Scope::Home, name: "profiles", owner: "root:root", mode: 0o700, label: None, dir: true },
     FileSpec { id: "backups_dir", scope: Scope::Home, name: "backups", owner: "root:root", mode: 0o700, label: None, dir: true },
     FileSpec { id: "seed", scope: Scope::Ks, name: ".kl-seed", owner: "keystore:keystore", mode: 0o600, label: Some("keystore_data_file"), dir: false },
     FileSpec { id: "keybox", scope: Scope::Ks, name: ".kl-keybox.xml", owner: "keystore:keystore", mode: 0o600, label: Some("keystore_data_file"), dir: false },

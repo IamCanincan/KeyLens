@@ -469,6 +469,44 @@ const entryLabels = () => globalThis.document.querySelectorAll('.kl-entry-label'
   await app.show('home');
   await tick(20);
 
+/* 身份页的「按应用覆盖」入口 → 三级页 → 编辑器保存。 */
+await app.show('identity');
+await tick(20);
+{
+  const entry = globalThis.document.querySelectorAll('button')
+    .find((b) => (b.textContent || '').includes('按应用覆盖'));
+  check('identity · 有按应用覆盖入口', !!entry);
+  if (entry) {
+    entry.click();
+    await tick(400);
+    check('profiles · 列表显示已有覆盖',
+      bodyText().includes('微信') && bodyText().includes('补丁 2025-10-05'),
+      viewText().slice(0, 200));
+    const edit = globalThis.document.querySelectorAll('button')
+      .find((b) => (b.textContent || '').trim() === '编辑');
+    check('profiles · 行上有编辑按钮', !!edit);
+    if (edit) {
+      edit.click();
+      await tick(200);
+      const scrim = globalThis.document.getElementById('kl-scrim');
+      const save = scrim
+        ? [...scrim.querySelectorAll('button')].find((b) => (b.textContent || '').trim() === '保存覆盖')
+        : null;
+      check('profiles · 编辑器有保存按钮', !!save);
+      if (save) {
+        const before = EXEC_LOG.length;
+        save.click();
+        const ok = await until(() => bodyText().includes('覆盖已保存'), 2000);
+        const line = EXEC_LOG.slice(before).find((l) => l.startsWith('profile ')) || '';
+        const b64 = (line.match(/data=(\S+)/) || [])[1] || '';
+        const text = b64 ? Buffer.from(b64, 'base64').toString('utf8') : '';
+        check('profiles · 保存载荷带覆盖字段',
+          ok && line.includes('pkg=com.tencent.mm') && /MODEL=/.test(text), line);
+      }
+    }
+  }
+}
+
 /* 动态取色：系统给了角色色就铺成 CSS 变量，关掉要能撤回 */
 {
   const themeJson = JSON.stringify({

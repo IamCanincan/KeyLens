@@ -6,6 +6,7 @@ pub mod diag;
 pub mod identity;
 pub mod import;
 pub mod keybox;
+pub mod profiles;
 pub mod settings;
 pub mod theme;
 pub mod status;
@@ -124,6 +125,7 @@ pub fn dispatch(name: &str, mut args: Args, paths: &Paths) -> Result<J> {
         }
         "import-ts" => import::run(name, args, paths),
         "app-meta" => appmeta::run(name, args, paths),
+        "profile" => profiles::run(name, args, paths),
         n if n.starts_with("keybox-") => keybox::run(name, args, paths),
         "log" | "clear-log" | "doctor" | "auth-token" | "boot-source" => {
             diag::run(name, args, paths)

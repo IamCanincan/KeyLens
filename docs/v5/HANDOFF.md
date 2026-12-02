@@ -59,7 +59,7 @@ docs/v5/     ARCH.md（决策与现状）、PI-DEBUG.md（三绿根因）、DUCK
 - **命令契约**：`keylens-core <命令> k=v …`，输出单个 JSON：
   成功 `{"ok":true,"api":5,"version":"5.0.0","data":{…}}`；
   失败 `{"ok":false,…,"error":{"code":"E_…","message":"…"}}`。
-  退出码 0 成功 / 1 运行时 / 2 参数 / 3 未知或未实现。共 **33 条命令**，注册表在
+  退出码 0 成功 / 1 运行时 / 2 参数 / 3 未知或未实现。共 **34 条命令**，注册表在
   `core/src/registry.rs`（`contract` 命令输出全表，界面按它做契约对拍）。2026-11-30
   按 AlwaysStrong / OMK 的功能面对齐收口了一次，删掉 16 条诊断与便利命令（见 §24）；
   2026-12-02 先补回三条按应用粒度的能力（`deny-apps`、`profile`、`import-ts`，见 §28），
@@ -1781,3 +1781,33 @@ fingerprint）native 早已实现，当时只是把 `webui/src/pages/identity.js
 
 已知限制：显示名与图标来自一次 `app-meta`（约 1 秒），先出列表、图标后到；绑定记的是 uid，
 同一应用在不同用户下 uid 不同，要按用户分别绑。
+
+## §31 按应用覆盖（profile，2026-12-03 晚）
+
+用户先问「OMK 的逐应用配置是什么」，再答「能加就去加」，于是把 2026-12-02 删掉的按应用
+身份覆盖按当前口径恢复。它不是新能力：native 的 `identity.cpp` 一直会读
+`/data/adb/keylens/profiles/<包名>.prop`（`:47`、`:233-249`），摊平成
+`profile.<包名>.<KEY>` 后在 `Config::for_package()` 里叠到全局身份上；core 缺的只是写入口。
+
+- **命令**：`profile`（第三十四条）。无参数列全部覆盖；`pkg=` 单查；`pkg=… data=<b64>`
+  写；`pkg=… del=1` 删。写入/删除后都调 `identity::write_uid_patch()`，
+  让该 uid 的出证补丁级别立刻跟着变。
+- **能写的键**：FINGERPRINT、MANUFACTURER、MODEL、SECURITY_PATCH、OS_VERSION、OS_PATCH、
+  VENDOR_PATCH、BOOT_PATCH、DEVICE_INITIAL_SDK_INT，外加指纹派生的 BRAND/PRODUCT/DEVICE/
+  RELEASE/ID/INCREMENTAL/TYPE/TAGS。**不带** spoof*/PROP_OVERRIDES —— 那些已经不在界面上，
+  native 按「固定只作用于 GMS 与商店两个进程」跑。
+- **补丁级别**：`uid_patch_body()` 把 profile 里显式写过的 OS_*/VENDOR_PATCH/BOOT_PATCH 摊成
+  `.kl-uid-patch` 的 uid 行；只写 SECURITY_PATCH 时按全局同一套规则推导（前 6 位 / 前 8 位）。
+  hook 在出证前按调用 uid 查表，交给 TA 的 `override_patch_levels()` 原地覆盖。
+- **界面**：设备身份页底部多一行「按应用覆盖」→ `#/identity/profiles`（第二个三级页，
+  `webui/src/pages/profiles.js`）。列表复用名单那套板块行（图标 + 显示名 + 覆盖摘要），
+  行内「编辑」开弹层、✕ 直接删；右上角 + 选应用（搜索可用）后进同一个弹层。
+  编辑器四个字段：指纹、安全补丁、厂商、机型，留空沿用全局。
+- **路由**：`SUB_TITLES['identity/profiles'] = '按应用覆盖'`；`depthOf()` 的「sub 再加一层」
+  与 bind 页共用。
+- **优先级**：profile > 全局 identity.prop > 固定作用域；证词仍是全局身份（TA 不读 profile 文件）。
+- **顺手修掉的老 bug**：`ui.js` 的 `sheet()` 只认 `opts.content`，而身份页「从目录选择」一直传
+  的是 `opts.body`，所以那个弹层以前只有标题、没有列表；这次一并改成 `content`。
+
+自检：`cargo test` **98 项**（新增 profiles 3 项）；`ui-render` **94 项**（新增 5 项：入口、
+列表、编辑按钮、保存按钮、保存载荷）；`ui-layout-check` 21；`doc-check` 211 处引用。

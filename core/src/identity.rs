@@ -283,12 +283,15 @@ pub fn write_hal_info(paths: &Paths) -> Result<()> {
     write_uid_patch(paths)
 }
 
-/// `.kl-uid-patch`：全局补丁级别。第一行 `default` 是全机型/全应用统一值；
-/// hook 跑在 keystore2 里读不到 `/data/adb`，所以和 keybox 绑定表一样由 core 摊平。
+/// `.kl-uid-patch`：按调用者 uid 的补丁级别。第一行 `default` 是全局值，其余行来自
+/// `profiles/<包名>.prop` 里显式写过的补丁键（没写的键沿用全局值）。hook 跑在 keystore2
+/// 里读不到 `/data/adb`，所以和 keybox 绑定表一样由 core 摊平成 uid 行。
 pub fn write_uid_patch(paths: &Paths) -> Result<()> {
     let id = state::read_kv(&paths.file("identity"));
-    let (osv, osp, vp, bp) = effective_patch(&id);
-    let body = format!("# uid os_version os_patch vendor_patch boot_patch\ndefault {osv} {osp} {vp} {bp}\n");
+    let defaults = effective_patch(&id);
+    let profiles = crate::profiles::list(paths);
+    let index = crate::targets::installed_index().unwrap_or_default();
+    let body = uid_patch_body(&defaults, &profiles, &index);
     let path = paths.file("uid_patch");
     if state::read_text(&path).map(|t| t == body).unwrap_or(false) {
         return Ok(());
@@ -301,6 +304,57 @@ pub fn write_uid_patch(paths: &Paths) -> Result<()> {
         Some("keystore_data_file"),
     )
     .map_err(|e| Error::io("写 .kl-uid-patch", e))
+}
+
+fn uid_patch_body(
+    defaults: &(String, String, String, String),
+    profiles: &[(String, Vec<(String, String)>)],
+    index: &[(String, i32)],
+) -> String {
+    let (osv, osp, vp, bp) = defaults;
+    let mut out = String::from("# uid os_version os_patch vendor_patch boot_patch\n");
+    out.push_str(&format!("default {osv} {osp} {vp} {bp}\n"));
+    let mut rows: std::collections::BTreeMap<i32, (String, String, String, String)> =
+        std::collections::BTreeMap::new();
+    for (pkg, pairs) in profiles {
+        let Some(uid) = index.iter().find(|(p, _)| p == pkg).map(|(_, u)| *u) else {
+            continue;
+        };
+        let mut row = (osv.clone(), osp.clone(), vp.clone(), bp.clone());
+        let mut seen = false;
+        for (k, v) in pairs {
+            if v.is_empty() {
+                continue;
+            }
+            let slot = match k.as_str() {
+                "OS_VERSION" => Some(&mut row.0),
+                "OS_PATCH" => Some(&mut row.1),
+                "VENDOR_PATCH" => Some(&mut row.2),
+                "BOOT_PATCH" => Some(&mut row.3),
+                _ => None,
+            };
+            if let Some(slot) = slot {
+                *slot = v.clone();
+                seen = true;
+            }
+        }
+        // 只写了 SECURITY_PATCH 的 profile 也要生效：按全局同一套规则推导三个补丁级别。
+        if !seen {
+            if let Some(sp) = pairs.iter().find(|(k, _)| k == "SECURITY_PATCH").map(|(_, v)| v) {
+                row.1 = sp.chars().filter(|c| *c != '-').take(6).collect();
+                row.2 = sp.chars().filter(|c| *c != '-').take(8).collect();
+                row.3 = row.2.clone();
+                seen = true;
+            }
+        }
+        if seen {
+            rows.insert(uid, row);
+        }
+    }
+    for (uid, (o, sp, v, b)) in rows {
+        out.push_str(&format!("{uid} {o} {sp} {v} {b}\n"));
+    }
+    out
 }
 
 /// `.kl-attest-ids`：证词里的设备标识行。空值不写（TA 对缺省字段回显请求值）。

@@ -18,6 +18,7 @@ mod keys;
 mod net;
 mod paths;
 mod pi;
+mod profiles;
 mod props;
 mod registry;
 mod revoke;
