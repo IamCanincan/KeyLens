@@ -216,9 +216,11 @@ await tick(20);
     check('targets · 全选一次写入多个包', ok && /^restore-apps [a-z0-9_.]+,[a-z0-9_.]+/.test(line), line.slice(0, 48));
   }
 
-  /* 只留「第三方 / 系统」两档：已选与排除用行内标记表达，不单独列页签。 */
-  const tabLabels = [...globalThis.document.querySelectorAll('.kl-tabs button')].map((b) => (b.textContent || '').trim());
-  check('targets · 只有第三方/系统两档', !tabLabels.some((t) => t.startsWith('已选') || t.startsWith('排除')), tabLabels.join('/'));
+  /* 三档页签：第三方 / 系统 / 排除；已选用行内标记表达，不单独列页签。 */
+  /* 上一次写入会触发整页刷新，等页签画回来再读，否则读到的是刷新中途的空视图。 */
+  await until(() => globalThis.document.querySelectorAll('.kl-tab').length >= 2, 2000);
+  const tabLabels = [...globalThis.document.querySelectorAll('.kl-tab')].map((b) => (b.textContent || '').trim());
+  check('targets · 三个页签且没有「已选」档', ['第三方', '系统', '排除'].every((x) => tabLabels.some((t) => t.startsWith(x))) && !tabLabels.some((t) => t.startsWith('已选')), tabLabels.join('/'));
 
   /* 已选应用排在前面：列表里不允许「未选行夹在已选行之间」。 */
   const pkgRows = [...globalThis.document.querySelectorAll('.kl-pkg')];
@@ -235,6 +237,17 @@ await tick(20);
     const ok = await until(() => bodyText().includes('已排除'), 2000);
     const line = EXEC_LOG.filter((l) => l.startsWith('deny-apps')).pop() || '';
     check('targets · deny-apps 用位置参数', ok && /^deny-apps add,[a-z0-9_.]+$/.test(line), line);
+  }
+
+  /* 排除档：只列被排除的应用，并给出集中取消的入口。 */
+  const denyTabBtn = [...globalThis.document.querySelectorAll('.kl-tab')].find((b) => (b.textContent || '').trim().startsWith('排除'));
+  if (denyTabBtn) {
+    denyTabBtn.click();
+    const listed = await until(() => bodyText().includes('com.tencent.tmgp.pubgmhd'), 2500);
+    const undeny = bodyText().includes('全部取消排除');
+    check('targets · 排除档列出被排除项并可集中取消', listed && undeny, bodyText().slice(0, 40));
+  } else {
+    check('targets · 排除档列出被排除项并可集中取消', false, '没有排除页签');
   }
 }
 

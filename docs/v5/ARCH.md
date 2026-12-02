@@ -187,8 +187,8 @@ v5 判定顺序（`route.cpp`，纯函数，主机可单测）：
 - `home/targets`：要拦截的包名；`resolve_uids` 把它解析成 uid 快照写进 `.kl-target-uids`。
 - `home/deny`：排除名单。命中即从 `targets` 里移除、固定目标不再补回、自动同步不再加入；
   全部排除时快照写成 `"0\n"`（只留 root），避免 hook 继续按旧名单拦截。`deny-apps` 命令与名单页
-  行尾的「排除」按钮是它的入口（只有「第三方 / 系统」两档页签，已选行排在最前、排除了的沉到最底），
-  排除 GMS/Vending 会让三绿失效，界面上有提示。
+  的「排除」页签是它的入口（页签固定三档「第三方 / 系统 / 排除」，前两档里已选行排在最前、
+  排除了的沉到最底），排除 GMS/Vending 会让三绿失效，界面上有提示。
 - 固定目标（GMS、Vending、GSF、GMS supervision、DuckDetector）每轮 refresh 补回，除非在 `deny` 里。
 
 ### 7.2 生命周期与认证（P0）

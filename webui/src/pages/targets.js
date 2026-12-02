@@ -1,6 +1,6 @@
 /* 名单：谁能走软件 TA。
- * 两态：已选（走模块软件 TA）/ 未选（走真 TEE）；「排除」是行内第三态（强制走真 TEE，压过固定目标与自动同步）。
- * 只有「第三方 / 系统」两档 + 搜索；已选应用排在前面，勾选立刻生效。
+ * 三档页签：第三方 / 系统 / 排除。前两档里已选的排在最前、被排除的沉到最底；
+ * 「排除」档只列被排除的应用，方便集中取消。勾选立刻生效。
  */
 
 import { load, write } from '../api.js';
@@ -9,6 +9,7 @@ import { el, field, chip, btn, icon, iconBtn, toast, empty, errorBox, debounce, 
 const FILTERS = [
   { id: 'third', label: '第三方', cmd: 'apps', args: { mode: 'user' } },
   { id: 'system', label: '系统', cmd: 'apps', args: { mode: 'system' } },
+  { id: 'deny', label: '排除', cmd: null, args: {} },
 ];
 
 const view = { tab: 'third', q: '' };
@@ -154,6 +155,7 @@ export async function render(ctx) {
   page.appendChild(listHost);
 
   function currentPackages() {
+    if (view.tab === 'deny') return [...denied];
     const src = view.tab === 'system' ? appsSystem.data : appsThird.data;
     if (!src) return [];
     return src.packages || [];
@@ -171,20 +173,29 @@ export async function render(ctx) {
     let list = currentPackages();
     if (q) list = list.filter((p) => p.toLowerCase().includes(q));
     if (!list.length) {
-      listHost.appendChild(empty(q ? '没有匹配的包名' : '读不到应用列表'));
+      listHost.appendChild(empty(
+        q ? '没有匹配的包名' : view.tab === 'deny' ? '还没有排除任何应用' : '读不到应用列表',
+        view.tab === 'deny' ? '在应用行末尾点「排除」' : '',
+      ));
       return;
     }
     list = [...list].sort((a, b) => rank(a) - rank(b) || a.localeCompare(b));
     /* 批量操作只作用于「当前页签 + 当前搜索词」看到的这批包。 */
     const bar = el('div', 'kl-bulk');
-    const toAdd = list.filter((p) => !selected.has(p) && !denied.has(p));
-    const toRemove = list.filter((p) => selected.has(p));
-    bar.appendChild(btn('全选' + (toAdd.length ? ' ' + toAdd.length : ''), {
-      variant: 'tonal', onClick: () => bulk(toAdd, 'add', ctx),
-    }));
-    bar.appendChild(btn('全不选' + (toRemove.length ? ' ' + toRemove.length : ''), {
-      variant: 'tonal', onClick: () => bulk(toRemove, 'remove', ctx),
-    }));
+    if (view.tab === 'deny') {
+      bar.appendChild(btn('全部取消排除 ' + list.length, {
+        variant: 'tonal', onClick: () => bulk([...list], 'undeny', ctx),
+      }));
+    } else {
+      const toAdd = list.filter((p) => !selected.has(p) && !denied.has(p));
+      const toRemove = list.filter((p) => selected.has(p));
+      bar.appendChild(btn('全选' + (toAdd.length ? ' ' + toAdd.length : ''), {
+        variant: 'tonal', onClick: () => bulk(toAdd, 'add', ctx),
+      }));
+      bar.appendChild(btn('全不选' + (toRemove.length ? ' ' + toRemove.length : ''), {
+        variant: 'tonal', onClick: () => bulk(toRemove, 'remove', ctx),
+      }));
+    }
     listHost.appendChild(bar);
 
     /* 每个包是一块独立的窄缝板块（2px 缝、首末块外角 28、中间块 8），
