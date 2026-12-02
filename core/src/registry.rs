@@ -54,8 +54,6 @@ pub const COMMANDS: &[Cmd] = &[
     Cmd { name: "keybox-bind-list", group: "keybox", summary: "看当前的按应用 keybox 绑定", args: &[], writes: &[], page: "evidence" },
     Cmd { name: "keybox-verify", group: "keybox", summary: "体检一份 keybox 的证书链（根是否 Google）", args: &[arg("name", false, "池内名字，缺省为当前生效")], writes: &[], page: "keybox" },
     Cmd { name: "keybox-prune", group: "keybox", summary: "把池里已过期的条目挪进 expired/", args: &[], writes: &["pool_dir"], page: "keybox" },
-    Cmd { name: "keybox-fetch", group: "keybox", summary: "从 keybox.sources（或 url=）拉候选，验过 Google 链才入库", args: &[arg("url", false, "单个候选链接，缺省读 keybox.sources")], writes: &["pool_dir"], page: "keybox" },
-    Cmd { name: "keybox-sources", group: "keybox", summary: "读写自动拉取的来源清单（一行一个 http(s)）", args: &[arg("data", false, "b64 的清单正文；省略=只读")], writes: &["keybox_sources"], page: "keybox" },
     Cmd { name: "keybox-revoke-check", group: "keybox", summary: "对照 Google 吊销名单隔离已作废的 keybox", args: &[arg("force", false, "忽略缓存重新拉名单")], writes: &["pool_dir", "revoke_cache"], page: "keybox" },
 
     Cmd { name: "doctor", group: "diag", summary: "体检（23 项，含 bad/warn 计数）", args: &[], writes: &[], page: "doctor" },
@@ -92,7 +90,7 @@ mod tests {
             assert!(seen.insert(c.name), "重复命令 {}", c.name);
             assert!(!c.summary.is_empty());
         }
-        assert_eq!(COMMANDS.len(), 34, "命令数变了就同步这行（WebUI/文档按它核对）");
+        assert_eq!(COMMANDS.len(), 32, "命令数变了就同步这行（WebUI/文档按它核对）");
     }
 
     #[test]

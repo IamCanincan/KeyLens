@@ -60,8 +60,6 @@ echo $! >"$HOME_DIR/watchdog.pid"
 (
     while true; do
         sleep 21600
-        # 有 keybox.sources 才真的去拉；没配置时它立刻返回，不连网络。
-        "$CORE" keybox-fetch >/dev/null 2>&1
         "$CORE" keybox-revoke-check >/dev/null 2>&1
         # 身份指纹：没配 IDENTITY_REFRESH_URL 就跳过；缓存没过 IDENTITY_REFRESH_DAYS 时只用缓存，不联网。
         if grep -q '^IDENTITY_REFRESH_URL=http' "$HOME_DIR/identity.prop" 2>/dev/null; then
@@ -69,7 +67,7 @@ echo $! >"$HOME_DIR/watchdog.pid"
         fi
         "$CORE" boot late >/dev/null 2>&1
         "$CORE" keys all=1 >/dev/null 2>&1
-        echo "=== $(date) housekeeping: keybox-fetch + keybox-revoke-check + identity-refresh + keys all=1 + boot late"
+        echo "=== $(date) housekeeping: keybox-revoke-check + identity-refresh + keys all=1 + boot late"
     done
 ) &
 echo "$!" >"$HOME_DIR/housekeeping.pid"

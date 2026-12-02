@@ -171,7 +171,7 @@ mod tests {
     /// 2026-12-02 的 `deny-apps` 就是这么漏的——注册表、界面、夹具全绿，推到真机才回
     /// `E_NOT_IMPLEMENTED 尚未迁移到 v5 核心`，所以这里不看名单，直接看返回值。
     /// 联网的三条跳过：测试机与 CI 都不该为了自检去拉名单。
-    const NETWORK: &[&str] = &["keybox-fetch", "keybox-revoke-check", "identity-refresh"];
+    const NETWORK: &[&str] = &["keybox-revoke-check", "identity-refresh"];
 
     #[test]
     fn every_registered_command_has_a_dispatch_branch() {
@@ -190,6 +190,25 @@ mod tests {
             if let Err(crate::error::Error::NotImplemented(_)) = out {
                 panic!("{} 已在注册表里，但 cmd::dispatch 没有分支", cmd.name);
             }
+        }
+    }
+
+    /* 删掉的命令不能再落到 unreachable! 上：keybox-* 是按前缀分发的，
+     * 只删注册表不删分支时会在真机上 panic（实测 keybox-fetch / keybox-sources）。 */
+    #[test]
+    fn removed_keybox_commands_are_unknown() {
+        let home = std::env::temp_dir().join("kl-cmd-removed-home");
+        let paths = crate::paths::Paths {
+            moddir: home.clone(),
+            home: home.clone(),
+            ks: home,
+        };
+        for name in ["keybox-fetch", "keybox-sources"] {
+            let out = super::dispatch(name, super::Args::parse(&[]), &paths);
+            assert!(
+                matches!(out, Err(crate::error::Error::Unknown(_))),
+                "{name} 应该报未知命令"
+            );
         }
     }
 }

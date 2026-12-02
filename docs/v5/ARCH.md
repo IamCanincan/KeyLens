@@ -55,7 +55,7 @@ schema/contract.json ──▶ 已取消：注册表手写在 core/src/registry.
 
 依赖只能向下：`webui → contract.json → core`，`native ← paths.h`。
 **禁止**再出现同一常量在 C++/Rust TA/Rust core/shell 各写一遍（现状 4 份），也禁止命令层与 shell
-双实现（现状 17/34 条双实现）。
+双实现（现状 17/32 条双实现）。
 
 ## 4. 命令契约
 
@@ -70,14 +70,14 @@ schema/contract.json ──▶ 已取消：注册表手写在 core/src/registry.
   WebUI 启动时校验 `api` 并据此渲染；缺字段即报错，不再靠 `KV_REQUIRED` 手写表。
 - 参数只允许 `k=v` 形式（位置参数只保留 `contract`、`doctor` 这类无参命令），值里含空格的用 JSON 字符串。
 
-命令清单以 `keylens-core contract` 为准（注册表手写在 `core/src/registry.rs`），共 34 条，分六块：
+命令清单以 `keylens-core contract` 为准（注册表手写在 `core/src/registry.rs`），共 32 条，分六块：
 状态与契约（contract、status、doctor、pi、log、clear-log）、名单（targets、apps、restore-apps、
 remove-apps、deny-apps（action=list/add/del，排除名单）、app-meta（按包名取应用显示名与图标，
 给名单页用）、import-ts（一次性导入 TrickyStore 的
 target.txt + keybox.xml）、autosync（mode=on/off））、身份（identity、identity-save、
 identity-refresh、profile（按应用覆盖，pkg/data/del））、
 keybox（keybox-pool、keybox-save、keybox-use、keybox-next、keybox-delete、keybox-bind、
-keybox-bind-list、keybox-verify、keybox-prune、keybox-fetch、keybox-sources、keybox-revoke-check、
+keybox-bind-list、keybox-verify、keybox-prune、keybox-revoke-check、
 keys）、两个策略开关（auth-token、boot-source）、外观（theme：读系统动态取色的角色色）。
 
 2026-11-30 按 AlwaysStrong / OMK 的功能面对齐时删掉了 16 条诊断与便利命令
@@ -96,7 +96,7 @@ profile 三条），理由与替代路径见 `docs/v5/HANDOFF.md` §24。
 `.kl-uid-patch` 只剩全局行。
 
 2026-12-03 名单页要显示应用名与图标，补回一条 `app-meta`（`bin/klapps.dex` + `app_process`
-问 PackageManager 要 label 与 64px WebP，界面自己回填），命令面回到 **34 条**。它是纯读命令，
+问 PackageManager 要 label 与 64px WebP，界面自己回填），命令面回到 **32 条**。它是纯读命令，
 不进路由、不改名单。同一天 `apps` 的返回里多了 `rows`（`[{pkg,uid}]`）：按应用绑定 keybox 要
 用 uid 下命令，界面不想为一屏列表再查一遍 `targets`；`packages` 保留给只关心包名的调用方。
 
@@ -142,7 +142,7 @@ shell 只保留「时序 + 外部程序」这两件事，业务逻辑全在 core
 | post-fs-data | `module/post-fs-data.sh`（≤15 行） | `keylens-core boot early`：ensure seed、写身份属性（输出 `k=v` 由 shell 逐条 `resetprop`） |
 | late_start | `module/service.sh`（≤50 行） | 等 `sys.boot_completed` → `keylens-core boot late`：HAL/IDS/keybox/名单 → 同步 lib → `keylens-inject`；起 `keylens-watch` 与「六小时一轮的管家」 |
 | 常驻 | `keylens-watch`（C++，保留） | servicemanager 事件 → 重新注入；`packages.list` 变化 → `keylens-core targets refresh`；每 5 分钟看一次 `keybox-pool`，生效箱过期且池里有可用备用箱时跑 `boot late` 换箱（30 分钟最多一次） |
-| 管家 | `service.sh` 里的 `while sleep 21600` | `keybox-fetch`（按 `keybox.sources` 拉候选）+ `keybox-revoke-check` + 可选 `identity-refresh` + `boot late`（prune 过期箱、`proactive_rotate` 选箱、必要时重注入）+ `keys all=1` |
+| 管家 | `service.sh` 里的 `while sleep 21600` | `keybox-revoke-check` + 可选 `identity-refresh` + `boot late`（prune 过期箱、`proactive_rotate` 选箱、必要时重注入）+ `keys all=1` |
 
 `boot late` 内部按依赖排序并各自带超时，任一步失败写 `.kl-status` 的 `stage=` 字段，体检据此点名。
 `.kl-status` 的其余字段由 hook 写：`not_after`（叶证书到期，秒）、`expired`（到期后由
@@ -390,7 +390,7 @@ v5 判定顺序（`route.cpp`，纯函数，主机可单测）：
 
 | 维度 | v4 现状 | v5 |
 | --- | --- | --- |
-| 命令层 | shell 861 行 + Rust 11 条，17/34 双实现，api 三处不一致 | Rust 单实现，contract 生成，api=5 |
+| 命令层 | shell 861 行 + Rust 11 条，17/32 双实现，api 三处不一致 | Rust 单实现，contract 生成，api=5 |
 | 常量 | 路径 4 份、派生 4 份 | `schema/paths.json` 生成 |
 | 目标判定 | isolated fail-open、uid 0/2000 恒真、读失败降级 | 显式 deny、按包名、fail-closed |
 | 认证 | token 丢弃、deleteAllKeys 分裂 | 策略化 + TA 状态同步 |
@@ -417,7 +417,7 @@ v5 判定顺序（`route.cpp`，纯函数，主机可单测）：
 | 三绿就绪自检 | 完成 | `keylens-core pi` 把「链到 Google 根 / 叶证书剩几天 / 是否命中吊销 / TA 是否接管 / 名单有没有 GMS·Vending / 池里有没有更晚的 Google 根」汇成一行 JSON；`verify-device.ps1` 第 26 项硬断言，WebUI 首页「三绿就绪」卡片带一键复检 |
 | P2 原生深水区 | 进行中 | 已完成：认证绑定密钥 fail-closed、keybox 池去重/过期锁/摘要修错、看门狗自愈与 keystore2 重启重注入实测、证词 ROT 跟 keybox 走、多模块 GOT（2026-11-30）。「注入提前到 keystore2 启动前」按 RELAY-PLAN M0 结论不做（入口 B 已覆盖全部调用、零 miss）。待做：真机 UI 手点。`chars_` 只是进程内缓存，未命中会从 TA 重算，**不算缺口** |
 | P3 前端重写 | 完成 | MD3 五主页面 + 六二级页；`webui-build --check` 进 CI 与 `build.sh` |
-| 自动维护 | 完成 | 管家每 6 小时 `keybox-fetch`（按 `keybox.sources` 拉候选）+ `keybox-revoke-check` + `boot late`（里面做清过期与 `proactive_rotate` 选箱）+ `keys all=1`；来源清单用 `keybox-sources` 读写，WebUI 有编辑器；换箱后重启 GMS/Vending；过期满箱归档到 `keyboxes/expired/`（0700）、吊销命中归档到 `keyboxes/revoked/`（0700）。只要池里有一份长期有效的 Google 根 keybox，三绿到期自动接上 |
+| 自动维护 | 完成 | 管家每 6 小时 `keybox-revoke-check` + `boot late`（里面做清过期与 `proactive_rotate` 选箱）+ `keys all=1`；换箱后重启 GMS/Vending；过期满箱归档到 `keyboxes/expired/`（0700）、吊销命中归档到 `keyboxes/revoked/`（0700）。只要池里有一份长期有效的 Google 根 keybox，三绿到期自动接上（keybox 只能手动导入，不再自动联网拉取） |
 | 环境隐藏 | 完成 | 磁盘/属性痕迹自查并入 `verify-device.ps1`（26 项含该断言），零问题。真机上抓出并修掉 `expired/` 0777、`.lock` 0666 |
 
 真机实测（2026-11-28，XQ-DQ72 / Android 17）：

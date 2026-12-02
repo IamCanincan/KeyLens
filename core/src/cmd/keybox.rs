@@ -21,11 +21,6 @@ pub fn run(name: &str, args: &Args, paths: &Paths) -> Result<J> {
             args.flag("resign"),
         ),
         "keybox-verify" => keybox::verify(paths, args.get("name")),
-        "keybox-fetch" => keybox::fetch_sources(paths, args.get("url")),
-        "keybox-sources" => match args.get("data") {
-            Some(data) => keybox::save_sources(paths, data),
-            None => Ok(keybox::show_sources(paths)),
-        },
         "keybox-next" => keybox::next(paths),
         "keybox-delete" => keybox::delete(paths, args.req("name")?),
         "keybox-prune" => Ok(keybox::prune_json(paths)),
@@ -50,7 +45,7 @@ pub fn run(name: &str, args: &Args, paths: &Paths) -> Result<J> {
         }
         "keybox-bind-list" => keybox::bind_list(paths),
         "keybox-revoke-check" => crate::revoke::run(paths, args.flag("force")),
-        other => unreachable!("keybox::run {other}"),
+        other => Err(Error::Unknown(format!("未知命令 {other}"))),
     }
 }
 

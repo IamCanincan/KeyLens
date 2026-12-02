@@ -160,8 +160,7 @@ const CONTRACT = {
     'identity', 'identity-save', 'identity-refresh', 'profile',
     'keybox-pool', 'keybox-save', 'keybox-use', 'keybox-next', 'keybox-delete',
     'keybox-bind', 'keybox-bind-list', 'keybox-prune', 'keybox-verify',
-    'keybox-fetch', 'keybox-sources', 'keybox-revoke-check', 'keys',
-    'doctor', 'pi', 'log', 'clear-log', 'auth-token', 'boot-source', 'autosync', 'theme',
+    'keybox-revoke-check', 'keys',    'doctor', 'pi', 'log', 'clear-log', 'auth-token', 'boot-source', 'autosync', 'theme',
   ].map((name) => ({ name, group: 'meta', summary: name, page: '', args: [], writes: [] })),
 };
 

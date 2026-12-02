@@ -153,11 +153,6 @@ function importSheet(ctx) {
     placeholder: '<Keybox DeviceID="…">…</Keybox>',
     hint: '内容会写进池里并清点证书；同名同内容不会重复。',
   });
-  const source = field({
-    label: '或输入链接 / 设备路径',
-    placeholder: 'https://…/keybox.xml 或 /sdcard/Download/keybox.xml',
-    mono: true,
-  });
   const pick = el('input');
   pick.type = 'file';
   /* 不设 accept：Android 的文件选择器按 MIME 过滤，.xml 常被标成
@@ -201,7 +196,6 @@ function importSheet(ctx) {
   wrap.appendChild(data);
   wrap.appendChild(pickWrap);
   wrap.appendChild(pick);
-  wrap.appendChild(source);
   return {
     content: wrap,
     actions: [
@@ -210,15 +204,13 @@ function importSheet(ctx) {
         variant: 'filled',
         onClick: async () => {
           const xml = data.querySelector('textarea').value.trim();
-          const location = source.querySelector('input').value.trim();
-          if (Boolean(xml) === Boolean(location)) {
-            toast('请只填写 XML、链接或设备路径其中一种', 'bad');
+          if (!xml) {
+            toast('还没有内容：把 keybox XML 贴进来，或点「从文件选择」', 'bad');
             return;
           }
           const filename = name.querySelector('input').value.trim();
-          const args = xml ? { data: b64(xml) }
-            : /^https?:\/\//.test(location) ? { url: location } : { path: location };
-          if (xml && filename) args.name = filename;
+          const args = { data: b64(xml) };
+          if (filename) args.name = filename;
           const r = await write('keybox-save', args);
           if (!r.ok) {
             toast('导入失败：' + r.error, 'bad');
@@ -229,42 +221,6 @@ function importSheet(ctx) {
             ? '已放进池里但没有启用：' + (r.data.warning || '没通过校验')
             : r.data.activated === true ? '已启用 ' + (r.data.file || '') : '已导入 ' + (r.data.file || ''),
           r.data.activated === false ? 'warn' : 'ok');
-          ctx.refresh();
-        },
-      }),
-    ],
-  };
-}
-
-/* 自动拉取来源：keybox.sources 一行一个链接，管家每 6 小时按它拉一次 */
-function sourcesSheet(ctx, current) {
-  const wrap = el('div', 'kl-form');
-  const data = field({
-    label: '候选链接（一行一个）',
-    multiline: true,
-    rows: 6,
-    mono: true,
-    placeholder: 'https://…/keybox.xml',
-    hint: '只收 http(s)，最多 32 条，# 开头是注释。管家每 6 小时按这个清单拉一次，候选会先验链（≥2 张、叶→根、Google 根、未过期）再入池。',
-  });
-  const ta = data.querySelector('textarea');
-  if (ta) ta.value = current || '';
-  wrap.appendChild(data);
-  return {
-    content: wrap,
-    actions: [
-      btn('取消', { variant: 'text', onClick: closeDialog }),
-      btn('保存', {
-        variant: 'filled',
-        onClick: async () => {
-          const v = (ta || {}).value || '';
-          const r = await write('keybox-sources', { data: b64(v) });
-          if (!r.ok) {
-            toast('保存失败：' + r.error, 'bad');
-            return;
-          }
-          closeDialog();
-          toast(r.data.count ? '已保存 ' + r.data.count + ' 个来源' : '已清空来源清单', 'ok');
           ctx.refresh();
         },
       }),
@@ -396,28 +352,7 @@ export async function render(ctx) {
       ctx.refresh();
     },
   }));
-  moreActs.appendChild(btn('自动拉取来源…', {
-    icon: 'download',
-    variant: 'text',
-    onClick: async () => {
-      const r = await load('keybox-sources', {}, { noCache: true });
-      const cur = (r.data && r.data.sources) || [];
-      sheet(Object.assign({ title: '自动拉取来源' }, sourcesSheet(ctx, cur.join('\n'))));
-    },
-  }));
-  moreActs.appendChild(btn('拉取候选', {
-    icon: 'download',
-    variant: 'text',
-    onClick: async () => {
-      const r = await write('keybox-fetch');
-      if (!r.ok) toast('拉取失败：' + r.error, 'bad');
-      else if (r.data.imported) toast('已入库 ' + (r.data.keybox.file || '新 keybox'), 'ok');
-      else if ((r.data.tried || []).length) toast('候选都没通过校验：' + (r.data.rejected || [])[0], 'warn');
-      else toast('没有配置来源（点「自动拉取来源…」填，或写 url=… 直接指定一个链接）', 'warn');
-      ctx.refresh();
-    },
-  }));
-  page.appendChild(disclosure('高级维护', () => [section('按应用 keybox', bindBox), moreActs], { hint: '按应用绑定、吊销检查、旧链维护与自动来源' }));
+  page.appendChild(disclosure('高级维护', () => [section('按应用 keybox', bindBox), moreActs], { hint: '按应用绑定、吊销检查与旧链维护' }));
 
   return page;
 }

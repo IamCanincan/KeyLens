@@ -25,7 +25,7 @@ keylens-core <command> k=v [k=v ...] [位置参数 ...]
 - 带 `writes` 的命令会先拿模块锁；在无 root 的台架上会回 `E_IO 获取模块锁: Permission denied`，
   这是环境限制，不是功能坏了。
 - 命令在设备上都很快：读命令 60–130 ms，`doctor` ≈ 140 ms，`theme` ≈ 350 ms（`dumpsys`），
-  `app-meta` 一次约 **1 s**（它要起 `app_process`，与包数无关），`keybox-fetch` / `identity-refresh` /
+  `app-meta` 一次约 **1 s**（它要起 `app_process`，与包数无关），`identity-refresh` /
   `keybox-revoke-check` 走网络，1–45 s，必须给进度提示。
 
 ## 2. 命令总表
@@ -54,8 +54,6 @@ keylens-core <command> k=v [k=v ...] [位置参数 ...]
 | `keybox-bind-list` | 绑定表 | — | `count`、`binds[{uid,name}]` | — |
 | `keybox-verify` | 验链 | `name=`（省略=当前生效） | `name`、`bytes`、`sha256`、`certs`、`linked`、`google_root`、`root_cn`、`leaf_cn`、`not_after`、`days_left`、`strong_ready`、`chain[{cn,not_after}]`、`rot_present` | — |
 | `keybox-prune` | 过期条目挪进 expired/ | — | `moved`、`rest`、`expired[]` | pool_dir |
-| `keybox-fetch` | 从来源拉 | `url=` | `saved`、`rejected[]` | pool_dir |
-| `keybox-sources` | 来源清单 | `data=` 写、省略读 | `configured`、`count`、`sources[]`、`path` | keybox_sources |
 | `keybox-revoke-check` | 吊销名单 | `force=1` | 拉取与隔离结果 | pool_dir |
 | `doctor` | 自检 | — | `checks`、`bad`、`warn`、`skip`、`healthy`、`rows[{name,status,detail}]` | — |
 | `auth-token` | 认证绑定策略 | `mode=strict/relaxed` | `mode`、`effect`、`previous`、`file`、`takes_effect`、`note` | ks/.kl-auth-mode |

@@ -59,7 +59,7 @@ docs/v5/     ARCH.md（决策与现状）、PI-DEBUG.md（三绿根因）、DUCK
 - **命令契约**：`keylens-core <命令> k=v …`，输出单个 JSON：
   成功 `{"ok":true,"api":5,"version":"5.0.0","data":{…}}`；
   失败 `{"ok":false,…,"error":{"code":"E_…","message":"…"}}`。
-  退出码 0 成功 / 1 运行时 / 2 参数 / 3 未知或未实现。共 **34 条命令**，注册表在
+  退出码 0 成功 / 1 运行时 / 2 参数 / 3 未知或未实现。共 **32 条命令**，注册表在
   `core/src/registry.rs`（`contract` 命令输出全表，界面按它做契约对拍）。2026-11-30
   按 AlwaysStrong / OMK 的功能面对齐收口了一次，删掉 16 条诊断与便利命令（见 §24）；
   2026-12-02 先补回三条按应用粒度的能力（`deny-apps`、`profile`、`import-ts`，见 §28），
@@ -161,9 +161,10 @@ node tools/pi-play.mjs --wait 40                                             # �
 
 1. **keybox 供应（唯一硬风险）**：池里唯一 Google 根那份叶证书 **2026-12-04 到期**，
    `pi.successors=0`（没有更晚的 Google 根可接替）。到期当天 STRONG 会掉，需要用户放
-   1–2 份长期有效的 keybox。**自动拉取的链路已经通了**（2026-11-30）：`keybox-sources`
-   读写来源清单 + 管家每 6 小时 `keybox-fetch` 逐条拉、验链后入池，WebUI「自动拉取来源…」
-   可编辑；缺的只是「填什么链接」——和身份清单一样属于外部资源（见 §13）。
+   1–2 份长期有效的 keybox（WebUI 粘贴 XML 或从文件选择导入）。
+   2026-12-03 按用户要求删掉了自动联网拉取那条链路：`keybox-fetch` / `keybox-sources`
+   两条命令、`keybox.sources` 文件、界面「自动拉取来源…」「拉取候选」入口与管家里的 6 小时拉取，
+   全部移除（见 §34）。
 2. **发布链闭环**：根目录 `update.json` 是已发布版本的更新入口，目前指向 v3.0.7。构建只生成 `dist/update.candidate.json` 候选清单。正式发布时先上传并核对 ZIP，再更新根目录清单。
 3. **可选项**：注入提前到 keystore2 启动前——**评估后不做**：RELAY-PLAN M0 实测入口 B 已覆盖全部
    现有调用（零 `relay miss`），入口 A 只在 HAL 迟连/重连时起作用，preload 不会改变任何可观测行为，
@@ -1858,3 +1859,18 @@ import-ts 预览/应用/幂等、identity-save 往返（12 字段）、`apps mod
   `/data/adb/modules/zz-pif-test/`，`identity-refresh dry_run=1` 返回
   `source:"local"`、`entries:1`、`eligible:1`、`changed:["FINGERPRINT","SECURITY_PATCH"]`，
   验证后目录已删除。
+
+## §34 去掉 keybox 自动拉取与链接导入（2026-12-03 凌晨，用户要求）
+
+用户原话：「导入keybox最后一个方式删了吧，还有keybox自动拉取和来源也删了吧」。
+
+- 导入弹层只剩两种：直接贴 XML、从文件选择。删掉了「或输入链接 / 设备路径」那一栏，
+  以及它的校验分支；`keybox-save` 的 `path=` / `url=` 仍保留给命令行一次性导入，
+  界面不再暴露。
+- 整条自动拉取链路删除：`keybox-fetch`、`keybox-sources` 两条命令（命令面 34 → **32**）、
+  `core/src/keybox.rs` 里的 `fetch_sources` / `parse_sources` / `show_sources` / `save_sources`
+  与五个相关单测、`cmd/mod.rs` 的 `NETWORK` 项、`schema/paths.json` 的 `keybox.sources`、
+  `module/service.sh` 里 6 小时一次的拉取，以及界面「自动拉取来源…」「拉取候选」两个入口。
+- 影响：keybox 只能手动导入；管家仍负责清过期、吊销检查、重新选箱与重签旧链，
+  只是不再联网找箱。README / ARCH / FUNCTIONS / CHANGELOG 同步。
+- 验证：`cargo test` 96 项、`contract` 32 条、真机 `verify-device` 28 项 fail=0。

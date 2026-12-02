@@ -384,7 +384,7 @@ const entryLabels = () => globalThis.document.querySelectorAll('.kl-entry-label'
   const imports = evidenceView.querySelectorAll('button').filter((button) => button.textContent.includes('导入'));
   check('证据 · 只有一个导入入口', imports.length === 1);
   imports[0]?.click();
-  check('证据 · 一个表单支持 XML、链接或路径', bodyText().includes('keybox XML') && bodyText().includes('链接 / 设备路径'));
+  check('证据 · 导入表单只有 XML 与文件选择', bodyText().includes('keybox XML') && bodyText().includes('从文件选择') && !bodyText().includes('链接 / 设备路径'));
   globalThis.document.querySelectorAll('button').find((button) => button.textContent === '取消')?.click();
 
   await app.show('settings');
