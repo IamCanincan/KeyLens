@@ -2,6 +2,17 @@
 
 ---
 
+#### 2026-12-03 导入 keybox 支持从文件选择，输入框焦点不再被裁
+
+- 导入弹层加「从文件选择」：`<input type="file">` 拉起系统文件选择器，读成文本后
+  填进 XML 输入框（UTF-8 / UTF-16 按 BOM 或首字节判断），文件名自动填进「文件名」；
+  确认后仍走 `keybox-save data=<b64>`，设备路径与链接两种入口保留。
+- 修输入框焦点光圈左右被裁：弹层内容贴着 `.kl-sheet-body` 的横向裁剪边，
+  `:focus-visible` 的 2px outline 与 `box-shadow` 外发光在左右各被切掉；改成
+  `outline: none` + 内描边（`inset 0 0 0 1px primary`），任何容器里都不会被裁。
+- 导入 / 来源两个弹层的表单改用 `.kl-form`（列间距 16px），字段与按钮不再挤在一起、
+  按钮铺满宽度。
+
 #### 2026-12-03 界面图标换成 Material Symbols Rounded
 
 - 图标从手写的 30 个填充路径换成 Material Symbols Rounded 的 24px 字形

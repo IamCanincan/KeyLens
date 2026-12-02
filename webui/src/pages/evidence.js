@@ -8,6 +8,16 @@ import {
   fmtDays, fmtTime, fmtBytes, empty, disclosure,
 } from '../ui.js';
 
+/* 文件选择拿到的只是浏览器的 File 对象，读成文本后再走 data= 导入；
+ * keybox XML 可能是 UTF-16（记事本另存），按 BOM 或首字节判断。 */
+async function readXmlFile(file) {
+  const buf = await file.arrayBuffer();
+  const b = new Uint8Array(buf);
+  const le = (b[0] === 0xff && b[1] === 0xfe) || (b[0] === 0x3c && b[1] === 0x00);
+  const be = (b[0] === 0xfe && b[1] === 0xff) || (b[0] === 0x00 && b[1] === 0x3c);
+  return new TextDecoder(le ? 'utf-16le' : be ? 'utf-16be' : 'utf-8').decode(buf);
+}
+
 const STATUS_TEXT = { active: '生效中', valid: '可用', soon: '快到期', expired: '已过期' };
 
 function keyboxRow(e, ctx) {
@@ -129,7 +139,7 @@ async function verifyKeybox(name, entry) {
 }
 
 function importSheet(ctx) {
-  const wrap = el('div');
+  const wrap = el('div', 'kl-form');
   const name = field({ label: '文件名（可选）', placeholder: 'keybox-<日期>.xml', mono: true });
   const data = field({
     label: 'keybox XML',
@@ -144,8 +154,38 @@ function importSheet(ctx) {
     placeholder: 'https://…/keybox.xml 或 /sdcard/Download/keybox.xml',
     mono: true,
   });
+  const pick = el('input');
+  pick.type = 'file';
+  pick.accept = '.xml,text/xml,application/xml';
+  pick.hidden = true;
+  const pickBtn = btn('从文件选择', {
+    icon: 'download',
+    variant: 'tonal',
+    onClick: () => pick.click(),
+  });
+  pick.addEventListener('change', async () => {
+    const f = pick.files && pick.files[0];
+    if (!f) return;
+    try {
+      const text = (await readXmlFile(f)).replace(/^\uFEFF/, '');
+      if (!/<Key(?:box)?\b/.test(text)) {
+        toast(f.name + ' 看起来不是 keybox XML', 'bad');
+        return;
+      }
+      data.querySelector('textarea').value = text;
+      const target = name.querySelector('input');
+      if (!target.value.trim()) target.value = f.name.replace(/\.xml$/i, '');
+      toast('已读入 ' + f.name + '，点「导入」确认', 'ok');
+    } catch (err) {
+      toast('读文件失败：' + (err && err.message ? err.message : String(err)), 'bad');
+    } finally {
+      pick.value = '';
+    }
+  });
   wrap.appendChild(name);
   wrap.appendChild(data);
+  wrap.appendChild(pickBtn);
+  wrap.appendChild(pick);
   wrap.appendChild(source);
   return {
     content: wrap,
@@ -183,7 +223,7 @@ function importSheet(ctx) {
 
 /* 自动拉取来源：keybox.sources 一行一个链接，管家每 6 小时按它拉一次 */
 function sourcesSheet(ctx, current) {
-  const wrap = el('div');
+  const wrap = el('div', 'kl-form');
   const data = field({
     label: '候选链接（一行一个）',
     multiline: true,

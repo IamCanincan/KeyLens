@@ -163,6 +163,21 @@ await tick(20);
   }
 }
 
+/* 导入弹层：既要能贴 XML，也要有「从文件选择」（真机上会拉起系统文件选择器）。 */
+{
+  const importBtn = globalThis.document.getElementById('kl-view').querySelectorAll('button')
+    .find((b) => b.textContent.trim() === '导入 keybox');
+  check('evidence · 有导入 keybox 按钮', !!importBtn);
+  if (importBtn) {
+    importBtn.click();
+    const ok = await until(() => bodyText().includes('从文件选择') && bodyText().includes('keybox XML'), 2000);
+    check('evidence · 导入弹层有从文件选择', ok, bodyText().slice(-40));
+    const closeBtn = globalThis.document.getElementById('kl-scrim')
+      && globalThis.document.getElementById('kl-scrim').querySelector('.kl-sheet-head .kl-icon-btn');
+    if (closeBtn) closeBtn.click();
+    await tick(30);
+  }
+}
 /* 身份页：只剩指纹与安全补丁两项，保存的载荷里不能出现推导键或伪装开关。 */
 await app.show('identity');
 await tick(20);

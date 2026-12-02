@@ -1301,6 +1301,14 @@ a {
   min-width: 0;
 }
 
+/* 弹层里的表单：字段之间留 16px，且让输入框和按钮铺满宽度。 */
+.kl-form {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 16px;
+}
+
 .kl-field-label {
   font-size: 12px;
   font-weight: 600;
@@ -1333,9 +1341,13 @@ textarea.kl-input {
   line-height: 1.5;
 }
 
-.kl-input:focus {
+.kl-input:focus,
+.kl-input:focus-visible {
+  /* 弹层里的输入框贴着 .kl-sheet-body 的横向裁剪边，外发光/outline 的左右会被切掉；
+   * 改成内描边，任何容器里都不会被裁。 */
+  outline: none;
   border-color: var(--md-sys-color-primary);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--md-sys-color-primary) 18%, transparent);
+  box-shadow: inset 0 0 0 1px var(--md-sys-color-primary);
 }
 
 .kl-select {
