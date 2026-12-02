@@ -140,7 +140,7 @@ async function verifyKeybox(name, entry) {
 
 function importSheet(ctx) {
   const wrap = el('div', 'kl-form');
-  const name = field({ label: '文件名（可选）', placeholder: 'keybox-<日期>.xml', mono: true });
+  const name = field({ label: '文件名（可选）', placeholder: 'keybox-<日期>.xml' });
   const data = field({
     label: 'keybox XML',
     multiline: true,
@@ -168,16 +168,22 @@ function importSheet(ctx) {
   pick.addEventListener('change', async () => {
     const f = pick.files && pick.files[0];
     if (!f) return;
+    /* 有些 WebView 把 content:// 的显示名带成百分号编码，中文会变成 %E6%B5%8B…；
+     * 能解就解，解不开就按原样用。 */
+    let label = f.name || 'keybox.xml';
+    if (/%[0-9A-Fa-f]{2}/.test(label)) {
+      try { label = decodeURIComponent(label); } catch (e) { /* 保持原样 */ }
+    }
     try {
       const text = (await readXmlFile(f)).replace(/^\uFEFF/, '');
       if (!/<Key(?:box)?\b/.test(text)) {
-        toast(f.name + ' 看起来不是 keybox XML', 'bad');
+        toast(label + ' 看起来不是 keybox XML', 'bad');
         return;
       }
       data.querySelector('textarea').value = text;
       const target = name.querySelector('input');
-      if (!target.value.trim()) target.value = f.name.replace(/\.xml$/i, '');
-      toast('已读入 ' + f.name + '，点「导入」确认', 'ok');
+      if (!target.value.trim()) target.value = label.replace(/\.xml$/i, '');
+      toast('已读入 ' + label + '，点「导入」确认', 'ok');
     } catch (err) {
       toast('读文件失败：' + (err && err.message ? err.message : String(err)), 'bad');
     } finally {

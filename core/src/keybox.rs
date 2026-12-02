@@ -249,9 +249,33 @@ fn store(paths: &Paths, decoded: Vec<u8>, name_hint: Option<&str>) -> Result<J> 
     state::ensure_dir_private(&dir(paths)).map_err(|e| Error::io("建池目录", e))?;
     let sha = sha256::digest_hex(&decoded);
     // 同一份内容重复导入时复用旧条目：再写一份新文件会留下「内容等于 active、删不掉」的重复项。
+    // 但如果这次明确给了名字，就按名字给旧条目改名——否则用户改的名字永远不生效。
     let existing = pool(paths).into_iter().find(|e| e.sha == sha);
     let name = match existing {
-        Some(e) => e.name,
+        Some(e) => {
+            let mut current = e.name.clone();
+            if let Some(h) = name_hint {
+                let h = h.trim().trim_end_matches(".xml");
+                if !h.is_empty() && h != current.trim_end_matches(".xml") {
+                    check_name(h)?;
+                    let want = format!("{h}.xml");
+                    // 名字已被别的箱子占用时不改名，避免覆盖别的条目。
+                    if !pool(paths).iter().any(|x| x.name == want) {
+                        let src = dir(paths).join(&current);
+                        let dst = dir(paths).join(&want);
+                        fs::rename(&src, &dst).map_err(|err| Error::io("重命名池文件", err))?;
+                        if state::read_text(&dir(paths).join(POOL_SELECTED))
+                            .map(|s| s.trim() == current)
+                            .unwrap_or(false)
+                        {
+                            remember(paths, &want)?;
+                        }
+                        current = want;
+                    }
+                }
+            }
+            current
+        }
         None => {
             let base = match name_hint {
                 Some(h) if !h.is_empty() => {
@@ -996,6 +1020,35 @@ mod tests {
             home: root.join("home"),
             ks: root.join("keystore"),
         }
+    }
+
+    #[test]
+    fn duplicate_content_takes_the_new_name() {
+        // 同一份 keybox 再导入一次、这次写了别的名字：池里应该改名，而不是继续叫旧名字。
+        let p = paths("rename");
+        let xml = "<Keybox><Key>a</Key><PrivateKey>x</PrivateKey><CertificateChain></CertificateChain></Keybox>";
+        let b64 = crate::b64::encode(xml.as_bytes());
+        save(&p, &b64, Some("integritybox")).unwrap();
+        assert_eq!(pool(&p)[0].name, "integritybox.xml");
+        save(&p, &b64, Some("测试箱")).unwrap();
+        let list = pool(&p);
+        assert_eq!(list.len(), 1, "改名不能多出第二条");
+        assert_eq!(list[0].name, "测试箱.xml");
+        assert!(p.file("pool_dir").join("测试箱.xml").exists());
+        assert!(!p.file("pool_dir").join("integritybox.xml").exists());
+    }
+
+    #[test]
+    fn duplicate_content_keeps_the_old_name_when_it_is_taken() {
+        let p = paths("rename-taken");
+        let one = "<Keybox><Key>a</Key><PrivateKey>x</PrivateKey><CertificateChain></CertificateChain></Keybox>";
+        let two = "<Keybox><Key>b</Key><PrivateKey>x</PrivateKey><CertificateChain></CertificateChain></Keybox>";
+        save(&p, &crate::b64::encode(one.as_bytes()), Some("甲")).unwrap();
+        save(&p, &crate::b64::encode(two.as_bytes()), Some("乙")).unwrap();
+        save(&p, &crate::b64::encode(one.as_bytes()), Some("乙")).unwrap();
+        let names: Vec<String> = pool(&p).into_iter().map(|e| e.name).collect();
+        assert!(names.contains(&"甲.xml".to_string()), "名字被占用时保持原名");
+        assert_eq!(names.iter().filter(|n| *n == "乙.xml").count(), 1);
     }
 
     #[test]
