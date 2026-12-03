@@ -133,10 +133,20 @@ pub fn dispatch(name: &str, mut args: Args, paths: &Paths) -> Result<J> {
         "pi" => crate::pi::run(paths),
         "keys" => {
             if args.flag("all") {
+                let cursor = args
+                    .int_or("cursor", 0)
+                    .map_err(|_| crate::error::Error::Usage("cursor 必须是数字".into()))?
+                    .max(0) as usize;
+                let batch = args
+                    .int_or("batch", 0)
+                    .map_err(|_| crate::error::Error::Usage("batch 必须是数字".into()))?
+                    .max(0) as usize;
                 return crate::keys::resign_targets(
                     paths,
                     args.flag("dry_run"),
                     args.flag("restore"),
+                    cursor,
+                    batch,
                 );
             }
             let uid = args

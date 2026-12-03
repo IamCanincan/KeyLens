@@ -176,6 +176,9 @@ export function iconBtn(name, opts = {}) {
  * 页面里那些「一年用一次」的操作（策略开关、池管理、来源清单）塞进这里，
  * 首屏就只剩下日常动作。build() 可以返回节点、节点数组或 null。
  */
+/* 折叠块的开合状态按 key 记住：整页 refresh 会重建 DOM，不记就会自己收回去。 */
+const foldOpen = new Map();
+
 export function disclosure(label, build, opts = {}) {
   const box = el('div', 'kl-fold');
   const head = el('button', 'kl-fold-head');
@@ -190,7 +193,7 @@ export function disclosure(label, build, opts = {}) {
   head.appendChild(caret);
   const body = el('div', 'kl-fold-body');
   let built = false;
-  let open = !!opts.open;
+  let open = !!opts.open || (opts.key ? !!foldOpen.get(opts.key) : false);
   const apply = () => {
     body.style.display = open ? '' : 'none';
     caret.style.transform = open ? 'rotate(90deg)' : '';
@@ -198,6 +201,7 @@ export function disclosure(label, build, opts = {}) {
   };
   head.addEventListener('click', () => {
     open = !open;
+    if (opts.key) foldOpen.set(opts.key, open);
     if (open && !built) {
       built = true;
       const made = build();

@@ -470,7 +470,7 @@ pub fn use_name(paths: &Paths, name: &str, force: bool, resign_now: bool) -> Res
         d.boolean("resign_pending", true);
         return Ok(d);
     }
-    let resign = crate::keys::resign_targets(paths, false, false);
+    let resign = crate::keys::resign_targets(paths, false, false, 0, 0);
     match resign {
         Ok(body) => {
             d.raw("resign", &body.finish());

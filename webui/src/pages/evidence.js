@@ -352,21 +352,45 @@ export async function render(ctx) {
     resignBtn.disabled = true;
     resignBtn.classList.add('is-busy');
     if (label) label.textContent = '重签中…';
-    toast('正在遍历名单重签，列表里的应用越多越久', 'info');
+    /* 名单能有上百个应用，一次调用跑完会把界面按住不动；
+       所以按 batch 切片，每段之间回到事件循环，按钮上显示进度。 */
+    const BATCH = 10;
+    let cursor = 0;
+    let rewritten = 0;
+    let failed = 0;
+    let total = 0;
     try {
-      const r = await write('keys', { all: '1' });
-      if (!r.ok) toast('重签失败：' + r.error, 'bad');
-      else if (!r.data.rewritten) toast('名单里没有带证书的旧链（' + (r.data.uids || 0) + ' 个应用都是对称密钥）', 'ok');
-      else toast('已重签 ' + r.data.rewritten + ' 条旧链' + (r.data.failed ? '，失败 ' + r.data.failed : ''), r.data.failed ? 'warn' : 'ok');
-      ctx.refresh();
+      for (;;) {
+        const r = await write('keys', { all: '1', cursor, batch: BATCH });
+        if (!r.ok) {
+          toast('重签失败：' + r.error, 'bad');
+          break;
+        }
+        rewritten += r.data.rewritten || 0;
+        failed += r.data.failed || 0;
+        total = r.data.uids || total;
+        cursor = r.data.next || 0;
+        if (label) label.textContent = total ? '重签中 ' + Math.min(cursor, total) + '/' + total : '重签中…';
+        if (r.data.done) {
+          if (!rewritten) toast('名单里没有带证书的旧链（' + total + ' 个应用都是对称密钥）', 'ok');
+          else toast('已重签 ' + rewritten + ' 条旧链' + (failed ? '，失败 ' + failed : ''), failed ? 'warn' : 'ok');
+          break;
+        }
+        /* 把这一帧还给浏览器：滚动、按钮反馈都要靠它。 */
+        await new Promise((done) => setTimeout(done, 16));
+      }
     } finally {
       resignBtn.disabled = false;
       resignBtn.classList.remove('is-busy');
       if (label) label.textContent = keep;
     }
+    ctx.refresh();
   });
   moreActs.appendChild(resignBtn);
-  page.appendChild(disclosure('高级维护', () => [bindEntry, moreActs], { hint: '按应用绑定、吊销检查与旧链维护' }));
+  page.appendChild(disclosure('高级维护', () => [bindEntry, moreActs], {
+    hint: '按应用绑定、吊销检查与旧链维护',
+    key: 'evidence-maintenance',
+  }));
 
   return page;
 }

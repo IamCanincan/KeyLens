@@ -199,7 +199,16 @@ fn resign_counts(
 ///
 /// Used after swapping the keybox: keys created earlier still carry the old
 /// leaf as their issuer, which is what the doctor calls an "old chain".
-pub fn resign_targets(paths: &Paths, dry_run: bool, restore: bool) -> Result<J, Error> {
+/// `cursor` / `batch`: 只处理 uids[cursor..cursor+batch]，返回 `next` 与
+/// `done` 让调用方接着要下一段。WebUI 靠它把一次长任务切成若干次短调用 ——
+/// 有些管理器的 ksu.exec 会占住 JS 主线程，一口气跑完页面就动不了了。
+pub fn resign_targets(
+    paths: &Paths,
+    dry_run: bool,
+    restore: bool,
+    cursor: usize,
+    batch: usize,
+) -> Result<J, Error> {
     let text = std::fs::read_to_string(paths.file("target_uids")).unwrap_or_default();
     let mut uids: Vec<i64> = text
         .lines()
@@ -208,12 +217,20 @@ pub fn resign_targets(paths: &Paths, dry_run: bool, restore: bool) -> Result<J, 
         .collect();
     uids.sort_unstable();
     uids.dedup();
+    let total = uids.len();
+    let start = cursor.min(total);
+    let end = if batch == 0 {
+        total
+    } else {
+        (start + batch).min(total)
+    };
+    let slice = &uids[start..end];
 
     /* 名单在真机上有 135 个应用：串行跑一遍要 40 秒以上（每个 uid 至少一次
        `keys list`，带证书的密钥还要各 `show` 一次），WebUI 那边就一直是「转圈没
        反应」。各 uid 之间互不相干（临时目录按 uid 分开），所以开几个 worker 并发，
        结果仍按名单顺序排回去，输出形状不变。 */
-    let n = uids.len();
+    let n = slice.len();
     /* 4 个 worker 在 135 个应用的名单上已经把 dry-run 从 43s 压到 15s；
        再加到核数的一半左右收益递减，但还有一点——上限 8，别把 keystore 打满。 */
     let workers = n.min(
@@ -232,7 +249,7 @@ pub fn resign_targets(paths: &Paths, dry_run: bool, restore: bool) -> Result<J, 
                     if i >= n {
                         break;
                     }
-                    let uid = uids[i];
+                    let uid = slice[i];
                     let (ok, bad, row) = match resign_counts(paths, uid, None, dry_run, restore) {
                         Ok((body, ok, bad)) => {
                             let mut row = J::obj();
@@ -266,7 +283,10 @@ pub fn resign_targets(paths: &Paths, dry_run: bool, restore: bool) -> Result<J, 
     }
 
     let mut out = J::obj();
-    out.uint("uids", uids.len() as u64)
+    out.uint("uids", total as u64)
+        .uint("cursor", start as u64)
+        .uint("next", end as u64)
+        .boolean("done", end >= total)
         .uint("rewritten", rewritten as u64)
         .uint("failed", failed as u64)
         .boolean("dry_run", dry_run)
