@@ -96,15 +96,18 @@ export async function render(ctx) {
       paint();
     },
   });
-  page.appendChild(search);
+  /* 搜索框和「目标名单」一样裹一层 .kl-search：那一层的下间距才是两页对齐的关键。 */
+  page.appendChild(el('div', 'kl-search', search));
 
   /* 批量条：和「目标名单」同一套语义——全选/全不选/反选都直接落到绑定表上，
      只作用于「当前页签 + 当前搜索词」看得到的这批应用。 */
   const bulkBar = el('div', 'kl-bulk');
-  page.appendChild(bulkBar);
 
+  /* 宿主和卡片分开：批量条贴在宿主里、列表在它下面一块，
+     间距由 .kl-bulk 的下边距统一给，和「目标名单」走同一条规则。 */
+  const listHost = el('div', 'kl-pkg-list');
   const listBox = el('div', 'kl-pkg-list');
-  page.appendChild(listBox);
+  page.appendChild(listHost);
 
   /* 一批绑定要逐个 uid 写（核心只有单条 keybox-bind），串行跑，跑完再重画。 */
   async function bulkAll(jobs, mode, label) {
@@ -199,7 +202,8 @@ export async function render(ctx) {
 
   function paint() {
     if (!names.length) {
-      listBox.replaceChildren(empty('池里还没有 keybox'));
+      listHost.textContent = '';
+      listHost.appendChild(empty('池里还没有 keybox'));
       return;
     }
     const q = state.q;
@@ -212,7 +216,8 @@ export async function render(ctx) {
         return ba - bb || a.pkg.localeCompare(b.pkg);
       });
     if (!list.length) {
-      listBox.replaceChildren(empty(state.q ? '没有匹配的应用' : '这一档没有应用'));
+      listHost.textContent = '';
+      listHost.appendChild(empty(state.q ? '没有匹配的应用' : '这一档没有应用'));
       return;
     }
     /* 批量条只统计当前看到的这批：未绑定的可以一次绑上，已绑定的可以一次解除。 */
@@ -233,6 +238,9 @@ export async function render(ctx) {
       bulkBar.appendChild(elBtn);
     }
 
+    listHost.textContent = '';
+    listHost.appendChild(bulkBar);
+    listHost.appendChild(listBox);
     listBox.textContent = '';
     for (const item of list) {
       const row = rowFor(item);
