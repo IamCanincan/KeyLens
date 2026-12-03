@@ -246,6 +246,9 @@ await tick(60);
     check('bind · 绑定写入包名与 keybox 名', ok && /pkg=\S+/.test(wrote) && /name=\S+/.test(wrote), wrote);
     /* 绑完必须当场变样：行按钮换成「解除」，行上出现「已绑定」。只写成功不刷新界面是这次踩过的坑。 */
     const after = globalThis.document.getElementById('kl-view');
+    const firstRow = globalThis.document.querySelectorAll('.kl-pkg')[0];
+    check('bind · 绑完那行排到最上', !!firstRow && firstRow.textContent.includes('已绑定'),
+      firstRow ? firstRow.textContent.trim().slice(0, 24) : 'no row');
     check(
       'bind · 绑完行内按钮变解除',
       !!after && [...after.querySelectorAll('button')].some((b) => b.textContent.trim() === '解除'),

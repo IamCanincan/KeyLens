@@ -28,7 +28,6 @@ export async function render(ctx) {
   /* 两条绑定通道：pkg 精确到应用、uid 覆盖整组（老绑定）。查的时候包名优先。 */
   const bindOf = new Map();
   const uidBound = new Map();
-  const uidPkgs = new Map();
   function boundOf(item) {
     return bindOf.get(item.pkg) || uidBound.get(String(item.uid)) || '';
   }
@@ -109,9 +108,6 @@ export async function render(ctx) {
   page.appendChild(el('div', 'kl-search', search));
 
   /* 一句话说清粒度，省得「我只点了一个」变成本轮这种困惑。 */
-  page.appendChild(el('div', 'kl-hint',
-    '绑定精确到这个应用；同一个 uid 下别的应用不受影响（老的按 uid 绑定仍兼容，会显示为整组生效）。'));
-
   /* 批量条：和「目标名单」同一套语义——全选/全不选/反选都直接落到绑定表上，
      只作用于「当前页签 + 当前搜索词」看得到的这批应用。 */
   const bulkBar = el('div', 'kl-bulk');
@@ -219,23 +215,10 @@ export async function render(ctx) {
   /* 名字/包名/图标走共享的那套（与目标名单同款），附加「已绑定 X」小字。 */
   function fillRow(row, item) {
     const bound = boundOf(item);
-    const mates = (uidPkgs.get(String(item.uid)) || []).length;
-    /* 按 uid 绑定是 Android keystore 的粒度：同一 uid 下的包（系统里很常见，
-       比如 core 系共享 1000、电话系共享 1001）会一起换箱子。这里明说，别让人以为点错。 */
-    const byUid = !bindOf.get(item.pkg) && !!uidBound.get(String(item.uid));
-    const note = bound
-      ? '已绑定 ' + bound + (byUid && mates > 1 ? ' · 按 uid 生效，同组共 ' + mates + ' 个应用' : '')
-      : '';
-    fillAppRow(row, item.pkg, note);
+    fillAppRow(row, item.pkg, bound ? '已绑定 ' + bound : '');
   }
 
   function paint() {
-    uidPkgs.clear();
-    for (const it of rowsFor(state.view)) {
-      const k = String(it.uid);
-      if (!uidPkgs.has(k)) uidPkgs.set(k, []);
-      uidPkgs.get(k).push(it.pkg);
-    }
     if (!names.length) {
       listHost.textContent = '';
       listHost.appendChild(empty('池里还没有 keybox'));
@@ -246,8 +229,8 @@ export async function render(ctx) {
       .filter((it) => !q || it.pkg.toLowerCase().includes(q)
         || String((state.meta.get(it.pkg) || {}).label || '').toLowerCase().includes(q))
       .sort((a, b) => {
-        const ba = bindOf.has(String(a.uid)) ? 0 : 1;
-        const bb = bindOf.has(String(b.uid)) ? 0 : 1;
+        const ba = boundOf(a) ? 0 : 1;
+        const bb = boundOf(b) ? 0 : 1;
         return ba - bb || a.pkg.localeCompare(b.pkg);
       });
     if (!list.length) {
