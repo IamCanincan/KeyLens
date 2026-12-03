@@ -174,6 +174,15 @@ class Node {
     while (p.parentNode) p = p.parentNode;
     return p === doc.documentElement || p === doc.body;
   }
+  /* 真实 DOM 有 closest：页面里用它找滚动容器，影子 DOM 也得有，否则渲染直接抛。 */
+  closest(sel) {
+    let n = this;
+    while (n && n.nodeType === 1) {
+      if (n.matches && n.matches(sel)) return n;
+      n = n.parentNode;
+    }
+    return null;
+  }
 }
 
 class TextNode extends Node {  constructor(text) {

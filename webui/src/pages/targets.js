@@ -283,6 +283,8 @@ export async function render(ctx) {
   /* 首屏只铺 12 行，滚到底（或点「再看」）再加 10 行：133 个应用一次全铺出来
      DOM 太重，滑动手感也钝。切页签、换搜索词时回到 12。 */
   let shown = 12;
+  /* 滚动监听挂在常驻的 .kl-screen 上，重画列表时要摘掉上一份，否则切页签会越挂越多。 */
+  let detachScroll = null;
 
   function currentPackages() {
     if (view.tab === 'deny') return [...denied];
@@ -312,6 +314,7 @@ export async function render(ctx) {
   }
 
   function renderList() {
+    if (detachScroll) { detachScroll(); detachScroll = null; }
     listHost.textContent = '';
     metaRows = new Map();
     const q = view.q.trim().toLowerCase();
@@ -356,14 +359,21 @@ export async function render(ctx) {
     listHost.appendChild(cardBox);
 
     /* 还有更多：滚到接近底部自动再放 10 个；点按钮也一样。
-       只往后追加行，不重画整张列表 —— 重画会让滚动位置跳一下，滑动手感发顿。 */
+       只往后追加行，不重画整张列表 —— 重画会让滚动位置跳一下，滑动手感发顿。
+       追加一律等手指停下再做（滑行中插行会被 WebView 当成一次重排，正好落在两帧
+       之间就是「一顿」）；rootMargin 拉大，滚到一半就先排队，停手即出。 */
     if (shown < total) {
+      let settle = 0;
+      let pending = false;
       const next = () => {
+        clearTimeout(settle);
+        pending = false;
         const from = shown;
         shown = Math.min(total, shown + 10);
         if (shown === from) return;
         paintRange(cardBox, list, from, shown);
         if (shown >= total) {
+          if (detachScroll) { detachScroll(); detachScroll = null; }
           more.remove();
           return;
         }
@@ -374,10 +384,23 @@ export async function render(ctx) {
       });
       more.classList.add('kl-more');
       listHost.appendChild(more);
+      /* 滚到接近底部先记一笔，等手停下来 160ms 再补行：滑行途中插行会被
+         WebView 当成一次重排，正好落在两帧之间就是「一顿」。 */
+      const queue = () => {
+        pending = true;
+        clearTimeout(settle);
+        settle = setTimeout(next, 160);
+      };
+      const screen = listHost.closest('.kl-screen');
+      if (screen) {
+        const onScroll = () => { if (pending) queue(); };
+        screen.addEventListener('scroll', onScroll, { passive: true });
+        detachScroll = () => screen.removeEventListener('scroll', onScroll);
+      }
       if (typeof IntersectionObserver === 'function') {
         const io = new IntersectionObserver((entries) => {
-          if (entries.some((e) => e.isIntersecting)) next();
-        }, { rootMargin: '360px' });
+          if (entries.some((e) => e.isIntersecting) && !pending) queue();
+        }, { rootMargin: '800px' });
         io.observe(more);
       }
     }
