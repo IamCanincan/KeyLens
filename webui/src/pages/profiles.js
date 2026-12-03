@@ -8,17 +8,7 @@ import { load, write, b64 } from '../api.js';
 import {
   el, btn, iconBtn, toast, field, empty, sheet, closeDialog, pageHead,
 } from '../ui.js';
-
-const META_LIMIT = 400;
-
-async function ensureMeta(pkgs) {
-  const want = [...new Set(pkgs)].slice(0, META_LIMIT);
-  if (!want.length) return new Map();
-  const r = await load('app-meta', { pkgs: want.join(',') }, { noCache: true });
-  const out = new Map();
-  for (const a of (r.data && r.data.apps) || []) out.set(a.pkg, a);
-  return out;
-}
+import { loadMeta as loadAppMeta, metaCache, fillRow as fillAppRow, pkgShell } from '../appmeta.js';
 
 /* `profile` 返回的字段表 → 便于展示的对象。 */
 function fieldMap(fields) {
@@ -182,16 +172,8 @@ function picker(ctx, meta, taken) {
       return;
     }
     for (const it of hits) {
-      const info = meta.info.get(it.pkg) || {};
-      const label = info.label && info.label !== it.pkg ? info.label : '';
-      const item = el('button', 'kl-pick-item');
-      item.type = 'button';
-      item.appendChild(el('span', 'kl-app-icon',
-        (label || it.pkg).slice(0, 1).toUpperCase()));
-      const text = el('div', 'kl-pick-text');
-      text.appendChild(el('span', 'kl-pick-name', label || it.pkg));
-      text.appendChild(el('span', 'kl-pick-sub', it.pkg));
-      item.appendChild(text);
+      const item = pkgShell(it.pkg, '', 'button');
+      fillAppRow(item, it.pkg);
       item.addEventListener('click', () => {
         closeDialog();
         editor(ctx, it.pkg, [], meta.info);
@@ -204,21 +186,17 @@ function picker(ctx, meta, taken) {
 }
 
 export async function render(ctx) {
-  const [res, userApps, systemApps] = await Promise.all([
+  const [res, allApps] = await Promise.all([
     load('profile', {}, { noCache: true }),
-    load('apps', { mode: 'user' }, { noCache: true }),
-    load('apps', { mode: 'system' }, { noCache: true }),
+    load('apps', { mode: 'all' }, { noCache: true }),
   ]);
   if (!res.data) return el('p', 'kl-hint', '读不到覆盖列表：' + res.error);
 
   const overrides = res.data.profiles || [];
-  const rows = (r) => (r.data && r.data.rows) || [];
-  const allApps = [...rows(userApps), ...rows(systemApps)];
+  const apps = (allApps.data && allApps.data.rows) || [];
   const taken = new Set(overrides.map((o) => o.pkg));
-  const meta = {
-    info: await ensureMeta([...allApps.map((a) => a.pkg), ...overrides.map((o) => o.pkg)]),
-    apps: allApps,
-  };
+  await loadAppMeta([...apps.map((a) => a.pkg), ...overrides.map((o) => o.pkg)], { icons: true });
+  const meta = { info: metaCache, apps };
 
   const page = el('div', 'kl-page');
   page.appendChild(pageHead('', '只影响该应用看到的机型与补丁；证词仍是全局身份', [

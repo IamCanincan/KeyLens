@@ -5,6 +5,7 @@
 
 import { load, write } from '../api.js';
 import { el, btn, chip, toast, field, empty } from '../ui.js';
+import { loadMeta as loadAppMeta, metaCache, fillRow as fillAppRow } from '../appmeta.js';
 
 const VIEWS = [
   { id: 'user', label: '第三方' },
@@ -12,28 +13,6 @@ const VIEWS = [
 ];
 
 const META_LIMIT = 400;
-
-/* 显示名与图标一次问全量（app_process 启动一次约 1 秒，分批反而更慢）。 */
-async function ensureMeta(pkgs, iconPkgs, onPartial) {
-  const want = [...new Set(pkgs)].slice(0, META_LIMIT);
-  if (!want.length) return new Map();
-  const out = new Map();
-  const absorb = (r) => {
-    for (const a of (r.data && r.data.apps) || []) out.set(a.pkg, Object.assign(out.get(a.pkg) || {}, a));
-    if (onPartial) onPartial(out);
-  };
-  /* ???????icons=0???????????????? 7.5s / 1.6MB? */
-  absorb(await load('app-meta', { pkgs: want.join(','), icons: '0' }));
-  const icons = [...new Set(iconPkgs || [])].slice(0, META_LIMIT);
-  if (icons.length) {
-    try {
-      absorb(await load('app-meta', { pkgs: icons.join(',') }));
-    } catch (_) {
-      /* ?????????????????? */
-    }
-  }
-  return out;
-}
 
 export async function render(ctx) {
   const [pool, binds, allApps] = await Promise.all([
@@ -183,45 +162,10 @@ export async function render(ctx) {
 
   /* 显示名与图标后到：原地换掉行里的文字与头像，不整表重画（重画会丢滚动位置、
      也多一次 300 行的重排）。 */
+  /* 名字/包名/图标走共享的那套（与目标名单同款），附加「已绑定 X」小字。 */
   function fillRow(row, item) {
-    const meta = state.meta.get(item.pkg);
-    if (!meta) return;
     const bound = bindOf.get(String(item.uid));
-    const label = meta.label || item.pkg;
-
-    const avatar = row.querySelector('.kl-app-icon');
-    if (avatar && !avatar.querySelector('img')) {
-      avatar.textContent = '';
-      avatar.classList.toggle('kl-app-icon-img', !!meta.icon);
-      if (meta.icon) {
-        const img = el('img', 'kl-app-pic');
-        img.alt = '';
-        img.decoding = 'async';
-        img.loading = 'lazy';
-        img.width = 38;
-        img.height = 38;
-        img.src = 'data:image/webp;base64,' + meta.icon;
-        avatar.appendChild(img);
-      } else {
-        avatar.textContent = label.slice(0, 1).toUpperCase();
-      }
-    }
-
-    const name = row.querySelector('.kl-pkg-name');
-    if (name && name.textContent !== label) name.textContent = label;
-    const names = row.querySelector('.kl-pkg-names');
-    if (!names) return;
-    const parts = [];
-    if (label !== item.pkg) parts.push(item.pkg);
-    if (bound) parts.push('已绑定 ' + bound);
-    const want = parts.join(' · ');
-    const id = names.querySelector('.kl-pkg-id');
-    if (want && (!id || id.textContent !== want)) {
-      if (id) id.textContent = want;
-      else names.appendChild(el('span', 'kl-pkg-id', want));
-    } else if (!want && id) {
-      id.remove();
-    }
+    fillAppRow(row, item.pkg, bound ? '已绑定 ' + bound : '');
   }
 
   function paint() {
@@ -252,20 +196,18 @@ export async function render(ctx) {
 
   paint();
 
-  /* 显示名与图标后到：只把到手的这几行原地补上，不整表重画。 */
   const refill = (meta) => {
-    if (!meta || !meta.size) return;
-    state.meta = meta;
+    state.meta = meta || metaCache;
     for (const row of listBox.querySelectorAll('.kl-pkg')) {
       const pkg = row.dataset.pkg;
-      const item = (rowsFor(state.view).find((r) => r.pkg === pkg)) || { pkg, uid: '' };
+      const item = rowsFor(state.view).find((r) => r.pkg === pkg) || { pkg, uid: '' };
       fillRow(row, item);
     }
   };
-  /* ??????????????????????????? */
-  const here = rowsFor('user').map((r) => r.pkg);
-  ensureMeta(here, here, refill).catch(() => {});
-  setTimeout(() => ensureMeta(rowsFor('system').map((r) => r.pkg), [], refill).catch(() => {}), 800);
+  loadAppMeta(rowsFor('user').map((r) => r.pkg), { icons: true, onMeta: refill }).catch(() => {});
+  setTimeout(() => {
+    loadAppMeta(rowsFor('system').map((r) => r.pkg), { icons: false, onMeta: refill }).catch(() => {});
+  }, 300);
 
   return page;
 }
