@@ -24,11 +24,11 @@ async function ensureMeta(pkgs) {
 }
 
 export async function render(ctx) {
-  const [pool, binds, userApps, systemApps] = await Promise.all([
+  const [pool, binds, allApps] = await Promise.all([
     load('keybox-pool', {}, { noCache: true }),
     load('keybox-bind-list', {}, { noCache: true }),
-    load('apps', { mode: 'user' }, { noCache: true }),
-    load('apps', { mode: 'system' }, { noCache: true }),
+    /* 一次拿全量：apps mode=all 只读 packages.list，两档在本地分，省掉一次 app_process。 */
+    load('apps', { mode: 'all' }),
   ]);
   if (!pool.data) return el('p', 'kl-hint', '读不到 keybox 池：' + pool.error);
 
@@ -37,6 +37,10 @@ export async function render(ctx) {
   const bindOf = new Map();
   for (const b of (binds.data && binds.data.binds) || []) bindOf.set(String(b.uid), b.name);
 
+  const allRows = (allApps.data && allApps.data.rows) || [];
+  const thirdRows = allRows.filter((r) => !r.system);
+  const systemRows = allRows.filter((r) => r.system);
+
   const state = {
     view: 'user',
     q: '',
@@ -44,12 +48,7 @@ export async function render(ctx) {
     meta: new Map(),
   };
 
-  const rowsFor = (mode) => {
-    const data = mode === 'system' ? systemApps : userApps;
-    const list = (data.data && data.data.rows) || [];
-    if (list.length) return list;
-    return ((data.data && data.data.packages) || []).map((pkg) => ({ pkg, uid: 0 }));
-  };
+  const rowsFor = (mode) => (mode === 'system' ? systemRows : thirdRows);
 
   const page = el('div', 'kl-page');
   page.appendChild(el('p', 'kl-page-sub',
@@ -111,30 +110,26 @@ export async function render(ctx) {
   const listBox = el('div', 'kl-pkg-list');
   page.appendChild(listBox);
 
+  /* 行结构与目标名单完全一致：图标 + 名字/包名双行（.kl-pkg-main 撑开）+ 右侧动作。
+     动作落在最右是因为中间那段 flex:1 —— 少了这层，按钮会贴着文字停在中途。 */
   function rowFor(item) {
     const bound = bindOf.get(String(item.uid));
-    const meta = state.meta.get(item.pkg) || {};
-    const label = meta.label && meta.label !== item.pkg ? meta.label : '';
-    const row = el('div', 'kl-pkg' + (bound ? ' kl-pkg-bound' : ''));
+    const row = el('div', 'kl-pkg' + (bound ? ' kl-pkg-on' : ''));
+    row.dataset.pkg = item.pkg;
+
+    const main = el('div', 'kl-pkg-main');
+    const head = el('div', 'kl-pkg-head');
 
     const iconBox = el('span', 'kl-app-icon');
-    if (meta.icon) {
-      const img = el('img', 'kl-app-pic');
-      img.src = 'data:image/webp;base64,' + meta.icon;
-      img.alt = '';
-      iconBox.appendChild(img);
-    } else {
-      iconBox.textContent = (label || item.pkg).slice(0, 1).toUpperCase();
-    }
-    row.appendChild(iconBox);
-
+    iconBox.textContent = item.pkg.slice(0, 1).toUpperCase();
     const names = el('div', 'kl-pkg-names');
-    names.appendChild(el('span', 'kl-pkg-name', label || item.pkg));
-    const bits = [];
-    if (label) bits.push(item.pkg);
-    if (bound) bits.push('已绑定 ' + bound);
-    if (bits.length) names.appendChild(el('span', 'kl-pkg-id', bits.join(' · ')));
-    row.appendChild(names);
+    names.appendChild(el('span', 'kl-pkg-name', item.pkg));
+    if (bound) names.appendChild(el('span', 'kl-pkg-id', '已绑定 ' + bound));
+
+    head.appendChild(iconBox);
+    head.appendChild(names);
+    main.appendChild(head);
+    row.appendChild(main);
 
     const acts = el('div', 'kl-pkg-actions');
     if (bound) {
@@ -174,6 +169,49 @@ export async function render(ctx) {
     return row;
   }
 
+  /* 显示名与图标后到：原地换掉行里的文字与头像，不整表重画（重画会丢滚动位置、
+     也多一次 300 行的重排）。 */
+  function fillRow(row, item) {
+    const meta = state.meta.get(item.pkg);
+    if (!meta) return;
+    const bound = bindOf.get(String(item.uid));
+    const label = meta.label || item.pkg;
+
+    const avatar = row.querySelector('.kl-app-icon');
+    if (avatar && !avatar.querySelector('img')) {
+      avatar.textContent = '';
+      avatar.classList.toggle('kl-app-icon-img', !!meta.icon);
+      if (meta.icon) {
+        const img = el('img', 'kl-app-pic');
+        img.alt = '';
+        img.decoding = 'async';
+        img.loading = 'lazy';
+        img.width = 38;
+        img.height = 38;
+        img.src = 'data:image/webp;base64,' + meta.icon;
+        avatar.appendChild(img);
+      } else {
+        avatar.textContent = label.slice(0, 1).toUpperCase();
+      }
+    }
+
+    const name = row.querySelector('.kl-pkg-name');
+    if (name && name.textContent !== label) name.textContent = label;
+    const names = row.querySelector('.kl-pkg-names');
+    if (!names) return;
+    const parts = [];
+    if (label !== item.pkg) parts.push(item.pkg);
+    if (bound) parts.push('已绑定 ' + bound);
+    const want = parts.join(' · ');
+    const id = names.querySelector('.kl-pkg-id');
+    if (want && (!id || id.textContent !== want)) {
+      if (id) id.textContent = want;
+      else names.appendChild(el('span', 'kl-pkg-id', want));
+    } else if (!want && id) {
+      id.remove();
+    }
+  }
+
   function paint() {
     if (!names.length) {
       listBox.replaceChildren(empty('池里还没有 keybox'));
@@ -193,17 +231,25 @@ export async function render(ctx) {
       return;
     }
     listBox.textContent = '';
-    for (const item of list) listBox.appendChild(rowFor(item));
+    for (const item of list) {
+      const row = rowFor(item);
+      fillRow(row, item);
+      listBox.appendChild(row);
+    }
   }
 
   paint();
 
-  /* 显示名与图标后到，回来后只重画列表。 */
+  /* 显示名与图标后到：只把到手的这几行原地补上，不整表重画。 */
   ensureMeta([...rowsFor('user'), ...rowsFor('system')].map((r) => r.pkg))
     .then((meta) => {
       if (!meta.size) return;
       state.meta = meta;
-      paint();
+      for (const row of listBox.querySelectorAll('.kl-pkg')) {
+        const pkg = row.dataset.pkg;
+        const item = (rowsFor(state.view).find((r) => r.pkg === pkg)) || { pkg, uid: '' };
+        fillRow(row, item);
+      }
     })
     .catch(() => {});
 
