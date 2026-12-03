@@ -8,7 +8,7 @@
  * 页面只跟这里打交道，不拼 shell、不解析 TSV。
  */
 
-import { demoJson } from './demo.js';
+import { demoJson, DEMO_IDENTITIES } from './demo.js';
 
 const MODDIR = (() => {
   try {
@@ -327,6 +327,8 @@ let identitiesPromise = null;
 
 export function identities() {
   if (identitiesPromise) return identitiesPromise;
+  /* 演示模式没有 webroot 目录可 fetch，直接用内置的三份。 */
+  if (demoMode()) return Promise.resolve(DEMO_IDENTITIES);
   identitiesPromise = (async () => {
     /* 随包目录在 webroot/identities.json；不同管理器给的页面 URL 不一样，
      * 相对路径可能是 /、/webroot/ 或本地文件目录，所以按顺序都试一遍。 */

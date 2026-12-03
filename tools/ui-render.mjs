@@ -24,6 +24,18 @@ const WRITE_FIXTURES = path.join(path.dirname(FIXTURES), 'corejson-writes');
 install(globalThis);
 globalThis.__KL_NO_AUTOBOOT__ = true;
 
+/* KL_FETCH_STUB：身份目录是随包 webroot/identities.json，Node 里没有相对 fetch，
+ * 直接把仓库根那份 identities.json 当目录喂给 api.identities()。 */
+const identityDoc = (() => {
+  const f = path.join(process.cwd(), 'identities.json');
+  try { return fs.readFileSync(f, 'utf8'); } catch (e) { return '[]'; }
+})();
+globalThis.fetch = async (url) => {
+  const u = String(url);
+  if (!u.includes('identities.json')) throw new Error('offline');
+  return { ok: true, json: async () => JSON.parse(identityDoc) };
+};
+
 const api = await import('../webui/src/api.js');
 const demo = await import('../webui/src/demo.js');
 
@@ -150,7 +162,7 @@ await tick(10);
 const CASES = [
   ['home', ['运行中', '模块已加载']],
   ['targets', ['第三方', '系统', '自动同步']],
-  ['identity', ['指纹', '安全补丁', '保存并生效']],
+  ['identity', ['当前身份', '换一份身份', '由上面的值推导']],
   ['evidence', ['keybox', '启用', '导入 keybox']],
   ['features', ['目标名单', 'keybox 与出证', '设备身份']],
   ['logs', ['boot late']],
@@ -257,25 +269,29 @@ await tick(60);
   }
 }
 
-/* 身份页：只剩指纹与安全补丁两项，保存的载荷里不能出现推导键或伪装开关。 */
+/* 身份页：只认随包目录，点一份直接生效，不再有手改指纹的输入框。 */
 await app.show('identity');
 await tick(20);
 {
+  const doc = globalThis.document;
+  const view = doc.getElementById('kl-view');
   check('identity · 显示当前补丁', viewText().includes('补丁 2026-11-05'));
   check('identity · 显示推导的机型', viewText().includes('Pixel 10') && viewText().includes('由上面的值推导'));
-  const saveBtn = globalThis.document.getElementById('kl-view').querySelectorAll('button').find((b) => b.textContent.trim() === '保存并生效');
-  check('identity · 有保存按钮', !!saveBtn);
-  if (saveBtn) {
-    const before = EXEC_LOG.length;
-    saveBtn.click();
-    const ok = await until(() => bodyText().includes('身份已保存'), 2000);
-    const line = EXEC_LOG.slice(before).find((l) => l.startsWith('identity-save')) || '';
-    const b64 = (line.match(/data=(\S+)/) || [])[1] || '';
-    const text = b64 ? Buffer.from(b64, 'base64').toString('utf8') : '';
-    const keys = text.split('\n').filter(Boolean).map((l) => l.split('=')[0]).sort();
-    check('identity · 保存只写 FINGERPRINT 与 SECURITY_PATCH',
-      ok && keys.length === 2 && keys[0] === 'FINGERPRINT' && keys[1] === 'SECURITY_PATCH', keys.join(','));
-    check('identity · 载荷没有伪装开关', !/spoof|PROP_OVERRIDES|OS_PATCH/.test(text));
+  check('identity · 没有手改指纹的输入框', !view.querySelector('textarea, .kl-input'));
+  const swap = view.querySelector('.kl-identity-act');
+  check('identity · 有「换一份身份」入口', !!swap && /换一份身份/.test(swap.textContent || ''));
+  if (swap) {
+    swap.click();
+    await tick(40);
+    const items = [...doc.querySelectorAll('.kl-pick-item')];
+    check('identity · 目录列出预设', items.length >= 2, String(items.length));
+    check('identity · 当前生效那份打勾', items.some((b) => b.classList.contains('kl-pick-on')));
+    const other = items.find((b) => !b.classList.contains('kl-pick-on'));
+    if (other) {
+      other.click();
+      const ok = await until(() => bodyText().includes('已切到'), 2000);
+      check('identity · 选一份即时生效', ok, bodyText().slice(0, 30));
+    }
   }
 }
 

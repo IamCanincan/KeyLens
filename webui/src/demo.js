@@ -175,12 +175,31 @@ const CONTRACT = {
   ].map((name) => ({ name, group: 'meta', summary: name, page: '', args: [], writes: [] })),
 };
 
+export const DEMO_IDENTITIES = [
+  {
+    id: 'frankel', label: 'Pixel 10 · CANARY',
+    FINGERPRINT: 'google/frankel_beta/frankel:CANARY/ZP11.261016.008/16754936:user/release-keys',
+    MODEL: 'Pixel 10', MANUFACTURER: 'Google', SECURITY_PATCH: '2026-11-05', OS_VERSION: '170000',
+  },
+  {
+    id: 'rango', label: 'Pixel 10 Pro Fold · CANARY',
+    FINGERPRINT: 'google/rango_beta/rango:CANARY/ZP11.261016.008/16754936:user/release-keys',
+    MODEL: 'Pixel 10 Pro Fold', MANUFACTURER: 'Google', SECURITY_PATCH: '2026-11-05', OS_VERSION: '170000',
+  },
+  {
+    id: 'grizzly', label: 'Pixel 11 Pro · CANARY',
+    FINGERPRINT: 'google/grizzly_beta/grizzly:CANARY/ZP11.261016.008/16754936:user/release-keys',
+    MODEL: 'Pixel 11 Pro', MANUFACTURER: 'Google', SECURITY_PATCH: '2026-11-05', OS_VERSION: '170000',
+  },
+];
+
 const WRITES = {
   'autosync': { autosync: 'on' },
   'restore-apps': { restored: 1 },
   'remove-apps': { removed: 1 },
   'deny-apps': { count: 1, deny: ['com.tencent.tmgp.pubgmhd'] },
   'profile': { pkg: 'com.tencent.mm', saved: true, fields: 2 },
+  'identity-save': { saved: true },
 };
 
 const MAP = {
