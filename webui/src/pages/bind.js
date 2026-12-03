@@ -219,21 +219,18 @@ export async function render(ctx) {
     bulkBar.textContent = '';
     const toBind = list.filter((it) => !bindOf.has(String(it.uid)));
     const toUnbind = list.filter((it) => bindOf.has(String(it.uid)));
-    if (toBind.length) {
-      bulkBar.appendChild(btn('全选 ' + toBind.length, {
-        variant: 'tonal', onClick: () => bulkAll(toBind, 'bind', '已绑定 ' + toBind.length + ' 个'),
-      }));
-    }
-    if (toUnbind.length) {
-      bulkBar.appendChild(btn('全不选 ' + toUnbind.length, {
-        variant: 'tonal', onClick: () => bulkAll(toUnbind, 'unbind', '已解除 ' + toUnbind.length + ' 个'),
-      }));
-    }
-    if (toBind.length && toUnbind.length) {
-      bulkBar.appendChild(btn('反选 ' + (toBind.length + toUnbind.length), {
-        variant: 'tonal',
-        onClick: () => bulkAll([...toBind, ...toUnbind], 'flip', '已反选'),
-      }));
+    /* 三个动作一直在，没活可做时置灰——否则一片全是未绑定时只剩「全选」，
+       看起来像少了两个按钮。 */
+    const spec = [
+      ['全选 ' + toBind.length, toBind.length, () => bulkAll(toBind, 'bind', '已绑定 ' + toBind.length + ' 个')],
+      ['全不选 ' + toUnbind.length, toUnbind.length, () => bulkAll(toUnbind, 'unbind', '已解除 ' + toUnbind.length + ' 个')],
+      ['反选 ' + (toBind.length + toUnbind.length), toBind.length + toUnbind.length,
+        () => bulkAll([...toBind, ...toUnbind], 'flip', '已反选')],
+    ];
+    for (const [label, n, run] of spec) {
+      const elBtn = btn(label, { variant: 'tonal', onClick: run });
+      if (!n) elBtn.disabled = true;
+      bulkBar.appendChild(elBtn);
     }
 
     listBox.textContent = '';
