@@ -1672,6 +1672,16 @@ textarea.kl-input {
   background: transparent;
 }
 
+/* 目录里当前生效的那一份：和行底色拉开一档，右侧换成对勾。 */
+.kl-pick-item.kl-pick-on {
+  background: color-mix(in srgb, var(--md-srgb-color-primary) 10%, var(--kl-content-surface));
+}
+
+.kl-pick-item.kl-pick-on .kl-pick-name {
+  color: var(--md-sys-color-primary);
+  font-weight: 600;
+}
+
 button.kl-pick-item,
 button.kl-pkg,
 button.kl-kb-row {

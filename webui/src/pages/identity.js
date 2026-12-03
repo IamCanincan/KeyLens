@@ -1,9 +1,13 @@
-/* 身份：只留指纹与安全补丁。机型、厂商、版本号、补丁级别全部由指纹推导，
-   不再让用户逐项填——填多了反而容易自相矛盾。 */
+/* 身份：只认随包目录里的预设。
+ *
+ * 指纹与安全补丁必须自洽（机型/构建号/补丁级别都从指纹推导），让用户手改很容易
+ * 拼出「补丁比构建还新」这种组合，Play 直接只给 BASIC。所以编辑面只剩一件事：
+ * 从 identities.json 里挑一份，其余字段由 core 推导。
+ */
 
 import { load, write, identities, b64 } from '../api.js';
 import {
-  el, card, chip, btn, iconBtn, toast, field, row, section, pageHead, empty, icon, sheet, closeDialog,
+  el, card, chip, btn, iconBtn, toast, row, section, pageHead, empty, icon, sheet, closeDialog,
   menuRow, panelGroup,
 } from '../ui.js';
 import { render as profilesPage } from './profiles.js';
@@ -29,9 +33,8 @@ function dirty() {
 }
 
 async function save(ctx) {
-  const fp = draft.fingerprint.trim();
-  if (fp.split('/').length < 3) {
-    toast('指纹格式不对，至少要 brand/product/device:…', 'bad');
+  if (!draft.fingerprint) {
+    toast('先选一份身份', 'bad');
     return;
   }
   const r = await write('identity-save', { data: b64(payload()) });
@@ -60,13 +63,17 @@ function picker(ctx) {
       item.type = 'button';
       const l = el('div', 'kl-pick-text');
       l.appendChild(el('span', 'kl-pick-name', e.label || e.id || '未命名'));
-      l.appendChild(el('span', 'kl-pick-sub', e.FINGERPRINT || ''));
+      const sub = [e.MODEL, e.SECURITY_PATCH ? '补丁 ' + e.SECURITY_PATCH : ''].filter(Boolean).join(' · ');
+      l.appendChild(el('span', 'kl-pick-sub', sub || e.FINGERPRINT || ''));
       item.appendChild(l);
-      item.appendChild(icon('chevron'));
+      const on = e.FINGERPRINT && e.FINGERPRINT === draft.fingerprint;
+      if (on) item.classList.add('kl-pick-on');
+      item.appendChild(icon(on ? 'check' : 'chevron'));
       item.addEventListener('click', () => {
         closeDialog();
         if (e.FINGERPRINT) draft.fingerprint = e.FINGERPRINT;
         if (e.SECURITY_PATCH) draft.patch = e.SECURITY_PATCH;
+        draft.label = e.MODEL || e.label || draft.label;
         ctx.refresh();
       });
       list.appendChild(item);
@@ -115,43 +122,33 @@ export async function render(ctx) {
   cur.appendChild(meta);
   page.appendChild(section('当前身份', cur));
 
-  /* 编辑：两项。指纹可改，补丁跟着指纹走。 */
+  /* 换一份：只给预设，不给手改。 */
   const edit = card('kl-card-pad');
-  const dirtyChip = chip('有未保存的改动', 'warn');
+  edit.appendChild(row('选中机型', draft.label || '—'));
+  edit.appendChild(row('安全补丁', chip(draft.patch || '—')));
+  edit.appendChild(el('p', 'kl-hint kl-hint-tight',
+    '只能从随包目录里挑：顺手改指纹很容易拼出与补丁不自洽的组合，Play 会只给 BASIC。要换就整条换。'));
+
+  const acts = el('div', 'kl-actions');
+  acts.appendChild(btn('从目录选择', {
+    variant: 'tonal',
+    onClick: () => sheet({ title: '选择身份', content: picker(ctx) }),
+  }));
   const saveBtn = btn('保存并生效', { variant: 'filled', onClick: () => save(ctx) });
+  const dirtyChip = chip('有未保存的改动', 'warn');
+  acts.appendChild(dirtyChip);
+  acts.appendChild(saveBtn);
+  edit.appendChild(acts);
+
   const syncDirty = () => {
     const on = dirty();
     saveBtn.disabled = !on;
     dirtyChip.style.display = on ? '' : 'none';
   };
-  edit.appendChild(field({
-    label: '指纹',
-    value: draft.fingerprint,
-    mono: true,
-    multiline: true,
-    rows: 3,
-    spellcheck: false,
-    hint: 'brand/product/device:版本/构建号:类型/标签；厂商、机型、构建号都从这一行推导',
-    onInput: (e) => {
-      draft.fingerprint = e.target.value.trim();
-      syncDirty();
-    },
-  }));
-  edit.appendChild(row('安全补丁', chip(draft.patch || '—')));
-  edit.appendChild(el('p', 'kl-hint kl-hint-tight',
-    '跟着指纹走，不能单独改：补丁与构建不一致时 Play 只给 BASIC。要换补丁就用「从目录选择」整条换。'));
-  const acts = el('div', 'kl-actions');
-  acts.appendChild(btn('从目录选择', {
-    variant: 'text',
-    onClick: () => sheet({ title: '选择身份', content: picker(ctx) }),
-  }));
-  acts.appendChild(dirtyChip);
-  acts.appendChild(saveBtn);
-  edit.appendChild(acts);
   syncDirty();
-  page.appendChild(section('修改', edit));
+  page.appendChild(section('换一份身份', edit));
 
-  /* 推导结果，让人看清两项会变成什么。 */
+  /* 推导结果，让人看清这份预设会变成什么。 */
   const derived = card('kl-card-pad');
   derived.appendChild(row('厂商', d.manufacturer || '—'));
   derived.appendChild(row('机型', d.model || '—'));
