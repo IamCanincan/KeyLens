@@ -26,6 +26,8 @@ export async function render(ctx) {
   const entries = pool.data.entries || [];
   const names = entries.map((e) => e.name).filter(Boolean);
   const bindOf = new Map();
+  /* uid 是绑定粒度：同一 uid 的多个包共用一份 keybox。 */
+  const uidPkgs = new Map();
   for (const b of (binds.data && binds.data.binds) || []) bindOf.set(String(b.uid), b.name);
 
   const allRows = (allApps.data && allApps.data.rows) || [];
@@ -98,6 +100,10 @@ export async function render(ctx) {
   });
   /* 搜索框和「目标名单」一样裹一层 .kl-search：那一层的下间距才是两页对齐的关键。 */
   page.appendChild(el('div', 'kl-search', search));
+
+  /* 一句话说清粒度，省得「我只点了一个」变成本轮这种困惑。 */
+  page.appendChild(el('div', 'kl-hint',
+    '绑定按 uid 生效：同一 uid 下的几个应用会一起换箱子（系统应用常见，第三方一般一个包一个 uid）。'));
 
   /* 批量条：和「目标名单」同一套语义——全选/全不选/反选都直接落到绑定表上，
      只作用于「当前页签 + 当前搜索词」看得到的这批应用。 */
@@ -202,10 +208,22 @@ export async function render(ctx) {
   /* 名字/包名/图标走共享的那套（与目标名单同款），附加「已绑定 X」小字。 */
   function fillRow(row, item) {
     const bound = bindOf.get(String(item.uid));
-    fillAppRow(row, item.pkg, bound ? '已绑定 ' + bound : '');
+    const mates = (uidPkgs.get(String(item.uid)) || []).length;
+    /* 按 uid 绑定是 Android keystore 的粒度：同一 uid 下的包（系统里很常见，
+       比如 core 系共享 1000、电话系共享 1001）会一起换箱子。这里明说，别让人以为点错。 */
+    const note = bound
+      ? '已绑定 ' + bound + (mates > 1 ? ' · 同 uid 共 ' + mates + ' 个应用一起生效' : '')
+      : mates > 1 ? '与另外 ' + (mates - 1) + ' 个应用共享 uid ' + item.uid : '';
+    fillAppRow(row, item.pkg, note);
   }
 
   function paint() {
+    uidPkgs.clear();
+    for (const it of rowsFor(state.view)) {
+      const k = String(it.uid);
+      if (!uidPkgs.has(k)) uidPkgs.set(k, []);
+      uidPkgs.get(k).push(it.pkg);
+    }
     if (!names.length) {
       listHost.textContent = '';
       listHost.appendChild(empty('池里还没有 keybox'));
