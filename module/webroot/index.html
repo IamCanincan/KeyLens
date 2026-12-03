@@ -2095,6 +2095,17 @@ button.kl-kb-row {
   background: var(--md-sys-color-primary-container);
 }
 
+/* 主题三档是一组，外侧两端收成半圆，中间两块保持小圆角。 */
+.kl-theme-panel .kl-seg:first-child {
+  border-start-start-radius: var(--md-sys-shape-full);
+  border-end-start-radius: var(--md-sys-shape-full);
+}
+
+.kl-theme-panel .kl-seg:last-child {
+  border-start-end-radius: var(--md-sys-shape-full);
+  border-end-end-radius: var(--md-sys-shape-full);
+}
+
 .kl-tab-count {
   font-size: 11px;
   padding: 1px 7px;
