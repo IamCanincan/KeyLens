@@ -8,6 +8,7 @@
 
 import { el } from './ui.js';
 import { load } from './api.js';
+import { nativeInfo } from './native.js';
 
 const STORE_KEY = 'kl.appmeta.v2';
 const TTL = 6 * 3600 * 1000;
@@ -51,6 +52,14 @@ export async function loadMeta(pkgs, opts) {
   };
   const hit = readCache(sig);
   if (hit) absorb(hit);
+  /* 管理器内存里的包信息（显示名 / uid）先贴一遍：不用等 app_process 起来，
+     一行代码的代价换来「进页面就有名字」。图标仍然只能走 app-meta。 */
+  const nat = nativeInfo(want);
+  if (nat.size) {
+    const rows = [];
+    for (const [pkg, info] of nat) rows.push({ pkg, label: info.label });
+    absorb(rows);
+  }
   const need = want.filter((p) => {
     const m = metaCache.get(p);
     return !m || (icons && !m.icon);

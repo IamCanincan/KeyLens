@@ -4,6 +4,7 @@
  */
 
 import { load, write } from '../api.js';
+import { nativeInfo } from '../native.js';
 import { el, field, btn, icon, iconBtn, toast, empty, errorBox, debounce, pageHead, switchRow } from '../ui.js';
 
 const FILTERS = [
@@ -278,8 +279,12 @@ export async function render(ctx) {
   const systemSet = new Set(allRows.filter((r) => r.system).map((r) => r.pkg));
   const thirdList = allRows.filter((r) => !r.system).map((r) => r.pkg);
 
-  /* 列表先按包名画出来；显示名与图标随后由 app-meta 补（见文件头）。
-     结果进 metaCache，切页签、重新渲染都不再重复要。 */
+  /* 列表先画出来。显示名能走管理器原生桥就先贴（同步、几乎零代价），
+     拿不到的包仍显示包名；图标随后由 app-meta 补（见文件头）。 */
+  const nat = nativeInfo(allRows.map((r) => r.pkg));
+  for (const [pkg, info] of nat) {
+    if (info.label) metaCache.set(pkg, Object.assign(metaCache.get(pkg) || {}, { label: info.label }));
+  }
   metaRows = new Map();
 
   const page = el('div', 'kl-page');
