@@ -13,8 +13,9 @@
 use std::path::{Path, PathBuf};
 
 use crate::backend::{BackendId, Paths};
+use crate::read_cmds::{omk_scoop, omk_scoop_rewrite, teesim_apps, teesim_apps_rewrite};
 
-/// 一个后端的最小读写面。P3 只要求名单；其余方法留给 P3.2。
+/// 一个后端的最小读写面。P3 只要求名单；keybox 与补丁留给 P3.4。
 pub trait BackendAdapter {
     fn id(&self) -> BackendId;
     /// 名单文件路径（界面展示用）。
@@ -25,13 +26,18 @@ pub trait BackendAdapter {
     fn write_targets(&self, entries: &[String]) -> std::io::Result<bool>;
 }
 
-/// 按 id 取适配器；`None` 表示这家没装（或还没实现写适配）。
+/// 按 id 取适配器。三家名单都走同一套接口；`None` 留给以后可能不支持写适配的后端。
 pub fn adapter(p: &Paths, id: BackendId) -> Option<Box<dyn BackendAdapter + '_>> {
     match id {
         BackendId::Tricky => Some(Box::new(TrickyAdapter { p })),
-        // TEESim / OMK 的保序改写（JSON 数组、TOML 数组）在 P3.2 接。
-        BackendId::Teesim | BackendId::Omk => None,
+        BackendId::Teesim => Some(Box::new(TeesimAdapter { p })),
+        BackendId::Omk => Some(Box::new(OmkAdapter { p })),
     }
+}
+
+/// 结构认识、但不该改写时统一用这个错误；文案要能直接展示给用户。
+fn unrecognized(what: &str) -> std::io::Error {
+    std::io::Error::new(std::io::ErrorKind::InvalidData, format!("{} 结构不认识，拒绝改写", what))
 }
 
 struct TrickyAdapter<'a> {
@@ -82,13 +88,102 @@ impl BackendAdapter for TrickyAdapter<'_> {
                 return Ok(false);
             }
         }
-        write_atomic(&path, &body)?;
+        write_atomic(&path, body.as_bytes())?;
+        Ok(true)
+    }
+}
+
+/// TEESim 的名单藏在 `config.json` 的 `profiles.default.apps` 里，只做保序替换，
+/// 不整份重排 JSON；结构认不出就报错，绝不落盘。
+struct TeesimAdapter<'a> {
+    p: &'a Paths,
+}
+
+impl BackendAdapter for TeesimAdapter<'_> {
+    fn id(&self) -> BackendId {
+        BackendId::Teesim
+    }
+
+    fn target_path(&self) -> PathBuf {
+        self.p.teesim_config.clone()
+    }
+
+    fn read_targets(&self) -> std::io::Result<Vec<String>> {
+        match std::fs::read(self.target_path()) {
+            Ok(buf) => teesim_apps(&buf).ok_or_else(|| unrecognized("config.json")),
+            // 配置文件不存在等于空名单（迁移残留由探测层负责）。
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+            Err(e) => Err(e),
+        }
+    }
+
+    fn write_targets(&self, entries: &[String]) -> std::io::Result<bool> {
+        let path = self.target_path();
+        let old = match std::fs::read(&path) {
+            Ok(buf) => buf,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::NotFound,
+                    format!("配置不存在：{}", path.display()),
+                ))
+            }
+            Err(e) => return Err(e),
+        };
+        let new = teesim_apps_rewrite(&old, entries).ok_or_else(|| unrecognized("config.json"))?;
+        if new == old {
+            return Ok(false);
+        }
+        write_atomic(&path, &new)?;
+        Ok(true)
+    }
+}
+
+/// OMK 的名单是 `injector.toml` 里行首的 `scoop = [...]`；同样只换数组元素，
+/// 保留注释与其它键。
+struct OmkAdapter<'a> {
+    p: &'a Paths,
+}
+
+impl BackendAdapter for OmkAdapter<'_> {
+    fn id(&self) -> BackendId {
+        BackendId::Omk
+    }
+
+    fn target_path(&self) -> PathBuf {
+        self.p.omk_injector.clone()
+    }
+
+    fn read_targets(&self) -> std::io::Result<Vec<String>> {
+        match std::fs::read(self.target_path()) {
+            Ok(buf) => omk_scoop(&buf).ok_or_else(|| unrecognized("injector.toml")),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+            Err(e) => Err(e),
+        }
+    }
+
+    fn write_targets(&self, entries: &[String]) -> std::io::Result<bool> {
+        let path = self.target_path();
+        let old = match std::fs::read(&path) {
+            Ok(buf) => buf,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::NotFound,
+                    format!("配置不存在：{}", path.display()),
+                ))
+            }
+            Err(e) => return Err(e),
+        };
+        let new = omk_scoop_rewrite(&old, entries).ok_or_else(|| unrecognized("injector.toml"))?;
+        if new == old {
+            return Ok(false);
+        }
+        write_atomic(&path, &new)?;
         Ok(true)
     }
 }
 
 /// 同目录临时文件 + rename；权限沿用 0600（模块的名单文件约定）。
-fn write_atomic(path: &Path, body: &str) -> std::io::Result<()> {
+fn write_atomic(path: &Path, body: &[u8]) -> std::io::Result<()> {
     let dir = path.parent().unwrap_or_else(|| Path::new("."));
     std::fs::create_dir_all(dir)?;
     let tmp = dir.join(format!(".{}.tmp", path.file_name().and_then(|s| s.to_str()).unwrap_or("targets")));
@@ -166,6 +261,93 @@ mod tests {
         a.write_targets(&["com.a".into()]).unwrap();
         assert!(a.write_targets(&[]).unwrap());
         assert_eq!(fs::read_to_string(a.target_path()).unwrap(), "");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    fn v(xs: &[&str]) -> Vec<String> {
+        xs.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn teesim_roundtrip_preserves_other_keys() {
+        let root = tmp("teesim-roundtrip");
+        let p = paths(&root);
+        fs::create_dir_all(p.teesim_config.parent().unwrap()).unwrap();
+        let src = r#"{"version":1,"profiles":{"default":{"apps":["com.a","com.b@10"],"enabled":true}},"x":2}"#;
+        fs::write(&p.teesim_config, src).unwrap();
+
+        let a = adapter(&p, BackendId::Teesim).unwrap();
+        assert_eq!(a.read_targets().unwrap(), ["com.a", "com.b@10"]);
+        assert!(a.write_targets(&v(&["com.b@10", "com.c"])).unwrap());
+        assert_eq!(a.read_targets().unwrap(), ["com.b@10", "com.c"]);
+
+        let text = fs::read_to_string(&p.teesim_config).unwrap();
+        assert!(text.contains("\"version\":1"), "{}", text);
+        assert!(text.contains("\"enabled\":true"), "{}", text);
+        assert!(text.contains("\"x\":2"), "{}", text);
+
+        // 同样的内容再写一次不落盘。
+        assert!(!a.write_targets(&v(&["com.b@10", "com.c"])).unwrap());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn omk_roundtrip_keeps_comments_and_other_keys() {
+        let root = tmp("omk-roundtrip");
+        let p = paths(&root);
+        fs::create_dir_all(p.omk_injector.parent().unwrap()).unwrap();
+        let src = "# 头部注释\nblock_android_package = true\n\nscoop = [\n  \"com.a\",\n]\n\n[scoop.com.keep]\ndeny = true\n";
+        fs::write(&p.omk_injector, src).unwrap();
+
+        let a = adapter(&p, BackendId::Omk).unwrap();
+        assert_eq!(a.read_targets().unwrap(), ["com.a"]);
+        assert!(a.write_targets(&v(&["com.a", "com.b"])).unwrap());
+        assert_eq!(a.read_targets().unwrap(), ["com.a", "com.b"]);
+
+        let text = fs::read_to_string(&p.omk_injector).unwrap();
+        assert!(text.contains("# 头部注释"), "{}", text);
+        assert!(text.contains("block_android_package = true"), "{}", text);
+        assert!(text.contains("[scoop.com.keep]"), "{}", text);
+
+        assert!(!a.write_targets(&v(&["com.a", "com.b"])).unwrap());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn unrecognized_config_is_rejected_without_writing() {
+        let root = tmp("unrecognized");
+        let p = paths(&root);
+        fs::create_dir_all(p.teesim_config.parent().unwrap()).unwrap();
+        fs::create_dir_all(p.omk_injector.parent().unwrap()).unwrap();
+        fs::write(&p.teesim_config, r#"{"profiles":{"default":{}}}"#).unwrap();
+        fs::write(&p.omk_injector, "scoop = \"x\"\n").unwrap();
+
+        let t = adapter(&p, BackendId::Teesim).unwrap();
+        let err = t.write_targets(&v(&["com.a"])).unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
+        assert_eq!(ts(&p.teesim_config), r#"{"profiles":{"default":{}}}"#);
+
+        let o = adapter(&p, BackendId::Omk).unwrap();
+        let err = o.write_targets(&v(&["com.a"])).unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
+        assert_eq!(ts(&p.omk_injector), "scoop = \"x\"\n");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    fn ts(p: &Path) -> String {
+        fs::read_to_string(p).unwrap()
+    }
+
+    #[test]
+    fn factory_exposes_all_three_targets() {
+        let root = tmp("factory");
+        let p = paths(&root);
+        assert_eq!(
+            adapter(&p, BackendId::Tricky).unwrap().target_path(),
+            p.tstore_dir.join("target.txt")
+        );
+        assert_eq!(adapter(&p, BackendId::Teesim).unwrap().target_path(), p.teesim_config);
+        assert_eq!(adapter(&p, BackendId::Omk).unwrap().target_path(), p.omk_injector);
         let _ = fs::remove_dir_all(&root);
     }
 }
