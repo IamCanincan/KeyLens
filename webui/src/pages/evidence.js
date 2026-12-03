@@ -5,7 +5,7 @@
 import { load, write, b64 } from '../api.js';
 import {
   el, card, section, row, chip, badge, btn, icon, iconBtn, toast, field, sheet, closeDialog,
-  fmtDays, fmtTime, fmtBytes, empty, disclosure,
+  fmtDays, fmtTime, fmtBytes, empty, disclosure, menuRow,
 } from '../ui.js';
 import { render as bindPage } from './bind.js';
 
@@ -303,18 +303,18 @@ export async function render(ctx) {
   for (const row of [...((userApps.data && userApps.data.rows) || []), ...((sysApps.data && sysApps.data.rows) || [])]) {
     if (row && row.uid) pkgOf.set(String(row.uid), row.pkg);
   }
-  const bindBox = el('div', 'kl-kb-list');
-  for (const b of (binds.data && binds.data.binds) || []) bindBox.appendChild(bindRow(b, ctx, pkgOf));
-  if (!((binds.data && binds.data.binds) || []).length) {
-    bindBox.appendChild(empty('没有按应用绑定：所有应用都用当前生效的那份'));
-  }
-  const bindActs = el('div', 'kl-actions');
-  bindActs.appendChild(btn('管理绑定…', {
+  /* 按应用绑定：折叠块里不再铺一层虚线空态 + 独立按钮堆叠，
+     改成一行入口，和页面上的 menuRow 同一个读法。 */
+  const bindList = (binds.data && binds.data.binds) || [];
+  const bindEntry = menuRow({
     icon: 'key',
-    variant: 'tonal',
+    label: '按应用 keybox',
+    desc: bindList.length
+      ? bindList.length + ' 个应用单独指定'
+      : '所有应用都用当前生效的那份',
     onClick: () => ctx.go('evidence/bind'),
-  }));
-  bindBox.appendChild(bindActs);
+  });
+  bindEntry.classList.add('kl-fold-entry');
 
   const acts = el('div', 'kl-actions kl-actions-wrap');
   acts.appendChild(btn('导入 keybox', { icon: 'download', variant: 'filled', onClick: () => sheet(Object.assign({ title: '导入 keybox' }, importSheet(ctx))) }));
@@ -330,10 +330,11 @@ export async function render(ctx) {
   }));
   page.appendChild(acts);
 
-  const moreActs = el('div', 'kl-actions kl-actions-wrap');
+  /* 两个维护动作并排、同一种次级样式（原来一个 tonal 一个 text，还换行）。 */
+  const moreActs = el('div', 'kl-actions kl-actions-end');
   moreActs.appendChild(btn('吊销检查', {
     icon: 'shield',
-    variant: 'tonal',
+    variant: 'text',
     onClick: async () => {
       const r = await load('keybox-revoke-check', {}, { noCache: true });
       if (r.error) toast('检查失败：' + r.error, 'bad');
@@ -352,7 +353,7 @@ export async function render(ctx) {
       ctx.refresh();
     },
   }));
-  page.appendChild(disclosure('高级维护', () => [section('按应用 keybox', bindBox), moreActs], { hint: '按应用绑定、吊销检查与旧链维护' }));
+  page.appendChild(disclosure('高级维护', () => [bindEntry, moreActs], { hint: '按应用绑定、吊销检查与旧链维护' }));
 
   return page;
 }

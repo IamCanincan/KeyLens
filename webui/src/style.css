@@ -2285,3 +2285,22 @@ button.kl-kb-row {
     transition-duration: 0.01ms !important;
   }
 }
+
+/* 折叠块里的一行入口：跟页面上的 menuRow 同读法，但不铺第二层底色、
+   不二次内缩（折叠块自己已经有内边距）。 */
+.kl-fold-body > .kl-fold-entry {
+  padding-left: 0;
+  padding-right: 0;
+  min-height: 64px;
+  background: transparent;
+}
+
+.kl-fold-body > .kl-fold-entry:active {
+  background: var(--md-sys-color-surface-container);
+}
+
+/* 行内动作靠右收口：不再整行从左排到右、再换一行。 */
+.kl-actions-end {
+  justify-content: flex-end;
+  flex-wrap: wrap;
+}
