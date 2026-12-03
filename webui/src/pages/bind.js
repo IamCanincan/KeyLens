@@ -98,8 +98,37 @@ export async function render(ctx) {
   });
   page.appendChild(search);
 
+  /* 批量条：和「目标名单」同一套语义——全选/全不选/反选都直接落到绑定表上，
+     只作用于「当前页签 + 当前搜索词」看得到的这批应用。 */
+  const bulkBar = el('div', 'kl-bulk');
+  page.appendChild(bulkBar);
+
   const listBox = el('div', 'kl-pkg-list');
   page.appendChild(listBox);
+
+  /* 一批绑定要逐个 uid 写（核心只有单条 keybox-bind），串行跑，跑完再重画。 */
+  async function bulkAll(jobs, mode, label) {
+    if (!jobs.length) return;
+    if (mode !== 'unbind' && !state.box) { toast('先选一份 keybox', 'bad'); return; }
+    for (const b of bulkBar.querySelectorAll('button')) b.disabled = true;
+    let ok = 0;
+    let bad = 0;
+    for (const it of jobs) {
+      const nowBound = bindOf.has(String(it.uid));
+      const bind = mode === 'bind' ? true : mode === 'unbind' ? false : !nowBound;
+      const arg = bind ? { uid: String(it.uid), name: state.box } : { uid: String(it.uid) };
+      const r = await write('keybox-bind', arg);
+      if (r.ok) {
+        ok += 1;
+        if (bind) bindOf.set(String(it.uid), state.box);
+        else bindOf.delete(String(it.uid));
+      } else {
+        bad += 1;
+      }
+    }
+    toast(label + '：成功 ' + ok + (bad ? '，失败 ' + bad : ''), bad ? 'warn' : 'ok');
+    paint();
+  }
 
   /* 行结构与目标名单完全一致：图标 + 名字/包名双行（.kl-pkg-main 撑开）+ 右侧动作。
      动作落在最右是因为中间那段 flex:1 —— 少了这层，按钮会贴着文字停在中途。 */
@@ -186,6 +215,27 @@ export async function render(ctx) {
       listBox.replaceChildren(empty(state.q ? '没有匹配的应用' : '这一档没有应用'));
       return;
     }
+    /* 批量条只统计当前看到的这批：未绑定的可以一次绑上，已绑定的可以一次解除。 */
+    bulkBar.textContent = '';
+    const toBind = list.filter((it) => !bindOf.has(String(it.uid)));
+    const toUnbind = list.filter((it) => bindOf.has(String(it.uid)));
+    if (toBind.length) {
+      bulkBar.appendChild(btn('全选 ' + toBind.length, {
+        variant: 'tonal', onClick: () => bulkAll(toBind, 'bind', '已绑定 ' + toBind.length + ' 个'),
+      }));
+    }
+    if (toUnbind.length) {
+      bulkBar.appendChild(btn('全不选 ' + toUnbind.length, {
+        variant: 'tonal', onClick: () => bulkAll(toUnbind, 'unbind', '已解除 ' + toUnbind.length + ' 个'),
+      }));
+    }
+    if (toBind.length && toUnbind.length) {
+      bulkBar.appendChild(btn('反选 ' + (toBind.length + toUnbind.length), {
+        variant: 'tonal',
+        onClick: () => bulkAll([...toBind, ...toUnbind], 'flip', '已反选'),
+      }));
+    }
+
     listBox.textContent = '';
     for (const item of list) {
       const row = rowFor(item);
@@ -204,10 +254,9 @@ export async function render(ctx) {
       fillRow(row, item);
     }
   };
-  loadAppMeta(rowsFor('user').map((r) => r.pkg), { icons: true, onMeta: refill }).catch(() => {});
-  setTimeout(() => {
-    loadAppMeta(rowsFor('system').map((r) => r.pkg), { icons: false, onMeta: refill }).catch(() => {});
-  }, 300);
+  /* 两档一起要：核心已经把 app-meta 落盘缓存（清单不变时 0.03s），
+     所以系统应用也能有真图标，不用再拿首字顶着。 */
+  loadAppMeta(allRows.map((r) => r.pkg), { icons: true, onMeta: refill }).catch(() => {});
 
   return page;
 }
