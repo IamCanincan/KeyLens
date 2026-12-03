@@ -7,7 +7,8 @@
 
 P1（多后端模型）、P2（`backends` 命令）、P3.1（Tricky 名单适配器）、P3.2（TEESim / OMK
 名单适配器）、P3.3（命令层 `backend=`）、P3.4（keybox 三家适配 + `keybox-save backend=`）、
-P4（主页三家矩阵改用 `backends` 的版本与能力位）
+P4（主页三家矩阵改用 `backends` 的版本与能力位）、P4.5（界面设计层按 Material 3
+Expressive 重做，参考 Opticon）
 已完成并推送；**下一步是 P5：golden / 文档 / 三家真机冒烟**。
 
 ## 1. 仓库与分支
@@ -28,6 +29,7 @@ P4（主页三家矩阵改用 `backends` 的版本与能力位）
   | `f8e3f21` | P3.3：命令层 `backend=<id>`（Rust + shell）+ 16 条 parity 臂；`lock::acquire` 补父目录 |
   | `14a9481` | P3.4：`BackendAdapter` 补 keybox 面（`keybox_path`/`read_keybox`/`write_keybox`）+ `keybox-save backend=` + 9 条 parity 臂 |
   | `9116af3` | P4：主页三家矩阵改吃 `backends`（版本 + 能力位 + `config-only` 档），不做后端选择器；产物重建 |
+  | `827374f` | P4.5：界面设计层按 Material 3 Expressive 重做（`app.css` 整份重写 + `screens.js` 原语 + `theme.js` 表面着色）；新增 `tools/md3e-build/shots.mjs` 截图台架 |
 
 - 远端已推送同名分支。`git log --oneline main..refactor/three-backends` 可看全部。
 
@@ -235,3 +237,68 @@ wsl -d Debian --cd '/mnt/d/Github Repositories/KeyLens/rust' -- sh -c './parity.
 - `cargo fmt --check` 在基线就不是干净的（`adapters.rs` 里也有既有的长行），不要整份
   `cargo fmt`，会把无关行一起动。
 - 构建产物在 `rust/target/`，不跟踪。
+
+## 9. 已完成：P4.5（界面设计层重做，参考 Opticon）
+
+用户要求「界面完全重构，参考 `D:\Github Repositories\Opticon` 的风格」。Opticon 是一个
+Kotlin / Jetpack Compose 的 Material 3 Expressive 应用，可抄的是**设计语言**，不是代码。
+
+### 9.1 抄了什么
+
+| Opticon（Compose） | 本项目（Web / md3e-web） |
+|---|---|
+| `MaterialExpressiveTheme` + MotionScheme 弹簧 | 库自带的 `--md-sys-motion-*`（本身就是 expressive 的 `linear(...)`），CSS 里只引令牌，不写死时间 |
+| 卡片 `surfaceContainerHigh` + 1dp `outlineVariant` 描边（不用阴影） | `md-card.card` 默认透明；有表单/输入/日志台时自动升成 `.panel`：`surface-container-high` + `outline: 1px solid var(--line); outline-offset: -1px` |
+| 组内行首末 28dp、中间 8dp、2dp 缝 | `md-list` 行 `border-radius` 首末 `var(--kl-r-xl)`、其余 `var(--kl-r-s)`，缝隙 2px |
+| `GroupTitle` = titleSmall 主色 | `.sec-h b`：14px / 600 / `var(--md-sys-color-primary)` |
+| `MenuRow`：40dp `IconTile`（12dp 圆角、22dp 图标、`surfaceContainerHighest` 底）+ 标题 + 副标题 + chevron | `tile()` 原语 + `md-list-item`（已不再是 24px 裸图标） |
+| `HeroCard`：`primaryContainer` 底、反色图标块、右上 132dp/10% 水印 | `md-card.hero`：`primary-container` 底、`.tile.inv` 反色块；水印做了又撤 —— 状态芯片占着右上角，两者叠着脏，Logo 已够识别 |
+| 说明文字用 6dp 圆点列表 | `insetNote()` 的 `.note-dot` |
+
+顺带把 `theme.js` 的「强调色」从「只染 6 个角色」扩到**连同表面层一起染**：
+`SURF_ROLES` 七个表面/描边角色按各自 tip（1.2–3.0）拿一点同一色相的彩度
+（`c = min(0.055, d[r].C * tint + 0.004)`，明度照抄库值）。这样浅色下卡片带一层很淡的
+紫、深色下是偏蓝的黑，接近安卓动态配色「同一色系」的观感；因为明度不动，对比度不受影响。
+
+### 9.2 改了哪些文件
+
+- `webui/src/app.css` —— 整份重写（约 430 行）。令牌：`--kl-r-xl/-l/-m/-s/-xs`（28/20/16/12/8）、
+  `--kl-row`/`--kl-row-in`（行/行内块底色，`.panel` 会覆盖）、`--kl-spring`、`--kl-dur 280ms`。
+  页面标题 28px/600；`--nav-h` 80→88；`.view` 内边距 16px。
+- `webui/src/screens.js` —— 新增 `tile(iconName, cls)` / `watermark(iconName)` 原语；`renderFunc`
+  菜单行与 `backendMatrix` 行首换成 40px 图标块；英雄卡统计改 2×2 网格（`.hero-v` 18px/24px，
+  四列时 `v2.2.19.5-yuzu` 会被折成三行）；`状态芯片` 保留在右上；体检按钮 `tonal → filled`
+  （`primary-container` 上 tonal 几乎看不见）；能力位从矩阵行里挪到列表下方一句
+  「这一版能做的事：…」，行副标题只报版本（否则窄屏把 `● 启用` 挤进文字中间）。
+- `webui/src/theme.js` —— 上面那段表面着色。
+- `tools/md3e-build/shots.mjs` —— 新增的本地截图台架（CDP，手机尺寸 417×975、dpr 2，整页截图）：
+  `--light` / `--dark` / `--sub targets,keybox` / `--at <页序号>` / `--boxes` / `--eval <js>`，
+  产物落 `shots/`（已进 `.gitignore`）。**本机没装 Chrome**，要设
+  `$env:CHROME='C:\Program Files (x86)\Microsoft\EdgeCore\158.0.4370.33\msedge.exe'`。
+  浅色档要真点设置页的「浅色」芯片 —— demo 的 `env.sys_dark=1` 写死，加 `--light` 不行。
+- 产物：`module/webroot/index.html`（843,870 字节）。
+
+### 9.3 验收
+
+`node tools/md3e-build/build.mjs --ship` 后：
+
+- `node tools/md3e-build/verify.mjs` → **断言 180 项全过**（含「页标题在内容里且是 28px」这条，
+  所以标题字号不能随手改小）。
+- 静态闸门全绿：`tests/ui-shape.js`、`tests/accent-theme.mjs`、`tools/kv-shape-check.mjs`、
+  `tools/md3e-build/icon-gate.mjs`、`check-artifact.mjs`、`tools/name-residue-check.mjs`、
+  `tools/klpatch-init-check.cjs`、`tools/module-scope-check.mjs`、`tools/doc-consistency.mjs`、
+  `tools/mutate-scope.cjs`（`json-flat-set-check.cjs` 要 awk，Windows 上跳过）。
+- 截图：主页 / 功能 / 日志 / 设置 浅深两套 + 目标名单 / 后端配置 / keybox 二级页，均人工看过。
+- 真机：`module/webroot/index.html` 已 push 到 `/data/adb/modules/keylens/webroot/`
+  （sha256 与本地产物一致），**待用户在设备上解锁后打开 WebUI 复核**（当时锁屏，无法自动进）。
+- 提交：`827374f`。
+
+### 9.4 已知没做完 / 下一步可做
+
+1. 真机复核（解锁后打开 WebUI，看浅色/深色、导航药丸、英雄卡 2×2）。
+2. 顶栏还是「滚动后 22px 标题淡入」的旧行为；Opticon 是大标题栏随滚动收起 —— 要动
+   `app.js` 的 `injectSheet` 与 `md-top-app-bar` 的 `large` 模式，风险比 CSS 高，未做。
+3. 功能页四行菜单下面空一大片；可以按 Opticon 的 `FeatureInfoCard` 补一块「这一版能做什么」，
+   但内容要能被 `verify.mjs` 断言兜住，别写会过期的描述。
+4. `log` 页的四颗行数芯片在 360px 屏上可能折行，需要真机窄屏确认。
+
