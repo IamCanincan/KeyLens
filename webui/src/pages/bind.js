@@ -112,6 +112,11 @@ export async function render(ctx) {
   /* 一批绑定要逐个 uid 写（核心只有单条 keybox-bind），串行跑，跑完再重画。 */
   async function bulkAll(jobs, mode, label) {
     if (!jobs.length) return;
+    /* 这三个按钮是「立刻执行」不是「勾选」：一次动好几行时先说一声，别让人以为点错了。 */
+    if (jobs.length > 3) {
+      const verb = mode === 'bind' ? '绑定' : mode === 'unbind' ? '解除' : '反转';
+      if (!window.confirm('要对 ' + jobs.length + ' 个应用执行「' + verb + '」吗？')) return;
+    }
     if (mode !== 'unbind' && !state.box) { toast('先选一份 keybox', 'bad'); return; }
     for (const b of bulkBar.querySelectorAll('button')) b.disabled = true;
     let ok = 0;
@@ -227,10 +232,10 @@ export async function render(ctx) {
     /* 三个动作一直在，没活可做时置灰——否则一片全是未绑定时只剩「全选」，
        看起来像少了两个按钮。 */
     const spec = [
-      ['全选 ' + toBind.length, toBind.length, () => bulkAll(toBind, 'bind', '已绑定 ' + toBind.length + ' 个')],
-      ['全不选 ' + toUnbind.length, toUnbind.length, () => bulkAll(toUnbind, 'unbind', '已解除 ' + toUnbind.length + ' 个')],
-      ['反选 ' + (toBind.length + toUnbind.length), toBind.length + toUnbind.length,
-        () => bulkAll([...toBind, ...toUnbind], 'flip', '已反选')],
+      ['全部绑定 ' + toBind.length, toBind.length, () => bulkAll(toBind, 'bind', '已绑定 ' + toBind.length + ' 个')],
+      ['全部解除 ' + toUnbind.length, toUnbind.length, () => bulkAll(toUnbind, 'unbind', '已解除 ' + toUnbind.length + ' 个')],
+      ['反转 ' + (toBind.length + toUnbind.length), toBind.length + toUnbind.length,
+        () => bulkAll([...toBind, ...toUnbind], 'flip', '已反转')],
     ];
     for (const [label, n, run] of spec) {
       const elBtn = btn(label, { variant: 'tonal', onClick: run });
