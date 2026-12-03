@@ -3,12 +3,12 @@
 
 import { load, write, identities, b64 } from '../api.js';
 import {
-  el, card, chip, btn, iconBtn, toast, field, row, pageHead, empty, icon, sheet, closeDialog,
+  el, card, chip, btn, iconBtn, toast, field, row, section, pageHead, empty, icon, sheet, closeDialog,
   menuRow, panelGroup,
 } from '../ui.js';
 import { render as profilesPage } from './profiles.js';
 
-const draft = { loaded: false, fingerprint: '', patch: '', label: '' };
+const draft = { loaded: false, fingerprint: '', patch: '', label: '', base: '' };
 
 function seedDraft(data) {
   const map = {};
@@ -16,11 +16,16 @@ function seedDraft(data) {
   draft.fingerprint = map.FINGERPRINT || '';
   draft.patch = map.SECURITY_PATCH || '';
   draft.label = (data && data.model) || '';
+  draft.base = draft.fingerprint + '\n' + draft.patch;
   draft.loaded = true;
 }
 
 function payload() {
   return ['FINGERPRINT=' + draft.fingerprint, 'SECURITY_PATCH=' + draft.patch].join('\n');
+}
+
+function dirty() {
+  return draft.fingerprint + '\n' + draft.patch !== draft.base;
 }
 
 async function save(ctx) {
@@ -77,6 +82,7 @@ export async function render(ctx) {
     return card('kl-card-pad', el('p', 'kl-hint', '读不到身份：' + id.error));
   }
   if (!draft.loaded) seedDraft(id.data);
+  const d = id.data;
 
   const page = el('div', 'kl-page');
   page.appendChild(pageHead('', '出证时写进证词的设备信息', [
@@ -94,53 +100,64 @@ export async function render(ctx) {
   ]));
 
   /* 当前身份：只读，值全部由指纹推导。 */
-  const cur = card('kl-hero kl-hero-ok');
+  const cur = card('kl-identity');
   const top = el('div', 'kl-hero-top');
-  top.appendChild(el('span', 'kl-hero-pill', id.data.model || draft.label || '未知机型'));
-  if (id.data.manufacturer) top.appendChild(chip(id.data.manufacturer));
+  const pill = el('span', 'kl-hero-pill');
+  pill.appendChild(icon('identity'));
+  pill.appendChild(el('span', null, d.model || draft.label || '未知机型'));
+  top.appendChild(pill);
+  if (d.manufacturer) top.appendChild(chip(d.manufacturer));
   cur.appendChild(top);
-  cur.appendChild(el('p', 'kl-fingerprint mono', id.data.fingerprint || '—'));
-  const meta = el('div', 'kl-hero-meta');
-  meta.appendChild(chip('补丁 ' + (id.data.security_patch || '—')));
-  meta.appendChild(chip('Android ' + (id.data.os_version || '—')));
+  cur.appendChild(el('p', 'kl-fingerprint mono', d.fingerprint || '—'));
+  const meta = el('div', 'kl-inline');
+  meta.appendChild(chip('补丁 ' + (d.security_patch || '—')));
+  meta.appendChild(chip('Android ' + (d.os_version || '—')));
   cur.appendChild(meta);
-  page.appendChild(cur);
+  page.appendChild(section('当前身份', cur));
 
-  /* 编辑：两项。 */
+  /* 编辑：两项。指纹可改，补丁跟着指纹走。 */
   const edit = card('kl-card-pad');
+  const dirtyChip = chip('有未保存的改动', 'warn');
+  const saveBtn = btn('保存并生效', { variant: 'filled', onClick: () => save(ctx) });
+  const syncDirty = () => {
+    const on = dirty();
+    saveBtn.disabled = !on;
+    dirtyChip.style.display = on ? '' : 'none';
+  };
   edit.appendChild(field({
     label: '指纹',
     value: draft.fingerprint,
     mono: true,
     multiline: true,
-    rows: 2,
+    rows: 3,
+    spellcheck: false,
     hint: 'brand/product/device:版本/构建号:类型/标签；厂商、机型、构建号都从这一行推导',
-    onInput: (e) => { draft.fingerprint = e.target.value.trim(); },
+    onInput: (e) => {
+      draft.fingerprint = e.target.value.trim();
+      syncDirty();
+    },
   }));
-  edit.appendChild(field({
-    label: '安全补丁',
-    value: draft.patch,
-    mono: true,
-    readonly: true,
-    hint: '跟着指纹走，不能单独改：实测补丁与构建不一致时 Play 只给 BASIC。要换补丁就用「从目录选择」整条换。',
-  }));
+  edit.appendChild(row('安全补丁', chip(draft.patch || '—')));
+  edit.appendChild(el('p', 'kl-hint kl-hint-tight',
+    '跟着指纹走，不能单独改：补丁与构建不一致时 Play 只给 BASIC。要换补丁就用「从目录选择」整条换。'));
   const acts = el('div', 'kl-actions');
   acts.appendChild(btn('从目录选择', {
     variant: 'text',
     onClick: () => sheet({ title: '选择身份', content: picker(ctx) }),
   }));
-  acts.appendChild(btn('保存并生效', { variant: 'filled', onClick: () => save(ctx) }));
+  acts.appendChild(dirtyChip);
+  acts.appendChild(saveBtn);
   edit.appendChild(acts);
-  page.appendChild(edit);
+  syncDirty();
+  page.appendChild(section('修改', edit));
 
   /* 推导结果，让人看清两项会变成什么。 */
   const derived = card('kl-card-pad');
-  derived.appendChild(el('p', 'kl-section-title', '由上面的值推导'));
-  derived.appendChild(row('厂商', id.data.manufacturer || '—'));
-  derived.appendChild(row('机型', id.data.model || '—'));
-  derived.appendChild(row('品牌 / 产品 / 设备', [id.data.brand, id.data.product, id.data.device].filter(Boolean).join(' · ') || '—'));
-  derived.appendChild(row('系统版本号', id.data.os_version || '—'));
-  page.appendChild(derived);
+  derived.appendChild(row('厂商', d.manufacturer || '—'));
+  derived.appendChild(row('机型', d.model || '—'));
+  derived.appendChild(row('品牌 / 产品 / 设备', [d.brand, d.product, d.device].filter(Boolean).join(' · ') || '—'));
+  derived.appendChild(row('系统版本号', d.os_version || '—'));
+  page.appendChild(section('由上面的值推导', derived));
 
   return page;
 }

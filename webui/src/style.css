@@ -802,6 +802,25 @@ a {
   isolation: isolate;
 }
 
+/* 设备身份页：比 hero 矮一点，指纹是主角，别再让整张卡空着。 */
+.kl-identity {
+  gap: 10px;
+  padding: 16px var(--kl-content-inset);
+}
+
+.kl-fingerprint {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.6;
+  word-break: break-all;
+  color: var(--md-sys-color-on-surface-variant);
+}
+
+/* 卡内紧贴控件的说明文字：和输入框对齐，上下各留一点。 */
+.kl-hint-tight {
+  padding: 2px var(--kl-content-inset) 8px;
+}
+
 .kl-hero-ok {
   background: var(--kl-content-surface);
   color: var(--md-sys-color-on-surface);
