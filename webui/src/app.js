@@ -596,6 +596,14 @@ export async function boot() {
 
   await applyDynamicColor();
   syncThemeColor();
+  /* 让管理器把 WebView 铺到状态栏底下：KernelSU 3.3.1 支持 ksu.enableEdgeToEdge()，
+     开启后会注入 --safe-area-inset-top/bottom，页面自己给顶栏补内边距。
+     没有这个桥（旧管理器 / 桌面浏览器）就保持原来的「WebView 内缩」布局。 */
+  try {
+    if (globalThis.ksu && typeof globalThis.ksu.enableEdgeToEdge === 'function') {
+      globalThis.ksu.enableEdgeToEdge(true);
+    }
+  } catch (e) { /* 桥在也不一定让用，忽略 */ }
   buildShell();
   await checkContract();
   if (state.contractError) {

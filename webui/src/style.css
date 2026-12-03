@@ -95,7 +95,11 @@
 
   /* 底部导航让位 */
   --kl-nav-height: 64px;
-  --kl-nav-inset: calc(24px + env(safe-area-inset-bottom, 0px));
+  /* 状态栏/手势条高度：KernelSU 开了 edge-to-edge 后会注入 --safe-area-inset-*，
+     没注入时退回 WebView 自己的 env()，再没有就是 0。 */
+  --kl-inset-top: var(--safe-area-inset-top, env(safe-area-inset-top, 0px));
+  --kl-inset-bottom: var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px));
+  --kl-nav-inset: calc(16px + var(--kl-inset-bottom));
   --kl-nav-space: calc(var(--kl-nav-height) + var(--kl-nav-inset) + 32px);
 }
 
@@ -351,7 +355,7 @@ a {
   width: 100%;
   max-width: var(--kl-max);
   margin: 0 auto;
-  padding: 18px var(--kl-gap-page) 12px;
+  padding: calc(18px + var(--kl-inset-top)) var(--kl-gap-page) 12px;
   min-height: 66px;
   background: var(--md-sys-color-surface);
   transition: background var(--kl-dur) var(--kl-ease);
