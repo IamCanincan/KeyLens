@@ -1568,6 +1568,16 @@ textarea.kl-input {
   display: none;
 }
 
+/* 懒加载的尾巴：首屏 12 行之后放一个居中的「再看 N 个」，
+   滚到它附近也会自动追加，所以它更像一个可见的进度点。 */
+.kl-more {
+  display: flex;
+  justify-content: center;
+  width: 100%;
+  margin: 10px 0 2px;
+  color: var(--kl-muted);
+}
+
 /* 批量按钮是「可点的块」，给底色，不做成纯文字；高度仍保持 40px 触控下限。 */
 .kl-bulk .kl-btn {
   min-height: 40px;
