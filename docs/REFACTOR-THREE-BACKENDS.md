@@ -97,12 +97,18 @@ trait BackendAdapter {
 - 身份页：只有 teesim / omk 显示；tricky 显示「该后端不支持机型伪装」。
 - 开关页：`[intercept]` 十项只在 omk 出现；`[filter]` deny 只在 omk 出现。
 
+> **P4 落地时的结论（2026-12-03）**：**不做名单页的后端选择器**。三家抢同一个 keymint
+> HAL，同时启用时模块直接停写（`backends_conflict`），"在界面上选后端"没有可执行的含义；
+> 首页仍是三张卡，但改成吃 `backends` 的 `state/version/caps`（补 `config-only` 一档），
+> 并把"当前是谁在生效"讲清楚。配置页仍按后端名分叉，因为三家的表单对应三份不同的文件
+> 格式，caps 还没细到能替代它。要换后端就在 Manager 里禁用/启用，再回界面重新读取。
+
 ## 3. 分阶段
 
 1. **P1 探测与模型**（本次）：`backends.rs` 多后端探测 + 能力表 + 统一模型 + 单测；不改任何写路径。
 2. **P2 读命令**：`backends` 命令、`targets/keybox-info/identity backend=`；golden 与 parity 补臂。
 3. **P3 写命令**：三家适配器实现 `write_targets`，`tricky-*` 等改为薄别名；逐家对拍。
-4. **P4 界面**：后端选择器 + 三张卡 + 能力门控。
+4. **P4 界面**（已落地）：三张卡吃 `backends` 的版本与能力位；后端选择器按上面的结论不做。
 5. **P5 收口**：文档、`rust/golden/*`、真机三家各自冒烟（至少两家可用）。
 
 ## 4. 验收

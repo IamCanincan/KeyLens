@@ -6,8 +6,9 @@
 ## 0. 一句话现状
 
 P1（多后端模型）、P2（`backends` 命令）、P3.1（Tricky 名单适配器）、P3.2（TEESim / OMK
-名单适配器）、P3.3（命令层 `backend=`）、P3.4（keybox 三家适配 + `keybox-save backend=`）
-已完成并推送；**下一步是 P4：界面三张后端卡 / 后端选择器**，动手前先把 §6 里的取舍定下来。
+名单适配器）、P3.3（命令层 `backend=`）、P3.4（keybox 三家适配 + `keybox-save backend=`）、
+P4（主页三家矩阵改用 `backends` 的版本与能力位）
+已完成并推送；**下一步是 P5：golden / 文档 / 三家真机冒烟**。
 
 ## 1. 仓库与分支
 
@@ -26,6 +27,7 @@ P1（多后端模型）、P2（`backends` 命令）、P3.1（Tricky 名单适配
   | `31f2cbb` | P3.2：`TeesimAdapter` / `OmkAdapter` + 4 条单测；工厂三家都返回 `Some` |
   | `f8e3f21` | P3.3：命令层 `backend=<id>`（Rust + shell）+ 16 条 parity 臂；`lock::acquire` 补父目录 |
   | `14a9481` | P3.4：`BackendAdapter` 补 keybox 面（`keybox_path`/`read_keybox`/`write_keybox`）+ `keybox-save backend=` + 9 条 parity 臂 |
+  | `9116af3` | P4：主页三家矩阵改吃 `backends`（版本 + 能力位 + `config-only` 档），不做后端选择器；产物重建 |
 
 - 远端已推送同名分支。`git log --oneline main..refactor/three-backends` 可看全部。
 
@@ -122,7 +124,8 @@ wsl -d Debian --cd '/mnt/d/Github Repositories/KeyLens/rust' -- sh -c './parity.
 
 - 写名单的 `.bak` 备份、预览、root 属主处理仍在命令层，没有搬进适配器 —— 别顺手搬。
 - 前端 `webui/src/bridge.js` 的 `WRITE_CMDS` 结果键（`restore-apps→restored`、
-  `remove-apps→removed`）没动；P4 加选择器时再传 `backend=`。
+  `remove-apps→removed`）没动。P4 定的结论是**不做后端选择器**（见 §6），
+  所以界面现在也不传 `backend=`：要指定后端用命令行 / 桌面版。
 
 ## 5. 已完成：P3.4（keybox 三家适配）
 
@@ -139,16 +142,46 @@ wsl -d Debian --cd '/mnt/d/Github Repositories/KeyLens/rust' -- sh -c './parity.
   omk 写 `keybox.xml`、别家 keybox 没被动、跨后端结构被拒、未知 id、只有前缀没内容。
 - 验收：`99 passed`、`全部通过（chk 用例 306 项）`。
 
-## 6. 下一步（P4 / P5，供规划）
+## 6. 已完成：P4（界面三家后端矩阵）
 
-- P4 界面：三张后端卡（用 `backends` 的输出渲染）、名单页后端选择器、身份页只在 teesim/omk 出现、
-  `[intercept]` 开关只在 omk 出现。**未决取舍**：同时列三张卡 vs 只显示 `primary()` 那张，
-  这决定 P4 工作量，动手前先定。
-- P5：`rust/golden/*` 补 `backends.txt`（目前没有脚本消费 golden，补之前先确认谁读）、
-  文档、三家各自真机冒烟。
+- 取舍：**不做后端选择器**。三家抢同一个 keymint HAL，同时启用时模块直接停写
+  （`backends_conflict`），"在界面上选后端"没有可执行的含义；界面只讲清
+  「现在是谁在生效、这一版能做什么」。
+- `webui/src/bridge.js`：新增 `S.backends` 与 `loadBackends()`，解析
+  `count=N` + `id<TAB>state<TAB>version<TAB>caps`；`ensure('base')` 带上它。
+  契约未就绪时先等一次（并发的 `contract` 只发一次，`contractOnce()`）；
+  老命令层没有 `backends` 时**静默退回 status 三键** —— 不发命令、也不把
+  「命令层没有」判成「界面比命令层新」（那会把整个写入面挂掉）。
+- `webui/src/screens.js` 的 `backendMatrix()`：有 `backends` 时支持行 = `v版本 · 能力`
+  （`CAP_LABEL` 把 caps 逗号串映成短中文，这一处不按后端名猜能力 —— 名字判断
+  仍留在配置页：三家的表单对应三份不同的文件格式，能力位还没细到能替代它），
+  当前生效那家前缀「当前生效的就是这一家」+ 右列 ●；`BSTATE` 补 `config-only` 一档
+  （只有配置文件残留 ≠ 未安装，否则用户会照提示去装模块、把残留配置盖掉）；
+  `backends` 读失败（`S.backends.err`）单独给一行提示，不用状态行冒充版本。
+- 台架：`demoResult` 补 `backends` 假数据（真形状；`conflict=1` 时三家全 active），
+  契约命令表同步加 `backends`（两侧命令表本来就都有，只是界面此前没用它）。
+- 产物：`node tools/md3e-build/build.mjs --ship` → `module/webroot/index.html`（813 KB）。
+  静态闸门全绿：`tests/ui-shape.js`、`tests/accent-theme.mjs`、`tools/kv-shape-check.mjs`、
+  `icon-gate.mjs`、`check-artifact.mjs`、`name-residue-check.mjs`、`klpatch-init-check.cjs`、
+  `module-scope-check.mjs`、`doc-consistency.mjs`、`mutate-scope.cjs`。
+- 提交：`9116af3`。
 
-## 7. 环境与坑（都是踩过的）
+## 7. 下一步（P5）
 
+- `rust/golden/*` 补 `backends.txt`（目前没有脚本消费 golden，补之前先确认谁读）。
+- 文档：`README` / `docs/REFACTOR-THREE-BACKENDS.md` 的 P4 段落改成"已落地"。
+- 三家各自真机冒烟：宿主接 Tricky / TEE Simulator / OhMyKeymint 各跑一遍主页矩阵 +
+  名单 + keybox 写入（真机才看得到 `config-only` 与互斥横幅的真实样子）。
+- 可选：把 caps 用在配置页的二级卡上（见 §6 里为什么还没做）。
+
+## 8. 环境与坑（都是踩过的）
+
+- **改前端必须重建产物**：`node tools/md3e-build/build.mjs --ship`（同时写
+  `webui/dist/index.html` 与 `module/webroot/index.html`；`--check` 比新鲜度）。
+  只改 `webui/src/*` 不重建 = 真机还是旧界面，CI 也不会替你重建。
+- **`tools/json-flat-set-check.cjs` 要 `awk`**：Windows 本机没装 awk 时会在
+  `JSON.parse` 上空指针（`Unexpected end of JSON input`），属环境差异，不是代码坏；
+  Linux / WSL / CI 上跑。其余静态闸门纯 node，Windows 可直接跑。
 - **Rust 只能在 WSL 编**：`read_cmds.rs` 用了 `std::os::unix`，Windows 本机 `cargo test` 直接报
   `E0433: cannot find unix in os`。一律用上面的 `wsl -d Debian --cd ...`。
 - **`parity.sh` 是逐字节的**：`contract` 的命令表来自 `module/webui.sh` 的 `KL_COMMANDS`，
