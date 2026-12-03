@@ -1043,23 +1043,56 @@ const BACKENDS = [
   ['teesim', 'TEE Simulator', 'teesim_state', '多 profile · config.json', 'verified'],
   ['omk', 'OhMyKeymint', 'omk_state', 'injector.toml + config.toml', 'extension'],
 ];
-const BSTATE = { active: ['ok', '启用'], disabled: ['warn', '已禁用（模块目录里有 disable）'], absent: ['none', '未安装'] };
+/* 命令层的 state 是四态：config-only = 配置文件还在但模块没装（迁移残留/手动安装）。
+   不给它一档的话，这种后端会被画成"未安装"，用户按提示去装模块反而把配置文件盖掉。 */
+const BSTATE = {
+  active: ['ok', '启用'],
+  disabled: ['warn', '已禁用（模块目录里有 disable）'],
+  'config-only': ['warn', '只有配置文件残留（模块没装）'],
+  absent: ['none', '未安装'],
+};
+/* 能力位由命令层给（caps 逗号串，见 rust/src/backends.rs 的 caps_csv）。
+   这一处只做"名 → 短中文"的映射：矩阵据此讲清"这一版能做什么"，界面别按后端名猜。 */
+const CAP_LABEL = {
+  targets: '名单', keybox: 'keybox', patches: '补丁表', identity: '身份',
+  per_app: '按应用', hot_apply: '热生效', intercept: '拦截',
+};
+function capsLabel(csv) {
+  return String(csv || '').split(',').filter(Boolean)
+    .map(function (c) { return CAP_LABEL[c] || c; }).join(' · ');
+}
 function backendMatrix() {
   const st = S.status;
   /* 键名先按字面量读一遍：kv-shape-check.mjs 只看得见 `st.xxx` 这种写法，
      `st[b[2]]` 这种算出来的下标是它的盲区 —— 与其让这三条读取脱离闸门，
      不如在这里落三个字面量，再把值发给表。 */
   const sv = { tricky: st.tricky_state, teesim: st.teesim_state, omk: st.omk_state };
-  const on = BACKENDS.filter(function (b) { return sv[b[0]] === 'active'; });
+  /* `backends` 一条命令给全 id/state/version/caps；没有它的老命令层退回上面三个键。
+     rows 非空 = 命令确实答了，此时"表里没有某一家"就是它真没装（detect_all 只列探到的）。 */
+  const rows = (S.backends && S.backends.rows) || [];
+  const by = {};
+  rows.forEach(function (r) { by[r.id] = r; });
+  const stateOf = function (id) {
+    const r = by[id];
+    return r ? r.state : (rows.length ? 'absent' : (sv[id] || ''));
+  };
+  const on = BACKENDS.filter(function (b) { return stateOf(b[0]) === 'active'; });
   const c = card();
   const s = section('三家后端');
   s.appendChild(list(BACKENDS.map(function (b) {
+    const r = by[b[0]];
     const cur = st.backend === b[0];
-    const rep = BSTATE[sv[b[0]]] || ['none', '读不到状态'];
+    const state = stateOf(b[0]);
+    const rep = BSTATE[state] || ['none', '读不到状态'];
+    /* 支持行：有 backends 时讲"版本 + 这一版能做什么"，没有时退回"它管哪几个文件"。
+       版本读不到（'-'）就整个不出现，别写成 "v-"。 */
+    const ver = r && r.version && r.version !== '-' ? 'v' + r.version : '';
+    const caps = r ? capsLabel(r.caps) : '';
+    const sup = [ver, caps].filter(Boolean).join(' · ') || b[3];
     const it = item({
       headline: b[1],
-      supporting: cur ? '当前生效的就是这一家 · ' + b[3] : b[3],
-      trailing: (cur ? '● ' : '') + (sv[b[0]] ? rep[1] : '读不到'),
+      supporting: cur ? '当前生效的就是这一家 · ' + sup : sup,
+      trailing: (cur ? '● ' : '') + (state ? rep[1] : '读不到'),
       tone: cur ? 'ok' : rep[0],
     });
     it.appendChild(avatar(b[4]));
@@ -1069,6 +1102,12 @@ function backendMatrix() {
     s.appendChild(h('p', 'read-err', '同时启用 ' + (on.length || '?') + ' 家（'
       + (on.length ? on.map(function (b) { return b[1]; }).join('、') : '具体哪几家读不到')
       + '）—— 它们抢同一个 keymint HAL，模块已经停在这里。把多余的禁用或卸载，只留一家。'));
+  } else if (S.backends && S.backends.err) {
+    s.appendChild(h('p', 'hint', '版本与能力这次没读到（backends 命令失败），右列只是状态。'
+      + '回到本页点一下重新读取可以再试。'));
+  } else if (rows.length) {
+    s.appendChild(h('p', 'hint', '右列是模块状态，"v版本 · 能力"那一行是这一版能做什么。'
+      + '三家抢同一个 keymint HAL，同一时间只能有一家生效 —— 换一家先禁用现在这家，再启用目标那家，然后回到本页重新读取。'));
   } else {
     s.appendChild(h('p', 'hint', '只想换一家：先在 Manager 里把现在这家禁用（或卸载），再启用目标那家，然后回到本页重新读取。'));
   }

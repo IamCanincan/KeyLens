@@ -122,6 +122,9 @@ export const S = {
   /* 有启动器入口的包（平台的"这是个应用"判据）；null = 没取到，此时不筛、照全列 */
   launchable: null, showSysComp: false,
   backendInfo: {}, profiles: [], teeStatus: null, teeWhy: '', trickyPatches: [],
+  /* 三家后端的版本与能力（`backends` 一条命令给全）。rows=[] 且 err=false = 老命令层
+     没有这条命令 —— 主页那张矩阵会退回 status 的三个状态键，别把缺失当成"未安装"。 */
+  backends: { rows: [], err: false },
   view: 'targets', search: '',
   profile: 'default', scope: 'global', overrides: [],
   propsOpen: false,
@@ -323,6 +326,34 @@ export function loadStatus() {
 }
 export function loadEnv() {
   return call('env').then(function (r) { if (r.ok) S.env = parseKV(r.text); });
+}
+/* 启动时 base 与 app 自己的 checkContract 并行发；契约只读一条 echo 级命令，
+   但没必要发两遍 —— 并发的第二次直接等第一次。 */
+let contractWait = null;
+function contractOnce() {
+  if (S.contract.checked) return Promise.resolve();
+  if (!contractWait) {
+    contractWait = checkContract().then(function () { contractWait = null; },
+      function () { contractWait = null; });
+  }
+  return contractWait;
+}
+/* 三家后端的版本与能力：真机输出 `count=N` + 每行 `id<TAB>state<TAB>version<TAB>caps`。
+   先等契约到手再决定要不要发这条命令 —— 老命令层不认识它时不该被判成
+   「界面比命令层新」（那会把整个写入面挂掉），退回 status 的三个状态键即可。 */
+export function loadBackends() {
+  return contractOnce().then(function () {
+    if (!hasCmd('backends')) { S.backends = { rows: [], err: false }; return; }
+    return call('backends').then(function (r) {
+      if (!r.ok) { S.backends = { rows: [], err: true }; return; }
+      S.backends = { err: false, rows: splitLines(r.text)
+        .filter(function (l) { return l.indexOf('count=') !== 0; })
+        .map(function (line) {
+          var f = line.split('\t');
+          return { id: f[0] || '', state: f[1] || '', version: f[2] || '-', caps: f[3] || '' };
+        }) };
+    }, function () { S.backends = { rows: [], err: true }; });
+  });
 }
 /* ── KernelSU 3.x 的原生应用清单（做法照 Tricky-Addon）────────────────────
    manager 侧直接给了三样东西（KsuPm.kt / WebViewHelper.kt）：
@@ -599,9 +630,10 @@ export function ensure(what) {
     /* base 不再自己 fork 两条命令，而是 join status/env 的 ensure ——
        启动时先单独拉 status/env，主页的 ensure('base') 必须等同一批，
        不能另起一份。 */
-    base: function () { return Promise.all([ensure('status'), ensure('env')]); },
+    base: function () { return Promise.all([ensure('status'), ensure('env'), ensure('backends')]); },
     status: loadStatus,
     env: loadEnv,
+    backends: loadBackends,
     lists: loadLists, log: loadLog, backend: loadBackend,
     props: function () { return Promise.all([loadProps(), call('boot-hash').then(function (r) {
       S.boot = r.ok ? parseKV(r.text) : null;
@@ -807,7 +839,7 @@ function demoResult(cmd, arg) {
     }
   }
   var body = {
-    contract: 'api=' + EXPECT_API + '\ncommands=status env targets target-meta apps icons log clear-log props props-apply props-on props-off boot-hash props-boot-hash restore-app restore-apps remove-apps set-mode backend-info teesim-save omk-save-injector omk-save-config tricky-save-patch tricky-drop-patch keybox-save sync help contract excluded teesim-profiles tee-status tricky-patches omk-restart teesim-overrides teesim-save-overrides teesim-profile-new teesim-profile-del doctor backups backup-restore update-fetch update-install',
+    contract: 'api=' + EXPECT_API + '\ncommands=status env targets target-meta apps icons log clear-log props props-apply props-on props-off boot-hash props-boot-hash restore-app restore-apps remove-apps set-mode backend-info backends teesim-save omk-save-injector omk-save-config tricky-save-patch tricky-drop-patch keybox-save sync help contract excluded teesim-profiles tee-status tricky-patches omk-restart teesim-overrides teesim-save-overrides teesim-profile-new teesim-profile-del doctor backups backup-restore update-fetch update-install',
     status: ['state=' + (DEMO_CONFLICT ? 'stopped' : 'ok'),
       /* 冲突时模块是真的停：service.sh:30-34 写 ⛔ + KL_CONFLICT_MSG 并 mark_module_stopped，
          所以这里连 description / daemon_alive 一起改，不然台架看到的是"停写但还在跑"这种
@@ -840,6 +872,17 @@ function demoResult(cmd, arg) {
       '10-26 17:38:02 ⚠️ 未找到 awk，暂时无法维护 TEE Simulator 配置',
       '10-26 17:55:20 ❌ 写入失败：/data/adb/teesim/config.json 不可替换'].join('\n'),
     'backend-info': bi.join('\n'),
+    /* 三家后端的版本与能力（真形状：count=N + id<TAB>state<TAB>version<TAB>caps，
+       见 rust/src/backends.rs 的 listing 与 webui.sh 的 cmd_backends）。
+       conflict=1 时三家全 active，横幅与右列在同一帧里对得上。 */
+    backends: ['count=3',
+      'tricky\t' + (DEMO_CONFLICT || B.backend === 'tricky' ? 'active' : 'absent')
+        + '\t1.4.1\ttargets,keybox,patches,per_app',
+      'teesim\t' + (DEMO_CONFLICT || B.backend === 'teesim' ? 'active' : 'absent')
+        + '\t4.5.0\ttargets,keybox,patches,identity,per_app,hot_apply',
+      'omk\t' + (DEMO_CONFLICT || B.backend === 'omk' ? 'active' : 'absent')
+        + '\t1.2.5-17b0eb6\ttargets,keybox,patches,identity,per_app,hot_apply,intercept',
+    ].join('\n'),
     /* props 是 TSV「名字<TAB>当前<TAB>期望<TAB>状态」，没有键 —— 台架必须用
        真形状，否则解析分支等于没测。
        下面这 53 行取自真机现量（2026-11-03，XQ-DQ72 / LineageOS 24.0，
