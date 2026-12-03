@@ -1950,3 +1950,30 @@ ed2a2df 修 CI 红：json-flat-set-check 还指着 module/backends（重指脚�
 86b87bb 文档：bundle 不再写死文件名（给命令与 list-heads 判据），§8 补最新提交
 c5eb978 修发布链自洽：build-zip 必须打进 bin/keylens，否则拒绝出包
 ```
+
+## 2026-12-03 名单页：app-meta 磁盘缓存
+
+名单页慢的根因不在列表，在图标：`apps mode=all` 只要 0.10s（读 `/data/system/packages.list`，不起进程），
+而 `app-meta` 每次都要用 `app_process` 起一个 Android 运行时去问 PackageManager——冷启动固定 1.9s，
+再按每个包 12–17ms 解图标、base64 塞进 JSON 过桥。
+
+参考项目 `Tricky-Addon-Update-Target-List` 之所以顺，是因为它跑在支持 `ksu://icon/<pkg>` 的管理器上
+（图标由管理器在 `shouldInterceptRequest` 里原生转 PNG、按视口懒加载），包列表也走 `pm.listPackages` /
+`pm.getPackagesInfo` 原生桥。本机是官方 KernelSU 3.3.1，拆包扫 `classes.dex` 确认没有 `ksu://` 这个
+scheme、也没有 pm 桥，只能走 `app_process`。
+
+于是把结果落盘：`core/src/cmd/appmeta.rs` 把「包名 → 显示名 + base64 图标」存进
+`/data/adb/modules/keylens/cache/appmeta.tsv`（一行一个包：包名、写入时间、`LI`|`L`、显示名、图标），
+条目 30 天有效，命中就不再起进程。
+
+真机实测（Sony XQ-DQ72，363 个包）：
+
+| 场景 | 耗时 | 输出 |
+|---|---|---|
+| 冷（无缓存，含写盘） | 6.06s | 1,171,361 字节 |
+| 热（命中缓存） | 0.03–0.07s | 同上 |
+| 140 包，只取名字（冷） | 1.21s | 28 KB |
+| 140 包，带图标（冷） | 1.49s | — |
+
+WebUI 侧另有 localStorage 缓存（`kl.appmeta.v1`，按整张清单哈希失效，30 天）。两层叠加后：首次进入
+名单页约 1.2–1.5s，之后每次 ≤0.1s 拿数据，渲染再按帧分批贴行。
