@@ -202,13 +202,13 @@ fn resign_counts(
 /// `cursor` / `batch`: 只处理 uids[cursor..cursor+batch]，返回 `next` 与
 /// `done` 让调用方接着要下一段。WebUI 靠它把一次长任务切成若干次短调用 ——
 /// 有些管理器的 ksu.exec 会占住 JS 主线程，一口气跑完页面就动不了了。
-pub fn resign_targets(
+fn resign_batch(
     paths: &Paths,
     dry_run: bool,
     restore: bool,
     cursor: usize,
     batch: usize,
-) -> Result<J, Error> {
+) -> Result<(J, usize, bool, usize, usize), Error> {
     let text = std::fs::read_to_string(paths.file("target_uids")).unwrap_or_default();
     let mut uids: Vec<i64> = text
         .lines()
@@ -291,6 +291,126 @@ pub fn resign_targets(
         .uint("failed", failed as u64)
         .boolean("dry_run", dry_run)
         .raw("rows", &format!("[{}]", rows.join(",")));
+    Ok((out, end, end >= total, rewritten, failed))
+}
+
+/// 一批（UI 逐批调用，见 `resign_start` 的后台跑法）。
+pub fn resign_targets(
+    paths: &Paths,
+    dry_run: bool,
+    restore: bool,
+    cursor: usize,
+    batch: usize,
+) -> Result<J, Error> {
+    resign_batch(paths, dry_run, restore, cursor, batch).map(|(out, _, _, _, _)| out)
+}
+
+/// 后台重签的状态文件：放在 keystore 数据目录，和 `.kl-target-uids` 同级。
+fn resign_state(paths: &Paths) -> std::path::PathBuf {
+    paths.file("target_uids").with_file_name(".kl-resign.state")
+}
+
+fn write_state(
+    path: &std::path::Path,
+    cursor: usize,
+    uids: usize,
+    rewritten: usize,
+    failed: usize,
+    done: bool,
+    error: &str,
+) {
+    let text = format!(
+        "cursor={cursor}\nuids={uids}\nrewritten={rewritten}\nfailed={failed}\ndone={}\nerror={error}\n",
+        if done { 1 } else { 0 }
+    );
+    let _ = std::fs::write(path, text);
+}
+
+/// 起一个后台进程跑完整份名单，立刻返回。
+///
+/// WebUI 的 exec 通道是同步的：命令跑多久，页面就冻多久。135 个应用一次跑
+/// 40 秒，界面完全动不了。所以把活交给后台，界面只轮询 `keys progress=1`。
+pub fn resign_start(paths: &Paths, dry_run: bool, restore: bool) -> Result<J, Error> {
+    let st = resign_state(paths);
+    write_state(&st, 0, 0, 0, 0, false, "");
+    let exe = std::env::current_exe().map_err(|e| Error::io("current_exe", e))?;
+    let mut line = format!("nohup '{}' keys all=1 resign_bg=1", exe.display());
+    if dry_run {
+        line.push_str(" dry_run=1");
+    }
+    if restore {
+        line.push_str(" restore=1");
+    }
+    line.push_str(" >/dev/null 2>&1 &");
+    std::process::Command::new("/system/bin/sh")
+        .arg("-c")
+        .arg(&line)
+        .status()
+        .map_err(|e| Error::io("spawn resign", e))?;
+    let mut out = J::obj();
+    out.boolean("started", true)
+        .uint("cursor", 0)
+        .boolean("done", false);
+    Ok(out)
+}
+
+/// 后台进程本体：逐批跑到完，每批把进度写进状态文件。
+pub fn resign_bg(paths: &Paths, dry_run: bool, restore: bool) -> Result<J, Error> {
+    let st = resign_state(paths);
+    let mut cursor = 0usize;
+    let mut uids = 0usize;
+    let mut rewritten = 0usize;
+    let mut failed = 0usize;
+    loop {
+        match resign_batch(paths, dry_run, restore, cursor, 10) {
+            Ok((out, next, done, ok, bad)) => {
+                cursor = next;
+                uids = uids.max(next);
+                rewritten += ok;
+                failed += bad;
+                write_state(&st, cursor, uids, rewritten, failed, done, "");
+                if done {
+                    return Ok(out);
+                }
+            }
+            Err(e) => {
+                write_state(&st, cursor, uids, rewritten, failed, true, &e.to_string());
+                return Err(e);
+            }
+        }
+    }
+}
+
+/// 读后台进度（界面 600ms 轮询一次）。
+pub fn resign_progress(paths: &Paths) -> Result<J, Error> {
+    let st = resign_state(paths);
+    let text = std::fs::read_to_string(&st).unwrap_or_default();
+    let mut cursor = 0u64;
+    let mut uids = 0u64;
+    let mut rewritten = 0u64;
+    let mut failed = 0u64;
+    let mut done = false;
+    let mut error = String::new();
+    for line in text.lines() {
+        let Some((k, v)) = line.split_once('=') else { continue };
+        match k {
+            "cursor" => cursor = v.trim().parse().unwrap_or(0),
+            "uids" => uids = v.trim().parse().unwrap_or(0),
+            "rewritten" => rewritten = v.trim().parse().unwrap_or(0),
+            "failed" => failed = v.trim().parse().unwrap_or(0),
+            "done" => done = v.trim() == "1",
+            "error" => error = v.trim().to_string(),
+            _ => {}
+        }
+    }
+    let mut out = J::obj();
+    out.uint("cursor", cursor)
+        .uint("uids", uids)
+        .uint("rewritten", rewritten)
+        .uint("failed", failed)
+        .boolean("done", done)
+        .boolean("running", !done && (cursor > 0 || uids > 0))
+        .str("error", &error);
     Ok(out)
 }
 

@@ -194,6 +194,14 @@ export function disclosure(label, build, opts = {}) {
   const body = el('div', 'kl-fold-body');
   let built = false;
   let open = !!opts.open || (opts.key ? !!foldOpen.get(opts.key) : false);
+  /* 展开态可能是"记住的"：这时不会再有 click，内容必须现在就建。
+     漏了这一步，重绘后只剩一个空壳（页面上看着像整块缩成一条）。 */
+  const buildNow = () => {
+    if (built) return;
+    built = true;
+    const made = build();
+    for (const n of [].concat(made || [])) if (n) body.appendChild(n);
+  };
   const apply = () => {
     body.style.display = open ? '' : 'none';
     caret.style.transform = open ? 'rotate(90deg)' : '';
@@ -202,13 +210,10 @@ export function disclosure(label, build, opts = {}) {
   head.addEventListener('click', () => {
     open = !open;
     if (opts.key) foldOpen.set(opts.key, open);
-    if (open && !built) {
-      built = true;
-      const made = build();
-      for (const n of [].concat(made || [])) if (n) body.appendChild(n);
-    }
+    if (open) buildNow();
     apply();
   });
+  if (open) buildNow();
   apply();
   box.appendChild(head);
   box.appendChild(body);

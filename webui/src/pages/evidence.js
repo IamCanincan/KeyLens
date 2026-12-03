@@ -2,7 +2,7 @@
  * 这一页对应判定结果的关键证据链——keybox 根是不是 Google、链是否连续、谁在出证。
  */
 
-import { load, write, b64 } from '../api.js';
+import { load, write, call, b64 } from '../api.js';
 import {
   el, card, section, row, chip, badge, btn, icon, iconBtn, toast, field, sheet, closeDialog,
   fmtDays, fmtTime, fmtBytes, empty, disclosure, menuRow,
@@ -352,32 +352,41 @@ export async function render(ctx) {
     resignBtn.disabled = true;
     resignBtn.classList.add('is-busy');
     if (label) label.textContent = '重签中…';
-    /* 名单能有上百个应用，一次调用跑完会把界面按住不动；
-       所以按 batch 切片，每段之间回到事件循环，按钮上显示进度。 */
-    const BATCH = 10;
-    let cursor = 0;
-    let rewritten = 0;
-    let failed = 0;
-    let total = 0;
+    /* 整份名单一次跑完要几十秒，而管理器的 exec 是同步的——等它就是在冻界面。
+       所以只让核心起一个后台进程，这里每 700ms 问一次进度。 */
+    const started = await write('keys', { start: '1' });
+    if (!started.ok) {
+      resignBtn.disabled = false;
+      resignBtn.classList.remove('is-busy');
+      if (label) label.textContent = keep;
+      toast('重签失败：' + started.error, 'bad');
+      return;
+    }
     try {
       for (;;) {
-        const r = await write('keys', { all: '1', cursor, batch: BATCH });
+        await new Promise((done) => setTimeout(done, 700));
+        const r = await call('keys', { progress: '1' }, { noCache: true });
         if (!r.ok) {
-          toast('重签失败：' + r.error, 'bad');
+          toast('重签进度读不到：' + r.error, 'bad');
           break;
         }
-        rewritten += r.data.rewritten || 0;
-        failed += r.data.failed || 0;
-        total = r.data.uids || total;
-        cursor = r.data.next || 0;
-        if (label) label.textContent = total ? '重签中 ' + Math.min(cursor, total) + '/' + total : '重签中…';
-        if (r.data.done) {
-          if (!rewritten) toast('名单里没有带证书的旧链（' + total + ' 个应用都是对称密钥）', 'ok');
-          else toast('已重签 ' + rewritten + ' 条旧链' + (failed ? '，失败 ' + failed : ''), failed ? 'warn' : 'ok');
+        const d = r.data || {};
+        if (label) {
+          label.textContent = d.uids
+            ? '重签中 ' + Math.min(d.cursor || 0, d.uids) + '/' + d.uids
+            : '重签中…';
+        }
+        if (d.error) {
+          toast('重签失败：' + d.error, 'bad');
           break;
         }
-        /* 把这一帧还给浏览器：滚动、按钮反馈都要靠它。 */
-        await new Promise((done) => setTimeout(done, 16));
+        if (d.done) {
+          const n = d.rewritten || 0;
+          const bad = d.failed || 0;
+          if (!n) toast('名单里没有带证书的旧链（' + (d.uids || 0) + ' 个应用都是对称密钥）', 'ok');
+          else toast('已重签 ' + n + ' 条旧链' + (bad ? '，失败 ' + bad : ''), bad ? 'warn' : 'ok');
+          break;
+        }
       }
     } finally {
       resignBtn.disabled = false;

@@ -132,6 +132,25 @@ pub fn dispatch(name: &str, mut args: Args, paths: &Paths) -> Result<J> {
         }
         "pi" => crate::pi::run(paths),
         "keys" => {
+            /* 后台跑法：界面点一下只起进程（立刻返回），再轮询 progress。
+               WebUI 的 exec 是同步的，整份名单一次跑完会把页面冻住。 */
+            if args.flag("start") {
+                return crate::keys::resign_start(
+                    paths,
+                    args.flag("dry_run"),
+                    args.flag("restore"),
+                );
+            }
+            if args.flag("progress") {
+                return crate::keys::resign_progress(paths);
+            }
+            if args.flag("resign_bg") {
+                return crate::keys::resign_bg(
+                    paths,
+                    args.flag("dry_run"),
+                    args.flag("restore"),
+                );
+            }
             if args.flag("all") {
                 let cursor = args
                     .int_or("cursor", 0)
