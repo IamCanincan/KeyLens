@@ -77,21 +77,14 @@ export function attachPager(stage, { active, position, preview, highlight, selec
     settle(commit ? gesture.index + gesture.direction : null);
   }
 
+  /* 点底栏直接换页，不做「旧页滑出 + 预览页滑入再换成真页」那套：
+     一次切换里页面要重建、要重新取数，滑完再整体替换，看起来就是抽一下。
+     横滑手势仍走预览（拖拽时用户预期有位移），点按则一步到位。 */
   function animateTo(target) {
     const index = position();
     if (index === target) return;
     clear();
-    if (index < 0 || !stage.animate || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
-      select(target);
-      return;
-    }
-    const neighbor = preview(target);
-    if (!neighbor) return;
-    gesture = { screen: active(), neighbor, direction: Math.sign(target - index), width: stage.clientWidth };
-    stage.appendChild(neighbor);
-    draw(0);
-    neighbor.getBoundingClientRect();
-    settle(target);
+    select(target);
   }
 
   stage.addEventListener('pointerup', (event) => finish(event, true));
