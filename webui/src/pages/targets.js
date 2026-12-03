@@ -224,6 +224,18 @@ async function bulk(pkgs, action, ctx) {
   ctx.refresh();
 }
 
+/* ? WebUI ??????? + ??????????????
+   ?????????????????localStorage ?????6 ???????? */
+export function prefetch() {
+  return load('apps', { mode: 'all' })
+    .then((r) => {
+      const rows = (r && r.data && r.data.rows) || [];
+      const here = rows.filter((x) => !x.system).map((x) => x.pkg);
+      return loadMeta(here, true);
+    })
+    .catch(() => {});
+}
+
 export async function render(ctx) {
   /* 一条 apps all 就够：core 那条路读 /data/system/packages.list（进程内缓存），
      不再为「第三方 / 系统」各起一次 pm。 */
