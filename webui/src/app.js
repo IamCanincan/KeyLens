@@ -164,7 +164,28 @@ export function back() {
 
 /* ---------- 主题（实现见 theme.js） ---------- */
 
-export const setTheme = theme.set;
+/* 状态栏底色：KSU 的管理器是 edge-to-edge，状态栏那块显示的就是页面自己的背景。
+   把根元素的 background-color 与 <meta name="theme-color"> 一起同步成 surface，
+   否则 WebView 底下那层默认底色会在顶栏上方露一条不同颜色的带。 */
+function syncThemeColor() {
+  const root = document.documentElement;
+  if (!root) return;
+  const bg = getComputedStyle(root).getPropertyValue('--md-sys-color-surface').trim();
+  if (!bg) return;
+  root.style.backgroundColor = bg;
+  let meta = document.head && document.head.querySelector('meta[name="theme-color"]');
+  if (!meta && document.head) {
+    meta = document.createElement('meta');
+    meta.setAttribute('name', 'theme-color');
+    document.head.appendChild(meta);
+  }
+  if (meta) meta.setAttribute('content', bg);
+}
+
+export const setTheme = (mode) => {
+  theme.set(mode);
+  syncThemeColor();
+};
 export const applyTheme = theme.apply;
 export const themeMode = theme.read;
 
@@ -489,17 +510,27 @@ async function apply(next, force) {
   updateHeader(shell, tab, next.sub);
   if (changed) {
     renderedPath = '';
-    shell.screen.scrollTop = 0;
     resetNavScroll();
   } else syncNavVisibility();
 
   const token = ++renderToken;
   const view = shell.view;
-  if (changed || !view.firstChild) {
+  /* 新页面先在后台渲染，好了再整体换掉。中间不插「读取中」骨架：骨架只有一屏高、
+     内容往往有十几屏，替换瞬间滚动高度从 0 弹到几千像素，粘性顶栏和底栏要跟着
+     重排一次，看起来就是「抽了一下」。只有真慢到 200ms 还没好时才插骨架。 */
+  let pendingTimer = 0;
+  if (!view.firstChild) {
     view.textContent = '';
     view.appendChild(spinner('读取中'));
+  } else if (changed) {
+    pendingTimer = setTimeout(() => {
+      if (token !== renderToken) return;
+      view.textContent = '';
+      view.appendChild(spinner('读取中'));
+    }, 200);
   }
   const node = await (prepared || renderPage(next));
+  clearTimeout(pendingTimer);
   if (token !== renderToken) return;
   const scroll = renderedPath === nextPath ? scrollPosition() : scrollByPath.get(nextPath) ?? 0;
   view.textContent = '';
@@ -564,6 +595,7 @@ export async function boot() {
   /* 动态取色在首屏之前铺好，避免先画一版固定粉再跳色。 */
 
   await applyDynamicColor();
+  syncThemeColor();
   buildShell();
   await checkContract();
   if (state.contractError) {

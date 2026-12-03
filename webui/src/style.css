@@ -250,6 +250,12 @@ body {
   min-height: 100%;
 }
 
+/* 状态栏是页面自己画的（edge-to-edge），根元素必须铺底色，
+   否则 WebView 默认底色会在最上面露一条。 */
+html {
+  background: var(--md-sys-color-surface);
+}
+
 body {
   background: var(--md-sys-color-surface);
   color: var(--md-sys-color-on-surface);
