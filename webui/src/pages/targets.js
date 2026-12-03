@@ -379,26 +379,28 @@ export async function render(ctx) {
     list = [...list].sort((a, b) => rank(a) - rank(b) || a.localeCompare(b));
     /* 批量操作只作用于「当前页签 + 当前搜索词」看到的这批包。 */
     const bar = el('div', 'kl-bulk');
+    /* 三个（排除档一个）动作常在，没活可做时置灰——
+       和「绑定应用」页同样的规则，避免同一套界面里有的藏有的不藏。 */
     if (view.tab === 'deny') {
-      bar.appendChild(btn('全部取消排除 ' + list.length, {
+      const undo = btn('全部取消排除 ' + list.length, {
         variant: 'tonal', onClick: () => bulk([...list], 'undeny', ctx),
-      }));
+      });
+      if (!list.length) undo.disabled = true;
+      bar.appendChild(undo);
     } else {
       const toAdd = list.filter((p) => !selected.has(p) && !denied.has(p));
       const toRemove = list.filter((p) => selected.has(p));
-      bar.appendChild(btn('全选' + (toAdd.length ? ' ' + toAdd.length : ''), {
-        variant: 'tonal', onClick: () => bulk(toAdd, 'add', ctx),
-      }));
-      bar.appendChild(btn('全不选' + (toRemove.length ? ' ' + toRemove.length : ''), {
-        variant: 'tonal', onClick: () => bulk(toRemove, 'remove', ctx),
-      }));
-      /* 反选 = 把「没选中的选上、选中的取消」，只算当前页签看得到的这批。 */
-      const flipOn = toAdd;
-      const flipOff = toRemove;
-      if (flipOn.length || flipOff.length) {
-        bar.appendChild(btn('反选 ' + (flipOn.length + flipOff.length), {
-          variant: 'tonal', onClick: () => invert(flipOn, flipOff, ctx),
-        }));
+      const spec = [
+        ['全选 ' + toAdd.length, toAdd.length, () => bulk(toAdd, 'add', ctx)],
+        ['全不选 ' + toRemove.length, toRemove.length, () => bulk(toRemove, 'remove', ctx)],
+        /* 反选 = 把「没选中的选上、选中的取消」，只算当前页签 + 搜索词看得到的这批。 */
+        ['反选 ' + (toAdd.length + toRemove.length), toAdd.length + toRemove.length,
+          () => invert(toAdd, toRemove, ctx)],
+      ];
+      for (const [label, n, run] of spec) {
+        const elBtn = btn(label, { variant: 'tonal', onClick: run });
+        if (!n) elBtn.disabled = true;
+        bar.appendChild(elBtn);
       }
     }
     listHost.appendChild(bar);
