@@ -255,8 +255,6 @@ const NAV_NEAR_TOP = 72;
 const COMPACT_ON = 40;
 const COMPACT_OFF = 6;
 let lastScroll = 0;
-let scrollDelta = 0;
-let scrolledAway = false;
 let navHidden = null;
 
 function scrollPosition() {
@@ -264,8 +262,9 @@ function scrollPosition() {
 }
 
 function syncNavVisibility() {
-  const secondary = TAB_BY_ID[current.tab].nav === false;
-  const hidden = secondary || scrolledAway;
+  /* 底栏只在二级页隐藏；滚动时时不再收起 —— 每帧切换 fixed 元素的
+     显隐会让整屏重绘，那正是「一顿一顿」的来源。 */
+  const hidden = TAB_BY_ID[current.tab].nav === false;
   if (hidden === navHidden) return;
   navHidden = hidden;
   shell.nav.classList.toggle('hidden', hidden);
@@ -276,8 +275,6 @@ function syncNavVisibility() {
 
 function resetNavScroll() {
   lastScroll = scrollPosition();
-  scrollDelta = 0;
-  scrolledAway = false;
   navHidden = null;
   shell.bar.classList.toggle('compact', lastScroll > COMPACT_ON);
   syncNavVisibility();
@@ -289,20 +286,9 @@ function attachScroll() {
     queued = false;
     if (!current.tab) return;
     const position = scrollPosition();
-    const delta = position - lastScroll;
     lastScroll = position;
     if (position > COMPACT_ON) shell.bar.classList.add('compact');
     else if (position < COMPACT_OFF) shell.bar.classList.remove('compact');
-    if (TAB_BY_ID[current.tab].nav === false) return;
-    const remaining = shell.screen.scrollHeight - shell.screen.clientHeight - position;
-    if (delta && Math.sign(delta) !== Math.sign(scrollDelta)) scrollDelta = 0;
-    scrollDelta += delta;
-    if (position < NAV_NEAR_TOP || scrollDelta < -NAV_SCROLL_SLOP) {
-      scrolledAway = false;
-    } else if (scrollDelta > NAV_SCROLL_SLOP && remaining > 1) {
-      scrolledAway = true;
-    }
-    syncNavVisibility();
   };
   /* 滚动事件按帧合并：每帧最多读一次 scrollTop、改一次类名。 */
   shell.screen.addEventListener('scroll', () => {
@@ -490,8 +476,7 @@ async function apply(next, force) {
   shell.screen.scrollTop = scroll;
   renderedPath = nextPath;
   lastScroll = scrollPosition();
-  scrollDelta = 0;
-  shell.bar.classList.toggle('compact', lastScroll > 18);
+  shell.bar.classList.toggle('compact', lastScroll > COMPACT_ON);
 }
 
 /**

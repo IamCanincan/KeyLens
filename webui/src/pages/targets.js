@@ -107,6 +107,11 @@ function fillRow(row, pkg) {
     if (info.icon) {
       const img = el('img', 'kl-app-pic');
       img.alt = '';
+      /* 异步解码 + 固定尺寸：图标在滚动中插入时不再触发同步解码和重排。 */
+      img.decoding = 'async';
+      img.loading = 'lazy';
+      img.width = 38;
+      img.height = 38;
       img.src = 'data:image/webp;base64,' + info.icon;
       avatar.appendChild(img);
     } else {

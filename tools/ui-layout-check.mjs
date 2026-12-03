@@ -496,7 +496,7 @@ try {
     await assertNav('触屏 · 一级页松手切到功能并清理预览', "location.hash === '#/features' && !document.querySelector('.kl-screen-preview')");
     await run("document.head.appendChild(Object.assign(document.createElement('style'), {textContent: '.kl-view:has(.kl-entry)::after { content: \"\"; display: block; height: 800px }'})); document.querySelector('.kl-screen').scrollTop = 120");
     await sleep(250);
-    await assertNav('滚动 · 功能页向下浏览时收起底栏', "document.querySelector('.kl-screen').scrollTop === 120 && document.querySelector('.kl-nav').inert");
+    await assertNav('滚动 · 功能页向下浏览时底栏常驻（滚动不再切换显隐）', "document.querySelector('.kl-screen').scrollTop === 120 && !document.querySelector('.kl-nav').inert");
     await run("document.querySelector('.kl-entry').click()");
     await sleep(420);
     await swipeLeft();

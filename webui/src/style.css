@@ -326,6 +326,8 @@ a {
   overflow: hidden auto;
   overscroll-behavior: contain;
   touch-action: pan-y pinch-zoom;
+  /* 追加行（「再看 N 个」）时不调整滚动位置，否则列表会往上一顶。 */
+  overflow-anchor: none;
   background: var(--md-sys-color-surface);
 }
 
@@ -375,22 +377,15 @@ a {
 }
 
 .kl-topbar-title {
-  /* headlineMedium 28sp → 滚动折叠后 titleLarge 22sp。
-     用 transform 缩，不动 font-size：改字号会让粘性顶栏每帧重排，
-     滚到阈值附近来回抖，看起来像抽搐。 */
-  font-size: 28px;
-  line-height: 1.2;
+  /* 固定字号，不再随滚动改变大小：WebView 里改字号/缩放都会让粘性顶栏
+     重新布局，滚到阈值附近就抖。收起只换底色和细分隔线。 */
+  font-size: 26px;
+  line-height: 1.25;
   font-weight: 600;
   letter-spacing: -0.2px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  transform-origin: left center;
-  transition: transform var(--kl-dur) var(--kl-ease);
-}
-
-.kl-topbar.compact .kl-topbar-title {
-  transform: scale(0.79);
 }
 
 .kl-topbar-tools {
@@ -1622,6 +1617,9 @@ textarea.kl-input {
   text-align: left;
   color: inherit;
   width: 100%;
+  /* 一百多行时只渲染视口附近：WebView 里滚动卡顿的大头是整页重绘。 */
+  content-visibility: auto;
+  contain-intrinsic-size: auto 64px;
 }
 
 /* 证书链不是可点的板块，只留「点 + 两行字」，不铺卡片底。 */
