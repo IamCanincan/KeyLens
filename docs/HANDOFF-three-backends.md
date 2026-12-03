@@ -30,6 +30,7 @@ Expressive 重做，参考 Opticon）
   | `14a9481` | P3.4：`BackendAdapter` 补 keybox 面（`keybox_path`/`read_keybox`/`write_keybox`）+ `keybox-save backend=` + 9 条 parity 臂 |
   | `9116af3` | P4：主页三家矩阵改吃 `backends`（版本 + 能力位 + `config-only` 档），不做后端选择器；产物重建 |
   | `827374f` | P4.5：界面设计层按 Material 3 Expressive 重做（`app.css` 整份重写 + `screens.js` 原语 + `theme.js` 表面着色）；新增 `tools/md3e-build/shots.mjs` 截图台架 |
+  | `0b839d5` | P4.5 二轮：功能页「这一版能做什么」能力卡（caps 驱动）、主页提示收紧、窄屏英雄卡；`ui-shape` 断言改认设计令牌 |
 
 - 远端已推送同名分支。`git log --oneline main..refactor/three-backends` 可看全部。
 
@@ -293,12 +294,31 @@ Kotlin / Jetpack Compose 的 Material 3 Expressive 应用，可抄的是**设计
   （sha256 与本地产物一致），**待用户在设备上解锁后打开 WebUI 复核**（当时锁屏，无法自动进）。
 - 提交：`827374f`。
 
-### 9.4 已知没做完 / 下一步可做
+### 9.4 第二轮（`0b839d5`）：数据驱动的能力卡 + 窄屏
 
-1. 真机复核（解锁后打开 WebUI，看浅色/深色、导航药丸、英雄卡 2×2）。
+- 功能页底部补了一张 `panel` 卡「这一版能做什么」：直接读 `backends` 报的 `caps`
+  （`capsLabel()` 同一套短标签），**只画当前生效那一家**；互斥、或 `backends` 读失败时
+  不画 —— 能力位是"这家能做什么"，没读到就别画成"什么都不能做"。
+- 主页提示收成一句（原来把能力位也写在主页，和功能页重复）；`● 当前生效的就是这一家`
+  这句字面量必须留 —— `verify.mjs` 的 `must` 列表认它。
+- 窄屏：英雄卡顶行 `flex-wrap:nowrap`（360px 下状态芯片原本会掉到第二行），
+  `<=380px` 名字降到 20px（24px 时 `OhMyKeymint` 会从词中间折断）。
+- 闸门同步：`tests/ui-shape.js` 里三条"源码字面量"断言改认设计令牌 ——
+  圆角 `--kl-r-xl`、行底色 `--kl-row-bg`（可回退到 surface-container-high）、
+  分组标签不再挂光圈点（Opticon 的 `GroupTitle` 就是一行主色小标题）。
+  改字面量是有意的：像素值归设计层，闸管的是"组首大角 / 行距 2 / 行面 !important"这些行为。
+- `tools/md3e-build/shots.mjs` 加 `--w <px>`（窄屏截图）与 `--subat <菜单项>`
+  （进二级页再跑 `--eval`，查 DOM 用）。
+
+### 9.5 已知没做完 / 下一步可做
+
+1. **真机复核仍是唯一缺口**：产物已两次 push 到 `/data/adb/modules/keylens/webroot/`
+   （最新 sha256 `49eeea72…`，845,096 字节，与本地一致）；设备当时是安全锁屏
+   （`isKeyguardShowing=true`、`wm dismiss-keyguard` 只弹出 PIN），自动进不去。
+   解锁后从 KernelSU 点「<>」自查：浅/深两套、导航药丸、英雄卡 2×2、功能页能力卡。
 2. 顶栏还是「滚动后 22px 标题淡入」的旧行为；Opticon 是大标题栏随滚动收起 —— 要动
    `app.js` 的 `injectSheet` 与 `md-top-app-bar` 的 `large` 模式，风险比 CSS 高，未做。
-3. 功能页四行菜单下面空一大片；可以按 Opticon 的 `FeatureInfoCard` 补一块「这一版能做什么」，
-   但内容要能被 `verify.mjs` 断言兜住，别写会过期的描述。
-4. `log` 页的四颗行数芯片在 360px 屏上可能折行，需要真机窄屏确认。
+3. `log` 页的四颗行数芯片在 360px 屏上会折成两行（可以，不挤）；真机窄屏再确认一次。
+4. 如果以后要按能力位**隐藏入口**（比如 Tricky 没 identity 就不画身份卡），得先让
+   配置页的渲染也读 `caps`——现在是按 `backend` 名字分叉（三份文件格式本来就不同）。
 
