@@ -802,10 +802,88 @@ a {
   isolation: isolate;
 }
 
-/* 设备身份页：比 hero 矮一点，指纹是主角，别再让整张卡空着。 */
+/* 设备身份页：头部是「图标 + 机型/厂商」，中间指纹，底下一行换身份。 */
 .kl-identity {
-  gap: 10px;
+  gap: 14px;
   padding: 16px var(--kl-content-inset);
+}
+
+.kl-identity-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.kl-identity-badge {
+  flex: none;
+  width: 40px;
+  height: 40px;
+  border-radius: 14px;
+  display: grid;
+  place-items: center;
+  background: var(--md-sys-color-primary-container);
+  color: var(--md-sys-color-on-primary-container);
+}
+
+.kl-identity-badge .kl-icon {
+  width: 22px;
+  height: 22px;
+}
+
+.kl-identity-who {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.kl-identity-name {
+  font-size: 18px;
+  line-height: 1.25;
+  font-weight: 600;
+  letter-spacing: -0.2px;
+}
+
+.kl-identity-maker {
+  font-size: 12.5px;
+  color: var(--md-sys-color-on-surface-variant);
+}
+
+/* 换身份是这张卡唯一的动作，用一条上分隔线把它和读数分开。 */
+.kl-identity-act {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 12px 0 0;
+  border: 0;
+  border-top: 1px solid var(--kl-hairline);
+  background: none;
+  color: var(--md-sys-color-primary);
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.kl-identity-act .kl-icon {
+  width: 18px;
+  height: 18px;
+}
+
+.kl-identity-act-text {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.kl-identity-act-hint {
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--md-sys-color-on-surface-variant);
+}
+
+.kl-identity-act .kl-icon:last-child {
+  margin-left: auto;
+  opacity: 0.9;
 }
 
 .kl-fingerprint {

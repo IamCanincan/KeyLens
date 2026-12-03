@@ -7,12 +7,12 @@
 
 import { load, write, identities, b64 } from '../api.js';
 import {
-  el, card, chip, btn, iconBtn, toast, row, section, pageHead, empty, icon, sheet, closeDialog,
+  el, card, chip, iconBtn, toast, row, section, pageHead, empty, icon, sheet, closeDialog,
   menuRow, panelGroup,
 } from '../ui.js';
 import { render as profilesPage } from './profiles.js';
 
-const draft = { loaded: false, fingerprint: '', patch: '', label: '', base: '' };
+const draft = { loaded: false, fingerprint: '', patch: '', label: '' };
 
 function seedDraft(data) {
   const map = {};
@@ -20,37 +20,32 @@ function seedDraft(data) {
   draft.fingerprint = map.FINGERPRINT || '';
   draft.patch = map.SECURITY_PATCH || '';
   draft.label = (data && data.model) || '';
-  draft.base = draft.fingerprint + '\n' + draft.patch;
   draft.loaded = true;
 }
 
-function payload() {
-  return ['FINGERPRINT=' + draft.fingerprint, 'SECURITY_PATCH=' + draft.patch].join('\n');
+function payload(fp, patch) {
+  return ['FINGERPRINT=' + fp, 'SECURITY_PATCH=' + patch].join('\n');
 }
 
-function dirty() {
-  return draft.fingerprint + '\n' + draft.patch !== draft.base;
-}
-
-async function save(ctx) {
-  if (!draft.fingerprint) {
-    toast('先选一份身份', 'bad');
+async function apply(pick, ctx) {
+  if (!pick.FINGERPRINT) {
+    toast('这份身份没有指纹，换一份', 'bad');
     return;
   }
-  const r = await write('identity-save', { data: b64(payload()) });
+  const r = await write('identity-save', { data: b64(payload(pick.FINGERPRINT, pick.SECURITY_PATCH || '')) });
   if (!r.ok) {
-    toast('保存失败：' + r.error, 'bad');
+    toast('切换失败：' + r.error, 'bad');
     return;
   }
-  toast('身份已保存，GMS 会重新读取', 'ok');
+  toast('已切到 ' + (pick.MODEL || pick.label || '这份身份') + '，GMS 会重新读取', 'ok');
   draft.loaded = false;
   ctx.refresh();
 }
 
-/* 目录项只取指纹与安全补丁，其余字段由 core 推导。 */
+/* 目录项只取指纹与安全补丁，其余字段由 core 推导。点一份就直接切过去。 */
 function picker(ctx) {
   const box = el('div', 'kl-picker');
-  box.appendChild(el('p', 'kl-hint', '来自模块随包的 fingerprints 目录，离线可用'));
+  box.appendChild(el('p', 'kl-hint', '来自模块随包的 fingerprints 目录，离线可用；点一份即时生效'));
   const list = el('div', 'kl-pick-list');
   box.appendChild(list);
   identities().then((entries) => {
@@ -71,10 +66,8 @@ function picker(ctx) {
       item.appendChild(icon(on ? 'check' : 'chevron'));
       item.addEventListener('click', () => {
         closeDialog();
-        if (e.FINGERPRINT) draft.fingerprint = e.FINGERPRINT;
-        if (e.SECURITY_PATCH) draft.patch = e.SECURITY_PATCH;
-        draft.label = e.MODEL || e.label || draft.label;
-        ctx.refresh();
+        if (on) return;
+        apply(e, ctx);
       });
       list.appendChild(item);
     }
@@ -106,47 +99,30 @@ export async function render(ctx) {
     }),
   ]));
 
-  /* 当前身份：只读，值全部由指纹推导。 */
+  /* 当前身份：只读，值全部由指纹推导；底部一行就是换身份的唯一入口。 */
   const cur = card('kl-identity');
-  const top = el('div', 'kl-hero-top');
-  const pill = el('span', 'kl-hero-pill');
-  pill.appendChild(icon('identity'));
-  pill.appendChild(el('span', null, d.model || draft.label || '未知机型'));
-  top.appendChild(pill);
-  if (d.manufacturer) top.appendChild(chip(d.manufacturer));
+  const top = el('div', 'kl-identity-head');
+  const badge = el('span', 'kl-identity-badge', icon('identity'));
+  top.appendChild(badge);
+  const who = el('div', 'kl-identity-who');
+  who.appendChild(el('span', 'kl-identity-name', d.model || draft.label || '未知机型'));
+  who.appendChild(el('span', 'kl-identity-maker', d.manufacturer || '厂商未知'));
+  top.appendChild(who);
   cur.appendChild(top);
   cur.appendChild(el('p', 'kl-fingerprint mono', d.fingerprint || '—'));
   const meta = el('div', 'kl-inline');
   meta.appendChild(chip('补丁 ' + (d.security_patch || '—')));
   meta.appendChild(chip('Android ' + (d.os_version || '—')));
   cur.appendChild(meta);
+
+  const swap = el('button', 'kl-identity-act');
+  swap.type = 'button';
+  swap.appendChild(el('span', 'kl-identity-act-text', '换一份身份'));
+  swap.appendChild(el('span', 'kl-identity-act-hint', '从随包目录挑'));
+  swap.appendChild(icon('chevron'));
+  swap.addEventListener('click', () => sheet({ title: '选择身份', content: picker(ctx) }));
+  cur.appendChild(swap);
   page.appendChild(section('当前身份', cur));
-
-  /* 换一份：只给预设，不给手改。 */
-  const edit = card('kl-card-pad');
-  edit.appendChild(row('选中机型', draft.label || '—'));
-  edit.appendChild(row('安全补丁', chip(draft.patch || '—')));
-  edit.appendChild(el('p', 'kl-hint kl-hint-tight',
-    '只能从随包目录里挑：顺手改指纹很容易拼出与补丁不自洽的组合，Play 会只给 BASIC。要换就整条换。'));
-
-  const acts = el('div', 'kl-actions');
-  acts.appendChild(btn('从目录选择', {
-    variant: 'tonal',
-    onClick: () => sheet({ title: '选择身份', content: picker(ctx) }),
-  }));
-  const saveBtn = btn('保存并生效', { variant: 'filled', onClick: () => save(ctx) });
-  const dirtyChip = chip('有未保存的改动', 'warn');
-  acts.appendChild(dirtyChip);
-  acts.appendChild(saveBtn);
-  edit.appendChild(acts);
-
-  const syncDirty = () => {
-    const on = dirty();
-    saveBtn.disabled = !on;
-    dirtyChip.style.display = on ? '' : 'none';
-  };
-  syncDirty();
-  page.appendChild(section('换一份身份', edit));
 
   /* 推导结果，让人看清这份预设会变成什么。 */
   const derived = card('kl-card-pad');
