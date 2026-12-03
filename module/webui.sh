@@ -91,11 +91,11 @@ ICONS_SUBDIR="icons"
 #       所以命令层自报一个号，界面拿自己期望的号比：对不上就横幅 + 停写，
 #       而不是拿旧解析去画新数据。改任何命令的**输出形状**都要 +1。
 KL_API=4
-KL_COMMANDS="status env targets target-meta apps icons log clear-log props props-apply \
-props-on props-off boot-hash props-boot-hash restore-app restore-apps remove-apps set-mode \
+KL_COMMANDS="status env targets target-meta apps icons \
+restore-app restore-apps remove-apps set-mode \
 backend-info backends teesim-save omk-save-injector omk-save-config tricky-save-patch tricky-drop-patch keybox-save \
 sync help contract excluded teesim-profiles tee-status tricky-patches omk-restart teesim-overrides \
-teesim-save-overrides teesim-profile-new teesim-profile-del doctor backups backup-restore update-fetch update-install"
+teesim-save-overrides teesim-profile-new teesim-profile-del"
 
 # ---------- 通用小工具 ----------
 # 说明：换行常量。查表一律用「$NL + 键 + =」作锚点做参数展开，
@@ -790,7 +790,7 @@ cmd_backends() {
 }
 
 cmd_status() {
-    local desc state masking ino p alive lines bytes mtime bname conflict
+    local desc state ino p alive lines bytes mtime bname conflict
     local teesim_st tricky_st omk_st target_exists target_writable
 
     detect_backend "$MODDIR"
@@ -845,9 +845,6 @@ cmd_status() {
     kv target_writable "$target_writable"
     kv target_mtime "$mtime"
 
-    if props_disabled; then masking=off; else masking=on; fi
-    kv props_masking "$masking"
-    kv props_off_file "$KL_PROPS_OFF"
 
     # 守护进程：pids 文件里仍存活的进程数
     alive=0; p=""
@@ -1109,87 +1106,6 @@ cmd_apps() {
     esac
 }
 
-# ---------- 日志 ----------
-cmd_log() {
-    local n
-
-    n=$(clamp_int "$ARG" 60 1 400)
-    if [ -f "$KL_LOG" ]; then
-        tail -n "$n" "$KL_LOG" 2>/dev/null
-        return 0
-    fi
-    # 缓冲不存在时回退 logcat（重启即清空，仅作兜底）
-    logcat -d -s KeyLens 2>/dev/null | tail -n "$n"
-}
-
-
-# ---------- 属性 ----------
-# 说明：期望值表来自 lib/props.sh，与 apply_resetprop 同源；当前值交给 props_plan
-#       （一次 getprop + 一次 awk）。awk 不在或属性区读空时逐键回落，两条路输出
-#       逐字节同形 —— 界面这一屏必须两边都好看，不然老设备上会空一格。
-cmd_props() {
-    local name expected needle replacement cur st out="" rc=0
-
-    out=$(props_plan display 2>/dev/null); rc=$?
-    if [ "$rc" = 0 ] && [ -n "$out" ]; then
-        printf '%s\n' "$out"
-        return 0
-    fi
-
-    while read -r name expected; do
-        [ -n "$name" ] || continue
-        prop_now "$name"; cur="$PROP_NOW"
-        if [ -z "$cur" ]; then st=missing
-        elif [ "$cur" = "$expected" ]; then st=ok
-        else st=diff
-        fi
-        tsv "$name" "$cur" "$expected" "$st"
-    done <<PAIRS
-$(props_expect_pairs)
-PAIRS
-
-    while read -r name needle replacement; do
-        [ -n "$name" ] || continue
-        prop_now "$name"; cur="$PROP_NOW"
-        case "$cur" in
-            '')          st=absent ;;
-            *"$needle"*) st=diff ;;
-            *)           st=ok ;;
-        esac
-        tsv "$name" "$cur" "不含 $needle（则改写为 $replacement）" "$st"
-    done <<RULES
-$(props_expect_rules)
-RULES
-}
-
-# ---------- Verified Boot 哈希（ro.boot.vbmeta.digest） ----------
-# 说明：这是修复项，不属于上面的伪装开关：只要配置了，开关关着也应用。
-#       值由用户从 KeyAttestation 等可信来源取到后填进来；只接受 64/128 位
-#       十六进制（sha256/sha512），避免把错串写进属性。
-cmd_boot_hash() {
-    local raw="" current status mode src eff line
-
-    [ -f "$KL_BOOT_HASH" ] && raw=$(tr -d '[:space:]' < "$KL_BOOT_HASH" 2>/dev/null | tr 'A-F' 'a-f')
-    mode=$(boot_hash_mode)
-    line=$(boot_hash_source)          # 「来源<TAB>值」；手动/off 档也会读，界面要说清"自动会取到什么"
-    src=${line%%	*}
-    eff=$(boot_hash_get)
-    prop_now ro.boot.vbmeta.digest; current="$PROP_NOW"
-    case "$mode" in
-        off)     status=off ;;
-        invalid) status=invalid ;;
-        '')      status=unset ;;
-        *)       if [ -z "$eff" ]; then status=unset
-                 elif [ "$current" = "$eff" ]; then status=ok
-                 else status=mismatch; fi ;;
-    esac
-    kv mode "$mode"
-    kv configured "$raw"
-    kv source "$src"
-    kv effective "$eff"
-    kv current "$current"
-    kv status "$status"
-}
 
 
 
@@ -1360,13 +1276,6 @@ cmd_help() {
   target-meta            目标条目元数据（token<TAB>base<TAB>kind<TAB>detail）
   apps                   已安装的第三方应用
   icons <包名,...>       从桌面图标缓存导出 PNG 与显示名（包名<TAB>显示名<TAB>相对路径）
-  log <行数>             日志缓冲末尾内容
-  clear-log              清空日志缓冲
-  props                  属性名/当前值/期望值/状态（TAB 分隔）
-  props-apply            立刻按期望表写一次属性
-  props-on|props-off     开关开机属性伪装
-  boot-hash              读取 Verified Boot 哈希配置与当前 digest
-  props-boot-hash <值|auto|off> 保存并立即应用 verifiedBootHash（auto=从当前后端的配置取，off=不写 digest）
   restore-app <包名>     把未纳入或已排除的应用加入目标名单
   restore-apps <包名,...> 批量加入（逗号分隔；只写一次目标文件）
   remove-apps <包名,...> 批量移出（逗号分隔；只写一次；至少保留一条）
@@ -1389,8 +1298,6 @@ cmd_help() {
   sync                   立即同步一次应用列表
   contract               自报命令层契约号与命令清单
   excluded               列出被人为排除（手动删除）的包名
-  update-fetch <地址|路径> 把更新包下载到模块目录 update.zip（不安装）
-  update-install          把已下载的 update.zip 交给管理器安装（重启生效）
 EOF
 }
 
@@ -1417,10 +1324,9 @@ if [ "${CMD#preview-}" != "$CMD" ]; then
     fi
 fi
 
-KL_WRITE_CMDS="props-apply props-on props-off props-boot-hash restore-app restore-apps \
-remove-apps set-mode teesim-save teesim-save-overrides omk-save-injector omk-save-config \
-tricky-save-patch tricky-drop-patch keybox-save sync clear-log omk-restart \
-teesim-profile-new teesim-profile-del backup-restore update-install"
+KL_WRITE_CMDS="restore-app restore-apps remove-apps set-mode teesim-save teesim-save-overrides \
+omk-save-injector omk-save-config tricky-save-patch tricky-drop-patch keybox-save sync \
+omk-restart teesim-profile-new teesim-profile-del"
 
 for _kl_c in $KL_WRITE_CMDS; do
     if [ "$_kl_c" = "$CMD" ]; then
@@ -1430,241 +1336,7 @@ for _kl_c in $KL_WRITE_CMDS; do
 done
 unset _kl_c
 
-# ---------- 备份列表（只读） ----------
-# 输出：名称 <TAB> 字节 <TAB> mtime <TAB> 它对应的后端文件
-# 只列"属于当前后端"的那些（映射表说了算），别的后端的备份在这里没有意义。
-cmd_backups() {
-    local f name tgt sz mt
-
-    detect_backend "$MODDIR"   # 读命令分派不会替它探测（与 backend-info / doctor 一致）
-
-    for f in "$KL_DIR"/*.bak; do
-        [ -f "$f" ] || continue
-        name="${f##*/}"
-        tgt=$(backup_target_for "$name") || continue
-        [ -n "$tgt" ] || continue
-        sz=$(wc -c < "$f" 2>/dev/null | tr -d ' ')
-        mt=$(stat -c %Y "$f" 2>/dev/null)
-        tsv "$name" "${sz:-0}" "${mt:-0}" "$tgt"
-    done
-}
-
-# ---------- 体检（只读） ----------
-# 说明：用户说"不生效"时，最费时间的是判断坏在哪一层。这里按依赖顺序把各层过一遍，
-#       每项给 ok/warn/bad/skip 和一句"下一步"。**只读**：不写任何文件、不重启后端，
-#       所以可以随便点。skip 不是失败，是"这一家/这一环境没有这个面"。
-# 输出：先 4 行汇总 kv（checks/bad/warn/skip），再每项一行 TSV：
-#       名称 <TAB> 状态 <TAB> 说明 <TAB> 下一步
-# 用法：cmd_doctor
-cmd_doctor() {
-    local rows="" have_backend=0 np=0 pid pfile lk p nl_ ni dif cur raw ino counts others
-
-    detect_backend "$MODDIR"   # 读路径的分派不会代替命令自己探测（与 backend-info 一致）
-
-    _doc() {
-        rows="$rows$1$TAB$2$TAB$3$TAB${4:-}$NL"
-    }
-
-    if kl_is_root; then _doc '权限' ok '以 root 运行' ''
-    else _doc '权限' bad '不是 root' '在管理器里给本模块 / WebUI root 权限'; fi
-
-    if [ -n "$KL_BACKEND" ]; then
-        have_backend=1
-        _doc '后端' ok "$(backend_name) · 配置 $TARGET_FILE" ''
-    else
-        _doc '后端' bad '没探测到已启用的后端' '装好 OMK / TEESimulator / TrickyStore 之一并启用'
-    fi
-
-    if [ "$have_backend" = 1 ]; then
-        # 守护进程：只数"cmdline 认得出本模块"的（名单里的旧 pid 可能已经被复用）
-        pfile="${KL_DIR}/.kl_daemon_pids.list"
-        if [ -f "$pfile" ]; then
-            while read -r pid; do
-                [ -n "$pid" ] && kl_pid_is_ours "$pid" && np=$((np + 1))
-            done < "$pfile"
-        fi
-        if [ "$np" -gt 0 ]; then _doc '守护进程' ok "$np 个进程在跑" ''
-        else _doc '守护进程' bad '没有守护进程在跑' '现在装/卸应用不会自动进名单：重启一次，或重新刷入模块'; fi
-
-        if [ -f "$TARGET_FILE" ]; then
-            if [ -w "$TARGET_FILE" ]; then _doc '目标文件' ok "$TARGET_FILE 存在且可写" ''
-            else _doc '目标文件' warn "$TARGET_FILE 不可写" '检查是否被别的模块或后端改成了只读'; fi
-        else
-            _doc '目标文件' bad "不存在：$TARGET_FILE" '让后端先跑一轮生成默认文件，或在「目标名单」页底部点「立即同步一次」'
-        fi
-
-        # 名单 vs 已装：**只比数量**（不逐个对），所以文案里写清"可能"。
-        # 读不到时不许折成 0 条 —— 那会把"回退实现坏了"报成"你的名单少了 131 条"，
-        # 还会顺手递给你一个「立即同步一次」的按钮。
-        if _nl=$(current_target_apps 2>/dev/null); then
-            nl_=$(printf '%s\n' "$_nl" | sed '/^[[:space:]]*$/d' | wc -l | tr -d ' ')
-        else
-            nl_=""
-            _doc '名单' bad '名单读不到：回退实现缺参照脚本' '重装完整包（这一版的正式实现是 bin/keylens）'
-        fi
-        ni=$(cmd package list packages -3 --user all 2>/dev/null | grep -c . )
-        # 三件事分开报：名单读不到（上面那颗 bad 已经说了，别再补一行错的）、
-        # 已装读不到（skip）、两者都可读（比数量）。
-        # 以前这里只有一个 `else` 兜底写「读不到已装应用列表」—— 在真机上量到的读数是
-        # 回退层读不到**名单**时，已装其实读得好好的（129 条），却被这一行甩锅给已装。
-        if [ -z "$nl_" ]; then
-            :
-        elif [ "${ni:-0}" -gt 0 ]; then
-            if [ "${nl_:-0}" -lt "$ni" ]; then
-                _doc '名单' warn "已装 $ni 个 · 名单 $nl_ 条（只比数量，可能只是你手动排除过）" '点「立即同步一次」，或等下一次安装/卸载自动触发'
-            else
-                _doc '名单' ok "已装 $ni 个 · 名单 $nl_ 条" ''
-            fi
-        else
-            _doc '名单' skip '读不到已装应用列表' ''
-        fi
-
-        backend_keybox_path
-        if [ ! -f "$KEYBOX_PATH" ]; then
-            _doc 'keybox' bad "不存在：$KEYBOX_PATH" '在「密钥箱」页粘贴一份，或让后端生成默认 keybox'
-        else
-            raw="${AWK_CMD:-$(find_awk)}"
-            if [ -n "$raw" ] && [ -f "${KL_PATCH%/*}/keybox_check.awk" ]; then
-                if ino=$($raw -v backend="$KL_BACKEND" -f "${KL_PATCH%/*}/keybox_check.awk" "$KEYBOX_PATH" 2>&1); then
-                    # 结构合格之后再看**有效期**（与 Rust 侧同一句话）。只在有 openssl 的机器上算：
-                    # 设备上没有 openssl，这一格就照旧只说"结构通过" —— 回退层本来就是参照实现。
-                    # 注意这段必须**内联在 cmd_doctor 里**：对拍的 harness 只 sed 抽 cmd_doctor 本体，
-                    # 放在函数外面的辅助函数它看不到（第一版就是这么红的：not found）。
-                    _kx=""
-                    if command -v openssl >/dev/null 2>&1; then
-                        _kdir=$(mktemp -d 2>/dev/null)
-                        if [ -n "$_kdir" ]; then
-                            "$raw" -v d="$_kdir" '/BEGIN CERTIFICATE/{n++; cur=d "/c" n ".pem"} cur{print > cur} /END CERTIFICATE/{cur=""}' "$KEYBOX_PATH" 2>/dev/null
-                            _kbest=""; _kday=""
-                            for _one in "$_kdir"/c*.pem; do
-                                [ -f "$_one" ] || continue
-                                _end=$(openssl x509 -in "$_one" -noout -enddate 2>/dev/null | sed 's/^notAfter=//')
-                                [ -n "$_end" ] || continue
-                                _iso=$(date -u -d "$_end" +%Y-%m-%d 2>/dev/null) || continue
-                                _d=$(( ( $(date -u -d "$_end" +%s 2>/dev/null || echo 0) - $(date -u +%s) ) / 86400 ))
-                                if [ -z "$_kday" ] || [ "$_d" -lt "$_kday" ]; then _kday="$_d"; _kbest="$_iso"; fi
-                            done
-                            [ -n "$_kbest" ] && _kx="$_kbest $_kday"
-                            rm -rf "$_kdir" 2>/dev/null
-                        fi
-                    fi
-                    _kd=${_kx##* }; _ki=${_kx% *}
-                    if [ -n "$_kx" ] && [ "$_kd" -lt 0 ] 2>/dev/null; then
-                        _doc 'keybox' bad "证书已于 $_ki 过期（早 $((-_kd)) 天）" '在「密钥箱」页换一份有效期内（未过期）的 keybox'
-                    elif [ -n "$_kx" ] && [ "$_kd" -le 7 ] 2>/dev/null; then
-                        _doc 'keybox' warn "${KEYBOX_PATH##*/} 结构通过校验 · 证书 $_ki 到期（还有 $_kd 天）" '快到期的 keybox 会在到期那天让 attestation 失效，提前换一份'
-                    elif [ -n "$_kx" ]; then
-                        _doc 'keybox' ok "${KEYBOX_PATH##*/} 结构通过校验 · 证书 $_ki 到期" ''
-                    else
-                        _doc 'keybox' ok "${KEYBOX_PATH##*/} 结构通过校验" ''
-                    fi
-                else
-                    _doc 'keybox' bad "结构不合格：${ino#err$TAB}" '在「密钥箱」页重新粘贴一份完整的 keybox.xml'
-                fi
-            else
-                _doc 'keybox' skip '缺少 awk 或校验脚本，跳过结构检查' ''
-            fi
-        fi
-
-        if props_disabled; then
-            _doc '属性伪装' ok '开机写入已关闭（开关文件存在）' ''
-        else
-            dif=0
-            while read -r p raw; do
-                [ -n "$p" ] || continue
-                prop_now "$p"; cur="$PROP_NOW"
-                [ -n "$cur" ] && [ "$cur" = "$raw" ] || dif=$((dif + 1))
-            done <<PAIRS
-$(props_expect_pairs)
-PAIRS
-            if [ "${dif:-0}" -gt 0 ]; then
-                _doc '属性伪装' warn "开机写入已开启，$dif 项与期望值不符" '点「立即应用一次」；仍不符就看属性页里那几行的当前值'
-            else
-                _doc '属性伪装' ok '开机写入已开启，对照项全部一致' ''
-            fi
-        fi
-
-        # 这一项必须按**三态**判：auto 档没有配置文件，但生效值是从当前后端取来的，
-        # 直接读文件会把「自动档一切正常」报成跳过（真机就这么红过一次）。
-        bh_mode=$(boot_hash_mode)
-        raw=$(boot_hash_get)
-        prop_now ro.boot.vbmeta.digest
-        cur=$(printf '%s' "${PROP_NOW:-}" | tr 'A-F' 'a-f')
-        if [ "$bh_mode" = off ]; then
-            _doc '启动哈希' skip '已设为不写 vbmeta digest' ''
-        elif [ "$bh_mode" = invalid ]; then
-            _doc '启动哈希' skip '配置值不是十六进制，这一项没生效' '在「属性伪装」页重填，或改回自动'
-        elif [ -z "$raw" ]; then
-            _doc '启动哈希' skip '自动档但后端没给出值' ''
-        elif [ "$cur" = "$raw" ]; then
-            if [ "$bh_mode" = manual ]; then
-                _doc '启动哈希' ok '当前值等于配置值' ''
-            else
-                _doc '启动哈希' ok '自动取到的值与当前值一致' ''
-            fi
-        elif [ "$bh_mode" = manual ]; then
-            _doc '启动哈希' warn '当前值与配置值不一致' '点「保存并应用」重写一次；重启后仍不一致说明这台设备的值变了'
-        else
-            _doc '启动哈希' warn '自动取到的值与当前值不一致' '点「保存并应用」重写一次；重启后仍不一致说明这台设备的值变了'
-        fi
-
-        ino=$(find_inotify_cmd)
-        if [ -n "$ino" ]; then _doc '监听工具' ok "${ino%%:*}" ''
-        else _doc '监听工具' bad '没找到 inotify 工具' '模块靠它感知安装/卸载；这期间只能手动同步'; fi
-
-        lk="${KL_DIR}/.kl_lock"
-        if [ -d "$lk" ]; then
-            p=$(cat "$lk/pid" 2>/dev/null)
-            if [ -n "$p" ] && kl_lock_holder_alive "$p"; then
-                _doc '并发锁' warn "正在写入（pid $p）" '等几秒再试；长期不释放的会在日志里留一条'
-            else
-                _doc '并发锁' warn '有残留锁，持有者已不在' '不用管，下一次写入会自动接管'
-            fi
-        else
-            _doc '并发锁' ok '空闲' ''
-        fi
-
-        # 名单共用：同一份 target 文件可能有别的模块也在写（Tricky-Addon 的自动更新、
-        # TSupport-A 的自动同步）。两边各写各的，用户只会看见"名单自己变了"。
-        others=""
-        if [ -d /data/adb/modules/TA_utl ] || [ -d /data/adb/modules/.TA_utl ]; then
-            others='Tricky-Addon（更新目标名单）'
-        fi
-        if [ -d /data/adb/modules/tsupport-advance ]; then
-            others="${others:+$others、}TSupport-A"
-        fi
-        if [ -f /storage/emulated/0/stop-tspa-auto-target ] && [ -z "$others" ]; then
-            others='TSupport-A 留下的停更标记（模块不在了，标记还在）'
-        fi
-        if [ -n "$others" ]; then
-            _doc '名单共用' warn "还有别的东西在写同一份名单：$others" '二选一：卸掉它，或在它自己的界面里关掉自动同步'
-        else
-            _doc '名单共用' ok '没有别的工具在写这份名单' ''
-        fi
-
-        if [ -f "$KL_LOG" ]; then
-            _doc '日志' ok "${KL_LOG##*/} $(wc -c < "$KL_LOG" 2>/dev/null | tr -d ' ') 字节" ''
-        else
-            _doc '日志' skip '还没有日志文件（没发生过同步）' ''
-        fi
-    else
-        for p in '守护进程' '目标文件' '名单' 'keybox' '属性伪装' '启动哈希' '监听工具' '并发锁' '名单共用' '日志'; do
-            _doc "$p" skip '没有后端，跳过' ''
-        done
-    fi
-
-    counts=$(printf '%s' "$rows" | ${AWK_CMD:-awk} -F"$TAB" '{c[$2]++} END {printf "%d %d %d %d\n", c["ok"]+0, c["warn"]+0, c["bad"]+0, c["skip"]+0}')
-    set -- $counts
-    kv checks "$((${1:-0} + ${2:-0} + ${3:-0} + ${4:-0}))"
-    kv bad "${3:-0}"
-    kv warn "${2:-0}"
-    kv skip "${4:-0}"
-    print -r -- "$rows"
-}
-
 case "$CMD" in
-    doctor)      cmd_doctor ;;
-    backups)     cmd_backups ;;
     contract)    cmd_contract ;;
     excluded)    cmd_excluded ;;
     status)      cmd_status ;;
@@ -1697,20 +1369,9 @@ case "$CMD" in
     keybox-save) cmd_keybox_save "$ARG" ;;
     apps)        cmd_apps "$ARG" ;;
     icons)       cmd_icons ;;
-    log)         cmd_log ;;
-    clear-log)   cmd_clear_log ;;
-    props)       cmd_props ;;
-    props-apply) cmd_props_apply ;;
-    props-on)    cmd_props_switch on ;;
-    props-off)   cmd_props_switch off ;;
-    boot-hash)   cmd_boot_hash ;;
-    props-boot-hash) cmd_set_boot_hash "$ARG" ;;
     restore-app) cmd_restore_app "$ARG" ;;
-    backup-restore) cmd_backup_restore "$ARG" ;;
     restore-apps) cmd_restore_apps "$ARG" ;;
     remove-apps) cmd_remove_apps "$ARG" ;;
-    update-fetch) cmd_update_fetch "$ARG" ;;
-    update-install) cmd_update_install ;;
     sync)        cmd_sync ;;
     help)        cmd_help ;;
     *) echo "未知命令：$CMD（可用：sh webui.sh help）" >&2; exit 1 ;;

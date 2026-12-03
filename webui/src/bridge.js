@@ -34,21 +34,20 @@ const DEMO_SLOW = DEMO ? (QUERY.get('slow') || '') : '';
 export const EXPECT_API = 4;
 
 /* 写命令：契约不符时全部拒绝。新增写入口必须同时加进这里。 */
-export const WRITE_CMDS = 'props-apply props-on props-off props-boot-hash restore-app restore-apps \
-remove-apps set-mode teesim-save teesim-save-overrides omk-save-injector omk-save-config tricky-save-patch \
-tricky-drop-patch keybox-save sync clear-log omk-restart teesim-profile-new teesim-profile-del backup-restore update-install';
+export const WRITE_CMDS = 'restore-app restore-apps remove-apps set-mode teesim-save teesim-save-overrides \
+omk-save-injector omk-save-config tricky-save-patch tricky-drop-patch keybox-save sync omk-restart \
+teesim-profile-new teesim-profile-del';
 
 /* 每条命令必须出现的键 —— 这张表是从线上那版抄的，键名以真机 `webui.sh status`
    的实际输出为准。自己凭想象写一份的后果：每条命令都会被判"形状不符"，
    契约闸门随即停写，整个界面变成只读。
-   TSV 输出的命令（props / targets / apps / icons / log / teesim-profiles /
+   TSV 输出的命令（targets / apps / icons / teesim-profiles /
    tricky-patches / excluded）没有键，一律留空 —— 给它们编一个 required 键
    等于永远判失败。 */
 export const KV_REQUIRED = {
   status: 'state backend mod_version target_file target_exists daemon_alive',
   env: 'resetprop awk base64 inotify_mode root_user',
   contract: 'api commands',
-  'boot-hash': 'mode configured source effective current status',
   sync: 'rc count description',
   'restore-app': 'restored',
   'restore-apps': 'restored',
@@ -64,17 +63,8 @@ export const KV_REQUIRED = {
   'teesim-profile-new': 'created profile',
   'teesim-profile-del': 'removed profile',
   'backend-info': 'backend backend_name target_file target_entries keybox_file keybox_exists',
-  'props-apply': 'applied mismatch',
-  'props-on': 'props_masking',
-  'props-off': 'props_masking',
-  'props-boot-hash': 'saved mode applied current',
-  'clear-log': 'cleared',
   'tee-status': 'present',
   'omk-restart': 'restarted trigger',
-  doctor: 'checks bad warn',
-  'backup-restore': 'restored name',
-  'update-fetch': 'saved bytes',
-  'update-install': 'installed',
 };
 
 export const BRIDGE_CANDIDATES = ['bridge', 'kernelsu', 'apatch', 'Magisk', 'magisk', 'ksu'];
@@ -127,20 +117,18 @@ export const S = {
   backends: { rows: [], err: false },
   view: 'targets', search: '',
   profile: 'default', scope: 'global', overrides: [],
-  propsOpen: false,
   /* 三处长列表的收起状态（一处机制，见 screens.js 的 foldButton）：
      属性对照与体检结果默认**收起**（一致/正常的行没有信息量，留着只是把主页撑高一屏）；
      名单那一屏默认**展开**（列表就是这一页要给人看的东西，收起是用户主动要的）。
      都用"默认值 + 取反"的写法存，所以 listOpen 的初值就是 true。 */
-  doctorOpen: false, listOpen: true,
+  listOpen: true,
   /* 更新日志（发布说明）默认收起：它可能上千字，展开是用户要看才展开。
      和体检/名单那几处同一套「默认值 + 取反」写法。 */
-  updateOpen: false,
   /* 「继续显示」点开的进度（0 = 还没点过，用默认上限）。存这里而不是闭包变量，
      整页重画才不会把它抹回 200 行。 */
   shownLimit: 0,
-  icons: {}, log: [], logErr: false, logFilter: 'all', logQuery: '', tail: 60, props: [], propsErr: false, boot: null,
-  excluded: [], update: null, theme: 'auto', doctor: null, doctorErr: false, backups: [], backupsErr: false,
+  icons: {},
+  excluded: [],
   /* 正在输入但还没保存的表单值（key = 命令 + '|' + 字段）。整页重建（写入后的
      reloadAll、切视图、换 profile）以前会把它一并抹掉：OMK 那一页有两份 toml 表单，
      存一份就把另一份正在粘的内容吃掉；keybox 页粘完整份再点 profile 芯片也一样没。
@@ -203,22 +191,8 @@ export function failText(r) {
    以前两处都写 `st.daemon_alive + ' 个进程'`，开机那次 status 读失败时
    功能菜单直接打出「undefined 个进程」，而红态判据 `=== '0'` 又不成立，
    于是同一屏上"undefined 个进程"还配着绿色 ok。 */
-export function daemonLabel(st) {
-  var v = st && st.daemon_alive;
-  if (v == null || v === '') return '运行状态读不到';
-  return v === '0' ? '守护进程未运行' : v + ' 个进程';
-}
-export function daemonDown(st) {
-  var v = st && st.daemon_alive;
-  return v == null || v === '' || v === '0';
-}
 /* 同理的另一个三态：伪装开关。读不到时报"读不到"，不许默认成"已关闭" ——
    那一行是用户决定要不要动属性的前提。 */
-export function propsMaskLabel(st) {
-  var v = st && st.props_masking;
-  if (v == null || v === '') return '开机写入状态读不到';
-  return v === 'on' ? '开机写入已开启' : '开机写入已关闭';
-}
 
 /* 桥接的调用形状按管理器分叉，这里踩过一次大的：
  *   · KernelSU 主线（me.weishu.kernelsu）的 exec(cmd, optionsJson, **回调函数名字符串**)
@@ -445,12 +419,6 @@ export function loadLists() {
     S.listErr = errs.join('；');
   });
 }
-export function loadLog() {
-  return call('log', String(S.tail)).then(function (r) {
-    S.log = r.ok ? splitLines(r.text) : [];
-    S.logErr = !r.ok;
-  });
-}
 export function loadBackend() {
   return call('backend-info').then(function (r) { if (r.ok) S.backendInfo = parseKV(r.text); });
 }
@@ -488,18 +456,6 @@ export function loadTrickyPatches() {
   }, function () { S.trickyPatches = []; });
 }
 
-export function loadProps() {
-  /* 读不到必须留痕：以前失败也被吞成空数组，ensure 照样记"已加载"，
-     于是属性页在 props 命令超时的那一次里画成「系统属性 · 全部一致」——
-     零行 + 一句"全部一致"，正是这套界面最不该出现的那种假状态。 */
-  return call('props').then(function (r) {
-    S.propsErr = !r.ok;
-    S.props = r.ok ? splitLines(r.text).map(function (line) {
-      var f = line.split('\t');
-      return { name: f[0] || '', cur: f[1] || '', want: f[2] || '', st: f[3] || 'missing' };
-    }) : [];
-  }, function () { S.props = []; S.propsErr = true; });
-}
 export function loadIcons(pkgs) {
   if (!pkgs.length || (S.contract.checked && !hasCmd('icons'))) return Promise.resolve();
   return call('icons', pkgs.join(',')).then(function (r) {
@@ -517,68 +473,10 @@ export function loadIcons(pkgs) {
    只查、只下载；**不安装** —— 装那一步要在管理器里做，或者等下一轮再做。 */
 export const UPDATE_REPO = 'IamCanincan/KeyLens';
 
-export function versionParts(v) {
-  return String(v || '').replace(/^v/i, '').split(/[.\-+]/).map(function (x) { return parseInt(x, 10) || 0; });
-}
 /* a 比 b 新？逐段比，缺的当 0（v3.0.4 > v3.0.3、v3.0.4-1 > v3.0.4） */
-export function isNewer(a, b) {
-  var x = versionParts(a), y = versionParts(b);
-  for (var i = 0; i < Math.max(x.length, y.length); i++) {
-    var p = x[i] || 0, q = y[i] || 0;
-    if (p !== q) return p > q;
-  }
-  return false;
-}
 
-export function checkUpdate() {
-  var fx = (typeof window !== 'undefined' && window.__KL_DEMO_FIXTURE) || null;
-  if (fx && fx['update-check']) {
-    try { S.update = JSON.parse(String(fx['update-check'])); } catch (e) { S.update = { state: 'err', msg: '夹具坏了' }; }
-    return Promise.resolve(S.update);
-  }
-  if (DEMO) { S.update = { state: 'err', msg: '演示模式不联网' }; return Promise.resolve(S.update); }
-  S.update = { state: 'checking' };
-  var cur = (S.status && S.status.mod_version) || '';
-  return fetch('https://api.github.com/repos/' + UPDATE_REPO + '/releases/latest',
-    { headers: { Accept: 'application/vnd.github+json' } })
-    .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
-    .then(function (j) {
-      var tag = String(j.tag_name || '').trim();
-      var asset = (j.assets || []).filter(function (a) { return /\.zip$/i.test(String(a.name || '')); })[0] || {};
-      S.update = {
-        state: 'ok', tag: tag, url: String(asset.browser_download_url || ''),
-        size: Number(asset.size || 0),
-        /* 发布说明整段拿：1200 字会从中间截断（3.0.5 自己的说明就 1.5KB），
-           折叠起来本来就不占屏，所以给到 6000 再兜底。 */
-        notes: String(j.body || '').slice(0, 6000), notesCut: String(j.body || '').length > 6000,
-        page: String(j.html_url || ''), current: cur, newer: isNewer(tag, cur),
-      };
-      return S.update;
-    }, function (e) {
-      S.update = { state: 'err', msg: String((e && e.message) || e) };
-      return S.update;
-    });
-}
 
-export function loadBackups() {
-  return call('backups').then(function (r) {
-    S.backupsErr = !r.ok;
-    S.backups = r.ok ? splitLines(r.text).map(function (l) { return l.split('	'); }) : [];
-  }, function () { S.backupsErr = true; S.backups = []; });
-}
 /* 体检：只读命令。行是 TSV（名称/状态/说明/下一步），汇总走 kv。 */
-export function loadDoctor() {
-  return call('doctor').then(function (r) {
-    S.doctorErr = !r.ok;
-    var rows = [];
-    if (r.ok) {
-      splitLines(r.text).forEach(function (l) {
-        if (l.indexOf('	') > 0) rows.push(l.split('	'));
-      });
-    }
-    S.doctor = { kv: r.ok ? parseKV(r.text) : {}, rows: rows };
-  }, function () { S.doctorErr = true; S.doctor = { kv: {}, rows: [] }; });
-}
 export function loadExcluded() {
   if (S.contract.checked && !hasCmd('excluded')) { S.excluded = []; return Promise.resolve(); }
   return call('excluded').then(function (r) { S.excluded = r.ok ? splitLines(r.text) : []; },
@@ -634,10 +532,7 @@ export function ensure(what) {
     status: loadStatus,
     env: loadEnv,
     backends: loadBackends,
-    lists: loadLists, log: loadLog, backend: loadBackend,
-    props: function () { return Promise.all([loadProps(), call('boot-hash').then(function (r) {
-      S.boot = r.ok ? parseKV(r.text) : null;
-    }, function () { S.boot = null; })]); },
+    lists: loadLists, backend: loadBackend,
     excluded: loadExcluded,
     /* 名单页的「系统」芯片以前要点一下才有数（首屏显示"系统 …"，看着像坏了）。
        这一条给页面做后台预取用，不进首屏的等待链。 */
@@ -730,60 +625,6 @@ function demoResult(cmd, arg) {
     }
     return { errno: 0, stdout: manyArr.join('\n') };
   }
-  /* 三家各有一套路径与条目语法。台架默认 omk，切 ?backend=tricky 才会画到
-     tee_status、按包补丁块和 ?/! 后缀那一套分支 —— 上一版只跑 omk，
-     结果 Tricky 分支里的键名读错也没人看见。 */
-  if (cmd === 'backups') {
-    return { errno: 0, stdout: 'injector.toml.bak\t4228\t' + (Math.floor(Date.now() / 1000) - 3600) + '\t' + demoFiles().dir + '/' + demoFiles().target + '\n'
-      + 'config.toml.bak\t512\t' + (Math.floor(Date.now() / 1000) - 86400) + '\t' + demoFiles().dir + '/config.toml\n' };
-  }
-  if (cmd === 'backup-restore') {
-    return { errno: 0, stdout: 'restored=1\nname=' + String(arg || '') + '\n' };
-  }
-  /* 更新包只下载、不安装：真机上 update-fetch 回 saved / bytes，这里照真形状给 */
-  if (cmd === 'update-fetch') {
-    return { errno: 0, stdout: 'saved=/data/adb/keylens/update.zip\nbytes=1234567\n' };
-  }
-  /* 安装交给管理器（ksud module install），真机回 installed / zip / how */
-  if (cmd === 'update-install') {
-    return { errno: 0, stdout: 'installed=1\nzip=/data/adb/keylens/update.zip\nhow=ksud\n' };
-  }
-  if (cmd === 'doctor') {
-    /* 体检的启动哈希那一格跟着 ?bh= 走（与下面 boot-hash 那一份同一个开关）。
-       这一格在界面上只画过"填了/没填"两态，auto 档（一个字没填、值已从后端派生）
-       被报成跳过过一次 —— 台架画不出那一格，就没人看得见它报错了。 */
-    var BH_ROW = {
-      auto: ['ok', '自动取到的值与当前值一致', ''],
-      daemon: ['ok', '自动取到的值与当前值一致', ''],
-      manual: ['ok', '当前值等于配置值', ''],
-      random: ['skip', '自动档但后端没给出值', ''],
-      off: ['skip', '已设为不写 vbmeta digest', ''],
-      invalid: ['skip', '配置值不是十六进制，这一项没生效', '在「属性伪装」页重填，或改回自动'],
-    }[QUERY.get('bh') || 'auto'];
-    /* 行与计数都要跟真机同形（2026-11-04 现量：12 行、全 ok、bad=0）。
-       以前这份假数据是 7 行却报 checks=11 / bad=1 —— 汇总句说"有问题 1"而屏上
-       一行红的都没有，台架读到的是个自相矛盾的样本；照抄真机形状之后，
-       汇总句与行数由同一份 rows 算出来，改一处不会让另一处说谎。 */
-    var ROWS = [
-      ['权限', 'ok', '以 root 运行', ''],
-      ['后端', 'ok', 'OhMyKeymint · 配置 ' + demoFiles().dir + '/' + demoFiles().target, ''],
-      ['守护进程', 'ok', '1 个进程在跑', ''],
-      ['目标文件', 'ok', '存在 · 可写', ''],
-      ['名单', 'warn', '已装 127 个 · 名单 120 条（只比数量，可能只是你手动排除过）',
-        '到「目标名单」页底部点「立即同步一次」，或等下一次安装/卸载自动触发'],
-      ['keybox', 'ok', 'keybox.xml 结构通过校验', ''],
-      ['属性伪装', 'ok', '53 项全部一致', ''],
-      ['启动哈希', BH_ROW[0], BH_ROW[1], BH_ROW[2]],
-      ['监听工具', 'ok', 'inotifyd 在跑', ''],
-      ['并发锁', 'ok', '锁目录干净', ''],
-      ['名单共用', 'ok', '没有别的工具在写这份名单', ''],
-      ['日志', 'ok', '492 行 · 33.1 KB', ''],
-    ];
-    var cnt = function (st) { return ROWS.filter(function (r) { return r[1] === st; }).length; };
-    return { errno: 0, stdout: 'checks=' + ROWS.length + '\nbad=' + cnt('bad')
-      + '\nwarn=' + cnt('warn') + '\nskip=' + cnt('skip') + '\n'
-      + ROWS.map(function (r) { return r[0] + '\t' + r[1] + '\t' + r[2] + '\t' + (r[3] || ''); }).join('\n') + '\n' };
-  }
   var B = demoFiles();
   var toks = {
     omk: ['com.android.vending', 'app.mihon', 'com.tencent.mm'],
@@ -839,7 +680,7 @@ function demoResult(cmd, arg) {
     }
   }
   var body = {
-    contract: 'api=' + EXPECT_API + '\ncommands=status env targets target-meta apps icons log clear-log props props-apply props-on props-off boot-hash props-boot-hash restore-app restore-apps remove-apps set-mode backend-info backends teesim-save omk-save-injector omk-save-config tricky-save-patch tricky-drop-patch keybox-save sync help contract excluded teesim-profiles tee-status tricky-patches omk-restart teesim-overrides teesim-save-overrides teesim-profile-new teesim-profile-del doctor backups backup-restore update-fetch update-install',
+    contract: 'api=' + EXPECT_API + '\ncommands=status env targets target-meta apps icons restore-app restore-apps remove-apps set-mode backend-info backends teesim-save omk-save-injector omk-save-config tricky-save-patch tricky-drop-patch keybox-save sync help contract excluded teesim-profiles tee-status tricky-patches omk-restart teesim-overrides teesim-save-overrides teesim-profile-new teesim-profile-del',
     status: ['state=' + (DEMO_CONFLICT ? 'stopped' : 'ok'),
       /* 冲突时模块是真的停：service.sh:30-34 写 ⛔ + KL_CONFLICT_MSG 并 mark_module_stopped，
          所以这里连 description / daemon_alive 一起改，不然台架看到的是"停写但还在跑"这种
@@ -856,7 +697,7 @@ function demoResult(cmd, arg) {
       'omk_state=' + (DEMO_CONFLICT || B.backend === 'omk' ? 'active' : 'absent'),
       'data_dir=' + B.dir, 'target_file=' + B.dir + '/' + B.target,
       'target_exists=1', 'target_writable=1', 'target_mtime=1793263964',
-      'props_masking=on', 'daemon_alive=' + (DEMO_CONFLICT ? 0 : 1), 'log_file=/data/adb/keylens.log',
+      'daemon_alive=' + (DEMO_CONFLICT ? 0 : 1), 'log_file=/data/adb/keylens.log',
       'log_lines=492', 'log_bytes=33933'].join('\n'),
     env: ['resetprop=' + (DEMO_NORESPROP ? '0' : '1'), 'awk=1', 'base64=1', 'inotify_mode=inotifyd', 'inotify_cmd=inotifyd',
       'root_user=0', 'device=XQ-DQ72', 'brand=Sony', 'android=17', 'sdk=37', 'build_type=user',
@@ -883,84 +724,10 @@ function demoResult(cmd, arg) {
       'omk\t' + (DEMO_CONFLICT || B.backend === 'omk' ? 'active' : 'absent')
         + '\t1.2.5-17b0eb6\ttargets,keybox,patches,identity,per_app,hot_apply,intercept',
     ].join('\n'),
-    /* props 是 TSV「名字<TAB>当前<TAB>期望<TAB>状态」，没有键 —— 台架必须用
-       真形状，否则解析分支等于没测。
-       下面这 53 行取自真机现量（2026-11-03，XQ-DQ72 / LineageOS 24.0，
-       `sh webui.sh props`），不是手写的：15 固定表 + 38 特征行，
-       含同名的多条规则（description / 每个指纹各两行）。
-       唯一假造的部分：把 vendor_dlkm 那一族的 4 行改成 absent —— 这台机有那个
-       分区，给不出 absent，而 absent 是本轮新状态，界面必须画得到它。
-       （曾经在这里手写 5 行 ro.product.brand / ro.serialno —— 那两个键根本不在
-       表里，等于属性页从没按真形状渲染过一次。） */
-    props: [
-      'ro.boot.vbmeta.device_state\tlocked\tlocked\tok',
-      'ro.boot.verifiedbootstate\tgreen\tgreen\tok',
-      'ro.boot.flash.locked\t1\t1\tok',
-      'ro.boot.veritymode\tenforcing\tenforcing\tok',
-      'ro.boot.warranty_bit\t0\t0\tok',
-      'ro.warranty_bit\t0\t0\tok',
-      'ro.debuggable\t0\t0\tok',
-      'ro.force.debuggable\t0\t0\tok',
-      'ro.secure\t1\t1\tok',
-      'ro.adb.secure\t1\t1\tok',
-      'ro.build.type\tuser\tuser\tok',
-      'ro.build.tags\trelease-keys\trelease-keys\tok',
-      'ro.vendor.boot.warranty_bit\t0\t0\tok',
-      'ro.vendor.warranty_bit\t0\t0\tok',
-      'vendor.boot.warranty_bit\t0\t0\tok',
-      'ro.bootloader\tunknown\t不含 engineering（则改写为 release）\tok',
-      'ro.build.flavor\tlineage_pdx234-userdebug\t不含 userdebug（则改写为 user）\tdiff',
-      'ro.build.description\tXQ-DQ72-user 15 67.2.A.3.178 067002A003017800521143226 release-keys\t不含 userdebug（则改写为 user）\tok',
-      'ro.build.description\tXQ-DQ72-user 15 67.2.A.3.178 067002A003017800521143226 release-keys\t不含 test-keys（则改写为 release-keys）\tok',
-      'ro.bootimage.build.type\tuserdebug\t不含 userdebug（则改写为 user）\tdiff',
-      'ro.odm.build.type\tuserdebug\t不含 userdebug（则改写为 user）\tdiff',
-      'ro.product.build.type\tuserdebug\t不含 userdebug（则改写为 user）\tdiff',
-      'ro.system.build.type\tuserdebug\t不含 userdebug（则改写为 user）\tdiff',
-      'ro.system_dlkm.build.type\tuserdebug\t不含 userdebug（则改写为 user）\tdiff',
-      'ro.system_ext.build.type\tuserdebug\t不含 userdebug（则改写为 user）\tdiff',
-      'ro.vendor.build.type\tuserdebug\t不含 userdebug（则改写为 user）\tdiff',
-      'ro.vendor_dlkm.build.type\t\t不含 userdebug（则改写为 user）\tabsent',
-      'ro.bootimage.build.tags\trelease-keys\t不含 test-keys（则改写为 release-keys）\tok',
-      'ro.odm.build.tags\trelease-keys\t不含 test-keys（则改写为 release-keys）\tok',
-      'ro.product.build.tags\trelease-keys\t不含 test-keys（则改写为 release-keys）\tok',
-      'ro.system.build.tags\trelease-keys\t不含 test-keys（则改写为 release-keys）\tok',
-      'ro.system_dlkm.build.tags\trelease-keys\t不含 test-keys（则改写为 release-keys）\tok',
-      'ro.system_ext.build.tags\trelease-keys\t不含 test-keys（则改写为 release-keys）\tok',
-      'ro.vendor.build.tags\trelease-keys\t不含 test-keys（则改写为 release-keys）\tok',
-      'ro.vendor_dlkm.build.tags\t\t不含 test-keys（则改写为 release-keys）\tabsent',
-      'ro.build.fingerprint\tSony/XQ-DQ72/XQ-DQ72:15/67.2.A.3.178/067002A003017800521143226:user/release-keys\t不含 userdebug（则改写为 user）\tok',
-      'ro.build.fingerprint\tSony/XQ-DQ72/XQ-DQ72:15/67.2.A.3.178/067002A003017800521143226:user/release-keys\t不含 test-keys（则改写为 release-keys）\tok',
-      'ro.bootimage.build.fingerprint\tSony/XQ-DQ72/XQ-DQ72:15/67.2.A.3.178/067002A003017800521143226:user/release-keys\t不含 userdebug（则改写为 user）\tok',
-      'ro.bootimage.build.fingerprint\tSony/XQ-DQ72/XQ-DQ72:15/67.2.A.3.178/067002A003017800521143226:user/release-keys\t不含 test-keys（则改写为 release-keys）\tok',
-      'ro.odm.build.fingerprint\tSony/XQ-DQ72/XQ-DQ72:15/67.2.A.3.178/067002A003017800521143226:user/release-keys\t不含 userdebug（则改写为 user）\tok',
-      'ro.odm.build.fingerprint\tSony/XQ-DQ72/XQ-DQ72:15/67.2.A.3.178/067002A003017800521143226:user/release-keys\t不含 test-keys（则改写为 release-keys）\tok',
-      'ro.product.build.fingerprint\tSony/XQ-DQ72/XQ-DQ72:15/67.2.A.3.178/067002A003017800521143226:user/release-keys\t不含 userdebug（则改写为 user）\tok',
-      'ro.product.build.fingerprint\tSony/XQ-DQ72/XQ-DQ72:15/67.2.A.3.178/067002A003017800521143226:user/release-keys\t不含 test-keys（则改写为 release-keys）\tok',
-      'ro.system.build.fingerprint\tSony/XQ-DQ72/XQ-DQ72:17/CP2A.260605.016/a3e55c6845:userdebug/release-keys\t不含 userdebug（则改写为 user）\tdiff',
-      'ro.system.build.fingerprint\tSony/XQ-DQ72/XQ-DQ72:17/CP2A.260605.016/a3e55c6845:userdebug/release-keys\t不含 test-keys（则改写为 release-keys）\tok',
-      'ro.system_dlkm.build.fingerprint\tSony/XQ-DQ72/XQ-DQ72:15/67.2.A.3.178/067002A003017800521143226:user/release-keys\t不含 userdebug（则改写为 user）\tok',
-      'ro.system_dlkm.build.fingerprint\tSony/XQ-DQ72/XQ-DQ72:15/67.2.A.3.178/067002A003017800521143226:user/release-keys\t不含 test-keys（则改写为 release-keys）\tok',
-      'ro.system_ext.build.fingerprint\tSony/XQ-DQ72/XQ-DQ72:15/67.2.A.3.178/067002A003017800521143226:user/release-keys\t不含 userdebug（则改写为 user）\tok',
-      'ro.system_ext.build.fingerprint\tSony/XQ-DQ72/XQ-DQ72:15/67.2.A.3.178/067002A003017800521143226:user/release-keys\t不含 test-keys（则改写为 release-keys）\tok',
-      'ro.vendor.build.fingerprint\tSony/XQ-DQ72/XQ-DQ72:15/67.2.A.3.178/067002A003017800521143226:user/release-keys\t不含 userdebug（则改写为 user）\tok',
-      'ro.vendor.build.fingerprint\tSony/XQ-DQ72/XQ-DQ72:15/67.2.A.3.178/067002A003017800521143226:user/release-keys\t不含 test-keys（则改写为 release-keys）\tok',
-      'ro.vendor_dlkm.build.fingerprint\t\t不含 userdebug（则改写为 user）\tabsent',
-      'ro.vendor_dlkm.build.fingerprint\t\t不含 test-keys（则改写为 release-keys）\tabsent'
-    ].join('\n'),
     /* ?bh=<auto|daemon|random|manual|off|invalid>：启动哈希那一格要能画出三态。
        默认走 auto（新用户装完就是这个形状：一个字没填、digest 已从后端配置派生）。
        daemon = TEESim 那一支：属性里已有守护进程强制下去的值，模块采用它、不覆盖。
        旧版这里只给 configured/current/status 三行，界面也就只认"填了/没填"两态。 */
-    'boot-hash': (function () {
-      const H = '11223344556677889900aabbccddeeff0123456789abcdef0123456789abcdef';
-      const bh = QUERY.get('bh') || 'auto';
-      if (bh === 'random') return 'mode=auto\nconfigured=\nsource=none\neffective=\ncurrent=\nstatus=unset';
-      if (bh === 'daemon') return 'mode=auto\nconfigured=\nsource=daemon\neffective=' + H + '\ncurrent=' + H + '\nstatus=ok';
-      if (bh === 'manual') return 'mode=manual\nconfigured=' + H + '\nsource=omk\neffective=' + H + '\ncurrent=' + H + '\nstatus=ok';
-      if (bh === 'off') return 'mode=off\nconfigured=off\nsource=omk\neffective=\ncurrent=\nstatus=off';
-      if (bh === 'invalid') return 'mode=invalid\nconfigured=zz\nsource=omk\neffective=\ncurrent=\nstatus=invalid';
-      return 'mode=auto\nconfigured=\nsource=omk\neffective=' + H + '\ncurrent=' + H + '\nstatus=ok';
-    })(),
     excluded: 'io.legado.app',
     'teesim-profiles': ['default' + T + 'keybox.xml' + T + 'patch' + T + '10' + T + '1',
       'alt' + T + 'test.xml' + T + 'generation' + T + '3' + T + '0'].join('\n'),

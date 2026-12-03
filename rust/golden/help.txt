@@ -5,13 +5,6 @@
   target-meta            目标条目元数据（token<TAB>base<TAB>kind<TAB>detail）
   apps                   已安装的第三方应用
   icons <包名,...>       从桌面图标缓存导出 PNG 与显示名（包名<TAB>显示名<TAB>相对路径）
-  log <行数>             日志缓冲末尾内容
-  clear-log              清空日志缓冲
-  props                  属性名/当前值/期望值/状态（TAB 分隔）
-  props-apply            立刻按期望表写一次属性
-  props-on|props-off     开关开机属性伪装
-  boot-hash              读取 Verified Boot 哈希配置与当前 digest
-  props-boot-hash <值|auto|off> 保存并立即应用 verifiedBootHash（auto=从当前后端的配置取，off=不写 digest）
   restore-app <包名>     把未纳入或已排除的应用加入目标名单
   restore-apps <包名,...> 批量加入（逗号分隔；只写一次目标文件）
   remove-apps <包名,...> 批量移出（逗号分隔；只写一次；至少保留一条）
@@ -34,5 +27,3 @@
   sync                   立即同步一次应用列表
   contract               自报命令层契约号与命令清单
   excluded               列出被人为排除（手动删除）的包名
-  update-fetch <地址|路径> 把更新包下载到模块目录 update.zip（不安装）
-  update-install          把已下载的 update.zip 交给管理器安装（重启生效）

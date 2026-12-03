@@ -126,7 +126,7 @@ check_against 'cmd_contract 里调了 cmd_keybox_save' 1
 
 # M3：把 write.sh 加进 common.sh 的加载清单 → 懒加载失效（收益归零，且功能一条不红）
 cp module/webui.sh "$work/webui.sh"
-sed 's/^for _kl_part in core lock tools applist backend props watch; do/for _kl_part in core lock tools applist backend props watch write; do/' "$work/common.sh" > "$work/c2" && mv "$work/c2" "$work/common.sh"
+sed 's/^for _kl_part in core lock tools applist backend watch; do/for _kl_part in core lock tools applist backend watch write; do/' "$work/common.sh" > "$work/c2" && mv "$work/c2" "$work/common.sh"
 [ "$(grep -c 'watch write' "$work/common.sh")" = 1 ]
 chk '变异 M3 落地了（common.sh 的清单里确实多了 write）' $?
 check_against 'write.sh 被加进 common.sh 的加载清单' 1

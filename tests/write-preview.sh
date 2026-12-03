@@ -73,7 +73,7 @@ else
     printf '  ok   分派表里没有 preview-* 的 arm\n'
 fi
 # 正对照：造一份带 arm 的副本，判据必须响（不响就是这条闸没有牙）
-sed 's/^    doctor)      cmd_doctor ;;/    preview-doctor)  : ;;\n    doctor)      cmd_doctor ;;/' \
+sed 's/^    keybox-save) cmd_keybox_save "$ARG" ;;/    preview-keybox-save)  : ;;\n    keybox-save) cmd_keybox_save "$ARG" ;;/' \
     "$ROOT/module/webui.sh" > "$T/witharm"
 if _pv_arm "$T/witharm"; then
     printf '  ok   正对照：有 arm 时这条判据会响\n'

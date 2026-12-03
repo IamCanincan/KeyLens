@@ -66,18 +66,13 @@ const clickAt = async (x, y) => {
   await send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', clickCount: 1 });
   await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', clickCount: 1 });
 };
-const navTo = async (i) => {
-  const p = await ev(`(function(){var n=document.querySelectorAll('.nav-item')[${i}];var r=n.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()`);
-  await clickAt(p.x, p.y); await sleep(700);
-};
-const subTo = async (label) => {
-  const p = await ev(`(function(){var e=[...document.querySelectorAll('#view md-list-item')].find(n=>(n.getAttribute('headline')||'').indexOf(${JSON.stringify(label)})>=0);if(!e)return null;var r=e.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()`);
-  if (!p) { console.log('✗ 找不到菜单项 ' + label); return; }
-  await clickAt(p.x, p.y); await sleep(800);
-};
-const back = async () => {
-  const p = await ev(`(function(){var e=document.querySelector('#bar [slot="navigation"],#bar md-icon-button');if(!e)return null;var r=e.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()`);
-  if (p) { await clickAt(p.x, p.y); await sleep(600); }
+/* 2026-12-03 起界面只有三张：后端配置（#/）、目标名单（#/targets）、keybox（#/keybox）。
+   底栏与标签切页都删了，进二级页直接改 hash —— 路由是 app.js 的 popstate 在管。 */
+const SUBS_TITLE = { targets: '目标列表', keybox: 'keybox' };
+const hashTo = async (h) => {
+  const dest = '#' + (h === '/' ? '/' : '/' + String(h).replace(/^\//, ''));
+  await ev(`(function(){ location.hash = ${JSON.stringify(dest)}; })()`);
+  await sleep(900);
 };
 
 await send('Emulation.setDeviceMetricsOverride', { width: W, height: 975, deviceScaleFactor: 2, mobile: true });
@@ -86,43 +81,18 @@ await sleep(3200);
 const evalArg = process.argv.indexOf('--eval');
 if (evalArg >= 0) {
   const atArg = process.argv.indexOf('--at');
-  if (atArg >= 0) { await navTo(Number(process.argv[atArg + 1])); await sleep(1200); }
-  const subAt = process.argv.indexOf('--subat');
-  if (subAt >= 0) { await navTo(1); await sleep(500); await subTo(process.argv[subAt + 1]); await sleep(900); }
+  if (atArg >= 0) { await hashTo(process.argv[atArg + 1]); await sleep(600); }
   console.log(JSON.stringify(await ev(process.argv[evalArg + 1]), null, 1));
   ws.close(); chrome.kill(); process.exit(0);
 }
-if (process.argv.includes('--boxes')) {
-  const boxes = await ev(`(function(){
-    function r(sel){var e=document.querySelector(sel);if(!e)return null;var b=e.getBoundingClientRect();
-      return {sel:sel,top:Math.round(b.top),h:Math.round(b.height),bottom:Math.round(b.bottom)};}
-    return [r('#view .hero'),r('.hero-top'),r('.hero-stats'),r('.hero-stat'),r('.hero-doctor'),r('.hero-doctor .acts'),r('.hero-doctor md-button'),r('.hero-doctor .hint')];
-  })()`);
-  console.log(JSON.stringify(boxes, null, 1));
-}
+/* demo 的 env 把 sys_dark 写死成 1；浅色走真界面里设置页那颗芯片？设置页已删。
+   现在只有 --dark 有意义（demo 默认就是深色），--light 用 CDP 覆盖 prefers-color-scheme
+   不够 —— 主题来自 S.env.sys_dark。要浅色截图就带 ?theme=light（bridge.js 认）。 */
 const sfx = MODE ? '-' + MODE : '';
-const TABS = [['home', '主页'], ['func', '功能'], ['log', '日志'], ['settings', '设置']];
-/* demo 的 env 把 sys_dark 写死成 1；要浅色就在设置页点一下「浅色」那颗芯片，
-   走的是真界面的切档路径（applyTheme + applyAccent 都要重跑）。 */
-if (MODE === 'light') {
-  await navTo(3); await sleep(400);
-  const p = await ev(`(function(){var c=[...document.querySelectorAll('#view md-chip')]
-    .find(x=>((x.getAttribute('label')||'')+x.textContent).indexOf('浅色')>=0);if(!c)return null;var r=c.getBoundingClientRect();
-    return {x:r.x+r.width/2,y:r.y+r.height/2}})()`);
-  if (p) { await clickAt(p.x, p.y); await sleep(600); }
-  else console.log('✗ 找不到「浅色」芯片');
-  await navTo(0);
-}
-for (let i = 0; i < TABS.length; i++) {
-  await navTo(i);
-  await shot(TABS[i][0] + sfx);
-}
-if (SUBS.length) {
-  await navTo(1);
-  for (const s of SUBS) {
-    await subTo({ targets: '目标名单', config: '后端配置', keybox: '密钥箱', props: '属性伪装' }[s] || s);
-    await shot('sub-' + s + sfx);
-    await back();
-  }
+if (MODE === 'light') { await ev((function(){ window.__klTheme && window.__klTheme('light'); })()); await sleep(400); }
+await shot('backend' + sfx);
+for (const s of SUBS) {
+  await hashTo('/' + s);
+  await shot('sub-' + s + sfx);
 }
 ws.close(); chrome.kill();

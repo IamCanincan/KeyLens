@@ -1,5 +1,12 @@
 # 交接文档（KeyLens 命令层 Rust 化）
 
+> **2026-12-03 现状（先读这段）**：主人要求「多余的功能都删掉，现在就只保留最基本的后端操作界面」
+> +「就仅保留后端配置，代码底层也是」，所以命令层与界面都已裁剪到 30 条命令 / 三个面
+> （后端配置、目标名单、keybox）。属性伪装、体检、备份回滚、更新、日志、主题切换、底栏导航
+> **在代码里已经不存在**；下面 §5.x 里提到它们的段落是操作记录（历史），不是现役功能。
+> 裁剪的完整清单与验证结果见 §5.41。本文件其余部分仍是 Rust 化那一轮留下的长文，
+> 命令数/测试数一律以 §5.41 与 `sh tests/rust-golden.sh` 现跑的为准。
+
 > 给接手的人/agent：这份文档是当前会话的完整状态。**先读「怎么验证」一节跑一遍闸门**，再按「剩余工作」继续。
 > 代码都在 `main` 分支上；直连 github.com 仍解析不了，`git push` 走本机代理（§0）。
 
@@ -35,7 +42,7 @@
 | 证据 | 数值 | 怎么跑 |
 |---|---|---|
 | Rust 单测 | 77 项 | 见 §2 |
-| shell↔Rust 逐字节对拍 | **276 项 chk**（含 preview-* 11 例 ×4 条断言、env 探针缓存一节 24 条、属性判定改造后的降级 3 条与"两侧写完的属性区逐字节相同"状态 A/B、启动哈希三态 23 条、`current=` 读数口径 3 条、teesim 那一支"采用守护进程的值"5 条、**体检「启动哈希」那一格按三态各钉两侧 14 条**（§5.17）、**`apps` 三档各钉两侧期望文本 6 条**（§5.18）、**`set-mode` 走分派臂 + 界面形状 7 条**（§5.19 #1）、**「已排除」覆盖系统包的正对照 2 条**（§5.19 #4）、**`apps launchable` 两侧各一条**（§5.21）） | `sh rust/parity.sh` |
+| shell↔Rust 逐字节对拍 | **200 项 chk**（含 preview-* 11 例 ×4 条断言、env 探针缓存一节 24 条、属性判定改造后的降级 3 条与"两侧写完的属性区逐字节相同"状态 A/B、启动哈希三态 23 条、`current=` 读数口径 3 条、teesim 那一支"采用守护进程的值"5 条、**体检「启动哈希」那一格按三态各钉两侧 14 条**（§5.17）、**`apps` 三档各钉两侧期望文本 6 条**（§5.18）、**`set-mode` 走分派臂 + 界面形状 7 条**（§5.19 #1）、**「已排除」覆盖系统包的正对照 2 条**（§5.19 #4）、**`apps launchable` 两侧各一条**（§5.21）） | `sh rust/parity.sh` |
 | 属性判定（两张表 → 一份计划） | **30 条断言全过**：表形状（属性名字符集、两表不重名）、四列与状态（含坑值 `]`/空值/空格/中文）、链式改只落一次盘、absent 不进计划也不凭空创建、awk 路与逐键回落路落到**同一个属性区**；三处变异（只换第一处 / absent 塌成 missing / 键名拼错熄火）各自自证 | `sh tests/props-plan.sh` |
 | 真机属性伪装 | **17 条断言全过**（现跑的 ok 行数）：台子**自己种出待改状态**（不能指望现场正好在泄漏），臂 A 实测改写 11 个属性（正对照）、两臂 43 个键逐字节相同、属性区无新增键、`applied=1 / mismatch=0`、toybox 与 busybox 两种 awk 同结果、跑完逐个还原并复核 | `sh tests/device-props-mask.sh --write`（不加 `--write` 直接 skip） |
 | **属性页真的画出来看过** | **4 条新断言 + 5 个变异全响**：53 行逐行上屏（rows=53；固定表今天试过 15→18、装了机，又被 Duck 源码推翻撤回 15，见 §5.23/§5.24）、absent 画「本机无」+ 灰点而不是红色「不符」、标题只数 diff/missing（9 项而非 13 项）、absent 行不挂 warn 色。台架假数据换成**真机现量的行**（`sh webui.sh props`），不再是手写的 5 行 | `node tools/md3e-build/verify.mjs`、`node tools/md3e-build/mutate-verify.mjs`；图在 `%TEMP%/md3e-verify/new-props*.png` |
@@ -72,7 +79,7 @@
 ~/.cargo/bin/cargo build --manifest-path rust/Cargo.toml --release
 # aarch64 静态（本机没 NDK，用 musl + rust-lld；真机上可直接跑）
 sh rust/build-release.sh   # 发布构建（nightly + build-std + immediate-abort，两个 musl 产物）
-# 对拍（276 项 chk；CI 用 musl 产物；本机那份 ELF 在 Windows 上跑不了，
+# 对拍（200 项 chk；CI 用 musl 产物；本机那份 ELF 在 Windows 上跑不了，
 # 是在 WSL Debian 里跑同一份 x86_64-musl 产物 —— 那边 awk 是 mawk，与 Git Bash 的 gawk
 # 会给出不同结果，见 §5.12 的方言差）
 sh rust/parity.sh rust/target/x86_64-unknown-linux-musl/release/keylens
@@ -1666,6 +1673,50 @@ WSL **55/55**（`tools/wsl-suites.sh`）· 对拍 **276 全通过 exit=0**（WSL
   （不吞它的理由）。成功那支留给用户按「安装」自己走。
 - `rust/golden` 的 `contract.txt` / `help.txt` 因新增命令而更新 —— 先 `diff` 确认**只有那一行**
   多出来，再从当前二进制重录（不是闭眼重录）。
+
+## 5.41 裁剪到「只剩后端配置」（2026-12-03，主人："多余的功能都删掉"、"就仅保留后端配置，代码底层也是"）
+
+**删掉的**：属性伪装（`props` / `props-apply` / `props-on` / `props-off` / `props-boot-hash` /
+`boot-hash`，含 `module/lib/props.sh` 与开机写入段）、体检（`doctor`）、备份回滚（`backups` /
+`backup-restore` / `.bak` 之外的回滚路径）、更新（`update-fetch` / `update-install` / 界面更新卡）、
+日志（`log` / `clear-log` / 日志页）、主题切换与界面自检、底栏导航、主页英雄卡、自动同步卡。
+
+**现在的命令面（30 条，`KL_COMMANDS` = Rust `COMMANDS`）**：
+
+```
+status env targets target-meta apps icons
+restore-app restore-apps remove-apps set-mode
+backend-info backends teesim-save omk-save-injector omk-save-config
+tricky-save-patch tricky-drop-patch keybox-save sync
+help contract excluded teesim-profiles tee-status tricky-patches
+omk-restart teesim-overrides teesim-save-overrides teesim-profile-new teesim-profile-del
+```
+
+界面只剩三个面：`main`（后端配置）、`targets`（目标名单）、`keybox`，用 hash 路由 `#/`、`#/targets`、
+`#/keybox`，没有底栏。
+
+**验证基线（2026-12-03 现量）**：
+- `cargo test --release` **94 passed**（裁剪前的 99 里有 5 条属于已删功能）；
+- `sh rust/parity.sh`「全部通过（chk 用例 203 项）」（下限同时改成 200）；
+- `sh tests/rust-golden.sh` 8 条只读命令全过（golden 里的 `props.txt` / `backups.txt` 已删）；
+- `tests/*.sh` 全跑 **failed=0**（`backup-restore` / `props-*` / `device-props-mask` /
+  `device-boot-hash` 六套随功能一并删除）；
+- `node tools/md3e-build/verify.mjs` **29 项全 ok**（台架整份重写成只测这三个面）；
+- `tests/ui-shape.js`、`tools/kv-shape-check.mjs`、`tools/doc-consistency.mjs`、
+  `tools/mutate-scope.cjs`（4/4）、`icon-gate`、`check-artifact`、`name-residue`、`module-scope`、
+  `klpatch-init`、`accent-theme` 全绿；`tools/json-flat-set-check.cjs` 在 Windows 上因没有 `awk`
+  会红（CI 是 Linux，见 §8）。
+- 产物：`module/webroot/index.html` 774 KB（JS 625 KB）。
+
+**改这几处时最容易踩的**：
+1. `module/webui.sh` 的 `KL_COMMANDS`、`cmd_help` 的文案、dispatch 的 case 臂、Rust `COMMANDS` 与
+   `USAGE` 五处必须同序同集合（`tests/contract-pair.sh` 与 `module-bin.sh` 盯着）；
+2. 删 Rust 函数后 `use std::io::Write;` / `prop_snapshot` 这类被留下的调用点要先查再删，
+   否则是 `E0433` 或编译通过但运行丢行；
+3. `rust/parity.sh` 的段是按 `echo "── xxx ──"` 切的，删段要整段删、别只删断言；
+   status 段里曾经 `. module/lib/props.sh`，文件删了会静默空输出；
+4. `tests/ui-shape.js` 里凡 `page('home')` 一类断言都是布局契约，改界面要同步；
+5. 界面产物必须 `node tools/md3e-build/build.mjs --ship`，否则 `check-artifact` 红。
 
 ## 6. 坑（都踩过）
 

@@ -6,10 +6,9 @@
  *  - Tricky 有 tee_status（为什么只能走 leaf hack）与按包 [包名] 补丁块；
  *  - OMK 的字段分"热生效 / 要重启 keymint / 要重启手机"三档，界面上必须标出来。
  *===========================================================================*/
-import { S, EXPECT_API, hasCmd, b64, bytesLabel, timeLabel, call, parseKV, failText, loadIcons, loadDoctor, loadBackups,
-  daemonLabel, daemonDown, propsMaskLabel, loadSystem, checkUpdate } from './bridge.js';
+import { S, EXPECT_API, hasCmd, b64, bytesLabel, timeLabel, call, parseKV, failText, loadIcons,
+  loadSystem } from './bridge.js';
 import { loadOverrides } from './bridge.js';
-import { accentNote } from './theme.js';
 /* KL 标识：淡粉底 #FCE4EC + 墨色字 #031019，构建时内联为 data URL */
 import logoUrl from './logo.png';
 
@@ -206,24 +205,6 @@ function insetNote() {
 
 /* 界面自检：不再是独立的一格目的地 —— 它是排障材料，跟着状态页走更顺手。
    报的是"界面自己看到了什么"：桥接扫过哪些名字、契约号与命令数、当前视口。 */
-function selfCheck() {
-  const c = card();
-  const s = section('界面自检', ICON.about);
-  s.appendChild(list([
-    item({ headline: '桥接', trailing: S.bridge.kind || '未找到', tone: S.bridge.kind ? 'ok' : 'bad',
-      supporting: '扫过：' + (S.bridge.seen.join(' ') || '无') }),
-    item({ headline: '命令层契约', trailing: 'api ' + (S.contract.api === null ? '读不到' : S.contract.api),
-      tone: S.contract.bad ? 'bad' : 'ok',
-      supporting: '命令 ' + S.contract.commands.split(' ').filter(Boolean).length + ' 条 · 界面要 api=' + EXPECT_API }),
-    item({ headline: '执行身份', trailing: S.env.root_user === '0' ? 'root' : 'uid ' + (S.env.root_user || '?') }),
-    item({ headline: '设备与系统', supporting: (S.env.device || '?') + ' · Android ' + (S.env.android || '?') + ' (sdk ' + (S.env.sdk || '?') + ', ' + (S.env.build_type || '?') + ')' }),
-    item({ headline: '主题', trailing: S.theme,
-      supporting: '视口 ' + Math.round(document.documentElement.clientWidth) + 'px · 系统'
-        + (S.env.sys_dark === '1' ? '深色' : '浅色') + ' · ' + insetNote() }),
-  ]));
-  c.appendChild(s);
-  return c;
-}
 
 /* ── 名单页：语法按后端分叉，这是文档里最实在的差异 ─────────────────── */
 /* Tricky 只吃包名 + ?/!；TEESim 额外认 pkg@用户 与 uid:数字；OMK 的 scoop
@@ -296,24 +277,6 @@ export function resolveAuto(tee, why) {
 
 /* 返回 { el, note }：note 要写进条目的 supporting 行 —— 触屏上没有 tooltip，
    藏在 title 里等于没写。 */
-function modeButton(tok, meta, tee) {
-  const kind = (meta && meta.kind) || 'auto';
-  const r = kind === 'auto' ? resolveAuto(tee) : { to: kind, tone: kind === 'generate' ? 'warn' : 'ok', note: '' };
-  const label = kind === 'auto'
-    ? '自动 → ' + (r.to === 'none' ? '不匹配' : (MODE_LABEL[r.to] || '未探测'))
-    : MODE_LABEL[kind];
-  /* 名单行尾的三态按钮也走轻量 <button>：129 行各带一个 md-button 时，
-     光组件本身就能把进页面拖到几百毫秒（见 listSection 的实测）。 */
-  const el = h('button', 'app-row-mode', label);
-  el.type = 'button';
-  el.setAttribute('data-tone', r.tone);
-  el.addEventListener('click', function () {
-    const order = ['auto', 'leaf', 'generate'];
-    const next = order[(order.indexOf(kind) + 1) % 3];
-    write('set-mode', baseOf(tok) + ' ' + next, '已切换为' + MODE_LABEL[next]);
-  });
-  return { el: el, note: r.note };
-}
 
 let askedIcons = {};
 /* 取过一轮仍然没有图标的包：同一屏里不再重问（每次都是 root 命令），
@@ -568,530 +531,12 @@ export function swapIcons() {
   });
 }
 
-/* ── 设置页里的"伪装"两块：属性对照 + Verified Boot ───────────────────── */
-/* 这两件事与后端无关（三家共用一份属性表），所以不跟在某一家的配置面后面；
-   2026-10-30 四格重排时从独立目的地并进"设置"—— 一格只有一个开关太薄，
-   而它本来就是"模块自己的开关"这一类。返回 fragment 而不是 stack：外层已经有
-   stack 了，套两层 div 会让 .stack 的 flex gap 只作用在外层，卡片间距变成两级。 */
-function propsCards() {
-  const frag = document.createDocumentFragment();
-  /* 状态只有四种，必须逐一对上命令层的语义，不能拿"不是 ok 就算不符"糊过去：
-       ok      一致
-       diff    当前值与期望不符（命令层会去就地改写）
-       missing 固定表要的键读不到（命令层会补写 ⇒ 真缺陷，计入不符）
-       absent  这台机压根没有这个分区/属性（命令层**不写**，也不计入 mismatch ⇒ 不是缺陷）
-     2026-11-02 期望表补了 *.build.type / *.build.tags / *.build.fingerprint 之后
-     absent 第一次真的会出现：缺 vendor_dlkm 分区的机器上，那 12 行既不能标红，
-     也不能把标题写成「12 项不符」—— 命令层报的是 mismatch=0。 */
-  const bad = S.props.filter(function (p) { return p.st === 'diff' || p.st === 'missing'; });
-  const absent = S.props.filter(function (p) { return p.st === 'absent'; });
+/* 能力位由命令层给（caps 逗号串，见 rust/src/backends.rs 的 caps_csv）。
+   这一处只做「名 → 短中文」的映射，矩阵据此讲清「这一版能做什么」，界面别按后端名猜。 */
 
-  const c1 = card();
-  /* 读不到时既不能说"全部一致"也不能说"0 项不符" —— 那是把"我不知道"画成
-     "没问题"。写法与名单页的 S.listErr 同一条路（.read-err 一行说明）。 */
-  const s1 = section('系统属性 · ' + (S.propsErr ? '读不到'
-    : bad.length ? bad.length + ' 项不符'
-      : absent.length ? '全部一致（另有 ' + absent.length + ' 项本机无此分区）'
-        : '全部一致'), ICON.tune);
-  if (S.propsErr) s1.appendChild(h('p', 'read-err', '属性对照读不到：这一屏没有比对结果，"一致 / 不符"都无从判断。'));
-  s1.appendChild(list([
-    item({ headline: '开机重置属性', trailing: maskKnown(S.status) ? (maskOn(S.status) ? '已开启' : '已关闭') : '读不到',
-      tone: maskOn(S.status) ? 'ok' : maskKnown(S.status) ? 'warn' : 'bad',
-      /* 原来这句是假的：「立即应用一次」第一行就查开关文件（write.sh 的 props_disabled），
-         关着直接拒 —— 不能当着用户说不依赖它。 */
-      supporting: maskKnown(S.status) ? '关闭后下次开机不再写入；「立即应用一次」要求它是"开"'
-        : 'status 那一次没读到，这里不猜方向；开关是"关"着的话「立即应用一次」会被拒（下面两颗自己挑）' }),
-  ]));
-  /* 动作按钮别塞进 md-list：组件会把行里的控件居中，看着像另一行数据。
-     读不到时不给那颗"切换"键 —— 它得先知道现在是开还是关才知道发哪条命令，
-     拿"当成关"去补一个默认值，用户点下去可能是**开启**了他没打算动的写入。
-     但也不许因此把这一屏变成死路（原来就是这样：状态读不到 → 切换键隐藏 →
-     而「立即应用一次」恰好又被开关文件拒掉，用户没有出路）。给两颗明说的按钮。 */
-  const acts1 = h('div', 'acts');
-  if (maskKnown(S.status)) {
-    acts1.appendChild(button(maskOn(S.status) ? '关闭开机写入' : '开启开机写入',
-      { variant: 'tonal', on: function () { write(maskOn(S.status) ? 'props-off' : 'props-on', '', '已切换'); } }));
-  } else {
-    acts1.appendChild(button('开启开机写入', { variant: 'tonal', on: function () { write('props-on', '', '已开启开机写入'); } }));
-    acts1.appendChild(button('关闭开机写入', { variant: 'tonal', on: function () { write('props-off', '', '已关闭开机写入'); } }));
-  }
-  /* env 早就把这台机有没有 resetprop 报上来了（kv resetprop 1|0），界面一直不读：
-     没有它的机器上这颗按钮点一万次也只回"未找到 resetprop 命令"。读不到时不降级
-     （S.env 空 = 那次没读到，不是"没有"）。 */
-  const noResetprop = String(S.env && S.env.resetprop || '') === '0';
-  if (noResetprop) {
-    acts1.appendChild(button('立即应用一次', { variant: 'filled', icon: ICON.sync, disabled: true }));
-    s1.appendChild(h('p', 'read-err', '这台机上找不到 resetprop，「立即应用一次」点不动 —— 开机写入那条路仍然照走（重启后由模块写）。'));
-  } else {
-    acts1.appendChild(button('立即应用一次', { variant: 'filled', icon: ICON.sync, on: function () { write('props-apply', '', '已写入并复核'); } }));
-  }
-  s1.appendChild(acts1);
-  const l = h('md-list');
-  /* 长列表默认收起：这台机 53 行里 40 行是"一致"，逐行铺满一屏只是把真正要看的
-     那十几行淹掉。收起时只画**不是 ok 的**（不符 / 读不到 / 本机无），
-     一致的那些收进一颗「展开其余 N 行」，展开后仍按原顺序画全 53 行。 */
-  const okCount = S.props.filter(function (p) { return p.st === 'ok'; }).length;
-  const healthy = S.props.length - okCount;
-  const shown = S.propsOpen ? S.props : S.props.filter(function (p) { return p.st !== 'ok'; });
-  shown.forEach(function (p) {
-    /* 四种状态各有各的说法与颜色，absent 走中性（dot-none = outline 灰）：
-       它不是"没做到"，是"这台机没有这个分区，本来就不该有"。 */
-    const t = p.st === 'ok' ? 'ok'
-      : p.st === 'missing' ? 'missing'
-        : p.st === 'absent' ? 'absent' : 'diff';
-    const it = item({
-      headline: p.name,
-      /* "当前"这行必须写在 supporting-text 里（组件是 white-space:pre-wrap，换行会
-         正常显示、行高自己长）。以前是往 md-list 里 append 一个裸 div —— 它不在
-         md-list 的白底表面里，于是第二行字漏到卡片外面、压在下一行上。 */
-      supporting: t === 'absent'
-        ? '这台机没有这项属性，模块不写它'
-        : '期望 ' + (p.want || '—') + (t === 'diff' ? '\n当前 ' + (p.cur || '—') : ''),
-      trailing: t === 'ok' ? '一致' : t === 'missing' ? '读不到' : t === 'absent' ? '本机无' : '不符',
-      /* absent 不给 warn：琥珀色在这套界面里是"要注意"，而"这台机没有这个分区"
-         既不是风险也不是待办。灰点 + 常态文字就够了。 */
-      tone: t === 'ok' || t === 'absent' ? '' : t === 'missing' ? 'warn' : 'bad',
-    });
-    it.appendChild(dot(t === 'ok' ? 'ok' : t === 'missing' ? 'warn' : t === 'absent' ? 'none' : 'bad'));
-    l.appendChild(it);
-  });
-  /* 展开/收起这颗**放在列表上面**：收起时列表本身短，但真机上"不符"也可能十几行，
-     按钮压在列表底下就要先滚到底才找得到。数量和文案跟着实际情况走。 */
-  if (okCount) {
-    /* 展开/收起这颗**放在列表上面**：收起时列表本身短，但真机上"不符"也可能十几行，
-       按钮压在列表底下就要先滚到底才找得到。数量和文案跟着实际情况走。 */
-    s1.appendChild(foldButton('propsOpen',
-      healthy ? '展开其余 ' + okCount + ' 行（全部一致）' : '展开全部 ' + okCount + ' 行对照',
-      '收起 ' + okCount + ' 行一致的'));
-  }
-  s1.appendChild(l);
-  c1.appendChild(s1);
-  frag.appendChild(c1);
-
-  const bt = S.boot;
-  const c2 = card();
-  const s2 = section('Verified Boot 哈希', ICON.tee);
-  /* 三态要各说各的话，不能都写成"未设置"：
-       auto（默认）—— 从当前后端自己的配置派生，取不到就不写
-       manual      —— 用户填的值
-       off         —— 明确不写
-     命令层的 boot-hash 现在给 mode/source/effective，界面照它说。 */
-  const mode = (bt && bt.mode) || 'auto';
-  const srcName = bt && bt.source === 'teesim' ? 'TEE Simulator 的 verifiedBootHash'
-    : bt && bt.source === 'daemon' ? 'TEE Simulator 正在证明的值（属性里已有，模块不覆盖）'
-    : bt && bt.source === 'omk' ? 'OhMyKeymint 的 [trust] vb_hash' : '当前后端';
-  const effText = mode === 'off' ? '按你的设置不写 digest'
-    : mode === 'invalid' ? '配置里的值不是 64/128 位十六进制，模块不写它'
-      : mode === 'manual' ? String(bt.configured || '')
-        : bt && bt.effective ? '自动 · 取自' + srcName + '\n' + bt.effective
-          : '自动 · 当前后端没有可取的固定值（比如 vb_hash=random，或没装后端），所以不写';
-  s2.appendChild(list([
-    (function () {
-      const it = item({ headline: '当前 ro.boot.vbmeta.digest', supporting: (bt && bt.current) || '读不到',
-        mono: !!(bt && bt.current) });
-      it.appendChild(dot(bt && bt.current ? 'ok' : 'warn'));
-      return it;
-    })(),
-    (function () {
-      const it = item({ headline: '模块应用值', supporting: bt ? effText : '读不到',
-        tone: !bt ? '' : (mode === 'invalid' || (mode === 'auto' && !(bt && bt.effective))) ? 'warn' : 'ok',
-        /* 不给 mono：这一行是"人话 + 值"混排，等宽会把中文也拉成字距很开的方块；
-           纯值那一行（上面「当前 ro.boot.vbmeta.digest」）才值得等宽。 */
-        mono: false });
-      it.appendChild(dot(!bt ? 'none' : (bt.status === 'ok' ? 'ok'
-        : bt.status === 'off' ? 'none' : bt.status === 'invalid' ? 'bad'
-          : bt.status === 'mismatch' ? 'bad' : 'warn')));
-      return it;
-    })(),
-  ]));
-  /* 这个值要能改：旧版有 props-boot-hash 这条写命令，新版不给入口就是退步。
-     校验按 64 或 128 位十六进制来，与命令层一致（旧版界面只收 64，会把合法的
-     sha512 值挡在外面）；留空 = 改回自动，不再是"取消应用"——取消现在是 off。 */
-  const tf = h('md-text-field');
-  tf.setAttribute('variant', 'filled');
-  tf.setAttribute('single-line', '');
-  tf.setAttribute('label', '要应用的 digest（64 或 128 位十六进制；留空 = 改回自动）');
-  tf.value = mode === 'manual' ? String(bt.configured || '') : '';
-  s2.appendChild(tf);
-  const acts2 = h('div', 'acts');
-  acts2.appendChild(button('保存并应用', { variant: 'filled', icon: ICON.save, on: function () {
-    const v = String(tf.value || '').trim();
-    if (v && !/^(0x)?[0-9a-fA-F]+$/.test(v)) { toastFn('digest 只能是十六进制', true); return; }
-    if (v.length !== 64 && v.length !== 128) { toastFn('digest 必须是 64 或 128 位十六进制（留空 = 改回自动）', true); return; }
-    /* 这条命令收的是明文十六进制或 auto/off，不是 base64 —— 以前从 keybox 那条抄了
-       编码，真机上点保存只会得到"必须是 64 或 128 位十六进制"。契约闸门把它钉住。 */
-    write('props-boot-hash', v, v ? '已写入并立即应用' : '已改回自动档');
-  } }));
-  acts2.appendChild(button('改为自动', { variant: 'tonal', on: function () {
-    write('props-boot-hash', 'auto', '已改回自动：开机与本次都从当前后端的配置取');
-  } }));
-  acts2.appendChild(button('不写 digest', { variant: 'text', on: function () {
-    write('props-boot-hash', 'off', '已设为不写 digest（本次运行已写入的值要重启才回原值）');
-  } }));
-  s2.appendChild(acts2);
-  c2.appendChild(s2);
-  frag.appendChild(c2);
-  return frag;
-}
-
-/* ── 三个目的地各一个 render*（ui-shape 按这段的相邻次序切函数体，别打散）── */
-
-/* 主页：打开就看到"还在不在跑、哪一家在跑"。两张卡都是十几二十个节点，
-   没有一项需要推迟挂载 —— 推迟是给名单那种上百行的列表用的，这里推迟
-   只会让落地页"先空一帧再长出来"。 */
-export function renderHome() {
-  const box = h('div', 'stack');
-  box.appendChild(statusStrip());
-  box.appendChild(backendMatrix());
-  return box;
-}
-
-/* ── 功能页：一张菜单 + 各功能的二级页（ui-shape 按这段的相邻次序切函数体，别打散）── */
-
-/* 二级页注册表：id → 标题。app.js 的路由、hash、返回箭头都读它；
-   长列表（名单、属性）默认只在这里留一个入口，点进去才画 —— 菜单页本身
-   必须轻，落地即用。
-   2026-11-04 按"任务流"重排过（主人："各种功能的排序和整合分工也继续全量优化"）：
-   - 「自动同步」那一页整页只有两颗按钮，而它改的就是这份名单 ⇒ 并进「目标名单」，
-     菜单从 5 条变 4 条（同任务的状态与操作同屏，NN/g 邻近原则）；
-   - 顺序 = 常用在前、破坏性/低频沉底：名单 → 后端配置 → 属性伪装 → keybox
-     （换 keybox 会让旧密钥全部作废，排最后）。 */
-export const FUNC_PAGES = {
-  targets: '目标名单',
-  config: '后端配置',
-  props: '属性伪装',
-  keybox: 'keybox',
-};
-
-/* 菜单页：所有功能集中在这里，每项带一行**当下的状态摘要**（不是说明书 ——
-   用户不开进二级页就该看到"现在是什么情况"）。二级页里才是长列表与表单。 */
-export function renderFunc() {
-  const bi = S.backendInfo, st = S.status;
-  const cfgDesc = { teesim: 'Profile 表 + overrides.json', tricky: 'TEE 探测 + 补丁表', omk: 'config.toml + injector.toml' }[bi.backend] || '';
-  /* 摘要里只放文件名不放全路径：/data/misc/keystore/... 会从词中间折成三行，
-     全路径在二级页的第一行 hint 里本来就有。 */
-  const base = p => String(p || '').split('/').filter(Boolean).pop() || '—';
-  const entries = [
-    /* 「名单里还有几条没加进来」是这一页最该在菜单上就看见的数（以前只写"当前生效 N 条"，
-       要不要动手看不出来）。同步那颗芯片搬进名单页之后，它的账由这一行接手。 */
-    ['targets', 'list', '目标名单', '当前生效 ' + (bi_entries() || '—') + ' 条 · '
-      + base(bi.target_file) + (pendingCount() > 0 ? ' · 待加入 ' + pendingCount() : '')],
-    ['config', 'tune', '后端配置 · ' + (bi.backend_name || '—'), cfgDesc],
-    ['keybox', 'https', '密钥箱 keybox', bi.keybox_exists === '1' ? '已设置 · ' + base(bi.keybox_file) : '未设置'],
-    /* 对照表进过属性页才有数据；没读过时不能把未知报成 0 项。
-       用行数而不是 loaded：写入后 reloadAll 会清 loaded，但已读到的对照表仍然有效。 */
-    ['props', 'verified', '属性伪装', propsMaskLabel(st)
-      + (st.props_masking === 'on' && S.props.length ? ' · ' + S.props.length + ' 项对照' : '')],
-  ];
-  /* 页标题已经在顶栏（28px），菜单不再套一层同名分组标题 —— 那会变成
-     "功能 / 功能" 两行，信息重复而层级反而更浅。 */
-  const box = h('div', 'stack');
-  const l = h('md-list');
-  entries.forEach(function (e) {
-    const it = item({ headline: e[2], supporting: e[3], interactive: true });
-    it.appendChild(tile(e[1]));
-    const ic = h('span', 'nav-ic', ICON.next);
-    ic.setAttribute('slot', 'end');
-    it.appendChild(ic);
-    it.addEventListener('click', function () { openSubFn(e[0]); });
-    l.appendChild(it);
-  });
-  box.appendChild(l);
-  /* 「这一版能做什么」：直接读命令层 `backends` 报的能力位，不写死一张能力表 ——
-     换后端、升级后端，这一行自己跟着变。只画**当前生效那一家**：能力位是"这家
-     能做什么"，不是"三家合起来能做什么"；没读到 / 互斥时不画，不把未知当没有。 */
-  const bkRows = (S.backends && S.backends.rows) || [];
-  const live = bkRows.filter(function (r) { return r.state === 'active'; });
-  if (!(S.backends && S.backends.err) && live.length === 1) {
-    const r = live[0];
-    const nm = BACKENDS.filter(function (b) { return b[0] === r.id; })[0];
-    const c = card('panel');
-    const s = section('这一版能做什么');
-    s.appendChild(h('p', 'cap-line', (nm ? nm[1] : r.id)
-      + (r.version && r.version !== '-' ? ' ' + r.version : '')
-      + ' 报上来的能力：' + (capsLabel(r.caps) || '—') + '。'));
-    s.appendChild(h('p', 'cap-line', '这几项是命令层报的，换一家后端这一行就跟着变。'));
-    c.appendChild(s);
-    box.appendChild(c);
-  }
-  return box;
-}
-
-/* 二级页：按 FUNC_PAGES 的 id 画对应的功能面。长列表在这里才整批挂出来
-   （listSection 自带 16 条分批）；短卡直接画。 */
-export function renderFuncSub(sub) {
-  const bi = S.backendInfo;
-  const box = h('div', 'stack');
-  /* 「自动同步」那一页整页只有两颗按钮 + 一行状态，而它改的就是这份名单 —— 搬进名单页，
-     菜单少一条，动作和数据在同一屏（主人："各种功能的排序和整合分工也继续全量优化"）。 */
-  if (sub === 'targets') { box.appendChild(listSection()); box.appendChild(autoSyncCard()); }
-  if (sub === 'config') {
-    if (bi.backend === 'teesim') { box.appendChild(teesimProfiles()); box.appendChild(teesimOverrides()); }
-    if (bi.backend === 'tricky') { box.appendChild(trickyBlocks()); }
-    if (bi.backend === 'omk') { box.appendChild(omkReload()); }
-    /* 三家都不在（或 backend-info 那次没读到）时这一页以前是**整页空白**：菜单项照旧可点，
-       进去标题下面什么都没有，看着像界面坏了。空态必须自己说话。 */
-    if (!bi.backend) {
-      box.appendChild(h('p', 'read-err', '这一页按当前后端渲染可编辑的字段，而现在没有可用的后端'
-        + '（三家都没装/都被禁用，或 backend-info 那一次没读到）。装好并启用其中一家，回到本页重新读取。'));
-    }
-    /* 「改坏了往回撤」离改的地方越近越好：以前它在设置页最底下，跟这里写的文件是同一份。 */
-    box.appendChild(backupCard());
-  }
-  if (sub === 'keybox') box.appendChild(keyboxCard());
-  if (sub === 'props') box.appendChild(propsCards());
-  return box;
-}
-
-/* 菜单项点击 → app.js 的 openSub（pushState + 返回箭头都在壳那一层）。
-   照 onToast/onReload 的套路注册，screens 不反向 import app。 */
+/* 菜单项／入口行 → 二级页：照 onToast/onReload 的套路注册，screens 不反向 import app。 */
 let openSubFn = function () {};
 export function onOpenSub(fn) { openSubFn = fn; }
-
-/* 设置：界面自己的事（外观）+ 排障材料（界面自检）。
-   属性伪装 / Verified Boot 是**功能**（改设备状态），2026-10-30 起在【功能】页；
-   这里只留"界面偏好与自检"。 */
-/* 体检卡：只读、可重跑，结果留在 S.doctor 里，切页回来还在。 */
-/* 备份与回滚：回滚是破坏性操作，所以做成两段式 —— 第一下变成"再点确认"，
-   4 秒内没再点就自动撤销（WebView 里的 confirm() 不可靠，不靠它）。 */
-function backupCard() {
-  const c = card();
-  const s = section('备份与回滚', ICON.history);
-  s.appendChild(h('p', 'hint', '模块覆盖后端文件前都会留一份 .bak。回滚前会把当前文件另存为 <名>.pre-restore（同样留在该后端目录里）。'));
-  const acts = h('div', 'acts');
-  acts.appendChild(button('刷新列表', { variant: 'tonal', icon: ICON.read, on: loadAndPaint }));
-  s.appendChild(acts);
-  const box = h('div');
-  s.appendChild(box);
-  let armed = '';
-  let timer = 0;
-  function paint() {
-    box.textContent = '';
-    if (S.backupsErr) { box.appendChild(h('p', 'read-err', '备份列表读失败 —— 命令层可能不是这一版。')); return; }
-    if (!S.backups.length) { box.appendChild(h('p', 'hint', '这个后端目录里还没有备份 —— 第一次写入时才会生成。')); return; }
-    const l = h('md-list');
-    S.backups.forEach(function (r) {
-      const name = r[0];
-      const it = item({ headline: name, trailing: armed === name ? '再点确认' : '回滚',
-        supporting: (r[3] || '') + ' · ' + timeLabel(r[2]) + ' · ' + bytesLabel(r[1]) });
-      it.setAttribute('interactive', '');
-      it.addEventListener('click', function () {
-        if (armed !== name) {
-          armed = name;
-          paint();
-          clearTimeout(timer);
-          timer = setTimeout(function () { armed = ''; paint(); }, 4000);
-          return;
-        }
-        armed = '';
-        clearTimeout(timer);
-        write('backup-restore', name, '已回滚：' + name);
-      });
-      l.appendChild(it);
-    });
-    box.appendChild(l);
-  }
-  function loadAndPaint() {
-    box.textContent = '';
-    box.appendChild(h('p', 'hint', '正在读取…'));
-    loadBackups().then(paint);
-  }
-  if (S.backups.length || S.backupsErr) paint();
-  else box.appendChild(h('p', 'hint', '点「刷新列表」看看有没有可回滚的备份。'));
-  c.appendChild(s);
-  return c;
-}
-export function renderSettings() {
-  const box = h('div', 'stack');
-  box.appendChild(renderTheme());
-  /* 自检卡不再推迟一帧：它只有五行本地数据，同帧画完页面高度就是最终值；
-     推迟挂会让页面进场后再长高约 400px（实测 243 → 641），看起来同样是"拉高"。 */
-  box.appendChild(selfCheck());
-  /* 体检 → 主页（"现在行不行"是总览层的问题）；备份与回滚 → 后端配置（它撤的就是
-     那一页写的文件）。设置页从此只管界面自己的事：外观、自检、版本与更新。 */
-  box.appendChild(updateCard());
-  return box;
-}
-
-/* 版本与更新：查 → 下载 → 安装（交给管理器）→ 重启生效。更新日志就画在卡里。
-   为什么安装这一颗敢放出来：装的动作不是我们自己解压，而是把包递给管理器的
-   `ksud module install`（KernelSU 管理器按「更新」时走的也是这一步），落点是
-   modules_update，**不重启不生效** —— 所以它比"直接改 /data/adb/modules"安全得多。 */
-function updateCard() {
-  const c = card();
-  const s = section('版本与更新', ICON.about);
-  const body = h('div');
-  s.appendChild(body);
-  /* 局部重画：查/下载/安装每一步只重建这张卡。以前每步都 redraw() 整页 —— 页面被清空再重建，
-     屏上闪一下，滚动位置也要重新夹一遍（主人："界面还会闪一下并向上跳"）。体检那张卡早就是
-     局部 paint，这里照同一套。 */
-  function paint() {
-    body.textContent = '';
-    const u = S.update || {};
-    const cur = (S.status && S.status.mod_version) || '';
-    let line = '当前 ' + (cur || '读不到版本');
-    let tone = '';
-    if (u.state === 'checking') line += ' · 正在检查…';
-    else if (u.state === 'err') { line += ' · 检查失败：' + (u.msg || '网络'); tone = 'warn'; }
-    else if (u.state === 'installing') { line += ' · 正在装 ' + (u.tag || '') + '…'; tone = 'ok'; }
-    else if (u.state === 'installed') { line += ' · ' + (u.tag || '更新') + ' 已装好，重启后生效'; tone = 'ok'; }
-    else if (u.state === 'ok') {
-      if (u.newer) { line += ' · 有新版本 ' + (u.tag || '') + (u.size ? '（' + bytesLabel(u.size) + '）' : ''); tone = 'ok'; }
-      else line += ' · 已是最新';
-    } else if (u.state === 'done') {
-      line += ' · 已下载 ' + bytesLabel(u.bytes || 0) + ' 到 update.zip';
-      tone = 'ok';
-    }
-    body.appendChild(list([item({ headline: 'KeyLens', supporting: line, trailing: u.state === 'ok' && u.newer ? '有新版' : '', tone: tone })]));
-    const acts = h('div', 'acts');
-    if (u.state !== 'checking' && u.state !== 'done' && u.state !== 'installing' && u.state !== 'installed') {
-      acts.appendChild(button('检查更新', { variant: 'tonal', icon: ICON.sync, on: function () {
-        checkUpdate().then(paint);
-      } }));
-    }
-    if (u.state === 'ok' && u.newer && u.url) {
-      acts.appendChild(button('下载更新包', { variant: 'filled', icon: ICON.read, on: function () {
-        call('update-fetch', u.url).then(function (r) {
-          if (!r.ok) { toast(failText(r), true); return; }
-          const kv = parseKV(r.text || '');
-          S.update = { state: 'done', bytes: Number(kv.bytes || 0) || 0, path: kv.saved || '', tag: u.tag, notes: u.notes };
-          paint();
-        }, function (e) { toast(String((e && e.message) || e), true); });
-      } }));
-    }
-    if (u.state === 'done') {
-      acts.appendChild(button('安装', { variant: 'filled', icon: ICON.ok, on: function () {
-        const prev = S.update;
-        S.update = { state: 'installing', tag: prev.tag, notes: prev.notes };
-        paint();
-        call('update-install').then(function (r) {
-          if (!r.ok) {
-            /* 失败时状态其实没变：只把"正在装…"换回去，不整页重画 */
-            S.update = prev; paint();
-            toast(failText(r), true);
-            return;
-          }
-          S.update = { state: 'installed', tag: prev.tag, notes: prev.notes };
-          paint();
-          toast('已装好，重启后生效', false);
-        }, function (e) {
-          S.update = prev; paint();
-          toast(String((e && e.message) || e), true);
-        });
-      } }));
-      acts.appendChild(button('再检查一次', { variant: 'text', on: function () { checkUpdate().then(paint); } }));
-    }
-    body.appendChild(acts);
-    if (u.state === 'done') {
-      body.appendChild(h('p', 'hint', '包已经放在 ' + (u.path || '模块目录下的 update.zip') + '。点「安装」交给管理器：'
-        + '它会装到待生效区，重启后才落地；想自己装，也可以在管理器里用「从本地安装」。'));
-    } else if (u.state === 'installed') {
-      body.appendChild(h('p', 'hint', '已经交给管理器了，重启后生效。重启完回到这一页会显示新版本号。'));
-    } else if (u.state === 'ok' && u.newer) {
-      body.appendChild(h('p', 'hint', '下载只把包放到模块目录；装的时候才交给管理器，而且不重启不生效。'));
-    } else if (u.state === 'err') {
-      body.appendChild(h('p', 'hint', '这台机的 WebView 连不上 GitHub 时就会这样；可以到 Releases 页手动下载。'));
-    }
-    if (u.notes) {
-      body.appendChild(foldButton('updateOpen', '展开更新日志', '收起更新日志', paint));
-      if (S.updateOpen) {
-        body.appendChild(mdLite(u.notes));
-        if (u.notesCut) body.appendChild(h('p', 'hint', '（发布说明较长，这里只显示前 6000 字）'));
-      } else {
-        body.appendChild(h('p', 'hint md-preview', plainFirstLine(u.notes)));
-      }
-    }
-  }
-  paint();
-  c.appendChild(s);
-  return c;
-}
-
-/* 发布说明的首行纯文本（折叠态那一行）：去掉标题/列表/引用记号与行内 emphasis/代码记号，
-   否则屏上会原样印出 "# " 与星号。这里刻意不用正则转义 —— 一行预览值不上。
-   （上一版就是这么写坏一次的：转义在传输里丢了，esbuild 当场报字符串未闭合。） */
-function plainFirstLine(text) {
-  const first = String(text || '').split(String.fromCharCode(10))
-    .filter(function (l) { return l.trim(); })[0] || '';
-  let line = first.trim();
-  while (line && '#-*>'.indexOf(line.charAt(0)) >= 0) line = line.slice(1).trim();
-  line = line.split('**').join('').split('\u0060').join('');
-  return line.slice(0, 60);
-}
-
-/* markdown 的一个小子集 → DOM。只为了让发布说明在卡里能读：不引第三方解析器
-   （产物是单文件、零运行期依赖），也不认 HTML（发布说明里的原文当纯文本）。 */
-export function mdLite(text) {
-  const box = h('div', 'md-lite');
-  const lines = String(text || '').replace(/\r/g, '').split('\n');
-  let ul = null;
-  const inline = function (s) {
-    const frag = document.createDocumentFragment();
-    const re = /(\*\*[^*]+\*\*|`[^`]+`|\[[^\]]+\]\([^)]+\))/g;
-    let at = 0, m;
-    while ((m = re.exec(s))) {
-      if (m.index > at) frag.appendChild(document.createTextNode(s.slice(at, m.index)));
-      const tok = m[0];
-      if (tok.slice(0, 2) === '**') frag.appendChild(h('b', '', tok.slice(2, -2)));
-      else if (tok[0] === '`') { const cd = document.createElement('code'); cd.textContent = tok.slice(1, -1); frag.appendChild(cd); }
-      else {
-        const mm = /^\[([^\]]+)\]\(([^)]+)\)$/.exec(tok);
-        const a = document.createElement('a');
-        a.textContent = mm[1];
-        if (/^https?:/i.test(mm[2])) a.href = mm[2];
-        frag.appendChild(a);
-      }
-      at = m.index + tok.length;
-    }
-    if (at < s.length) frag.appendChild(document.createTextNode(s.slice(at)));
-    return frag;
-  };
-  lines.forEach(function (ln) {
-    const t = ln.replace(/\s+$/, '');
-    if (/^#{1,3} /.test(t)) {
-      ul = null;
-      const lv = (t.match(/^#+/) || ['#'])[0].length;
-      const el = h('p', 'md-h' + lv);
-      el.appendChild(inline(t.replace(/^#+ /, '')));
-      box.appendChild(el);
-      return;
-    }
-    if (/^\s*[-*] /.test(t)) {
-      if (!ul) { ul = document.createElement('ul'); box.appendChild(ul); }
-      const li = document.createElement('li');
-      li.appendChild(inline(t.replace(/^\s*[-*] /, '')));
-      ul.appendChild(li);
-      return;
-    }
-    ul = null;
-    if (/^---+$/.test(t)) { box.appendChild(h('hr')); return; }
-    if (!t.trim()) return;
-    const p = h('p', /^> /.test(t) ? 'md-q' : '');
-    p.appendChild(inline(t.replace(/^> /, '')));
-    box.appendChild(p);
-  });
-  return box;
-}
-
-/* 三家互斥矩阵：抢的是同一个 keymint HAL，同时启用时本模块直接停止写入。
-   状态报三态（active/disabled/absent）而不是"开/关"，因为下一步动作不一样：
-   没装是去装，被禁是把 disable 删掉。以前命令层只报 teesim/tricky 两家、
-   而 backends_conflict() 把 OMK 也数进去了 —— 于是横幅能亮却说不清是哪几家。 */
-const BACKENDS = [
-  ['tricky', 'Tricky Store', 'tricky_state', 'target.txt + keybox.xml', 'label'],
-  ['teesim', 'TEE Simulator', 'teesim_state', '多 profile · config.json', 'verified'],
-  ['omk', 'OhMyKeymint', 'omk_state', 'injector.toml + config.toml', 'extension'],
-];
-/* 命令层的 state 是四态：config-only = 配置文件还在但模块没装（迁移残留/手动安装）。
-   不给它一档的话，这种后端会被画成"未安装"，用户按提示去装模块反而把配置文件盖掉。 */
-const BSTATE = {
-  active: ['ok', '启用'],
-  disabled: ['warn', '已禁用'],
-  'config-only': ['warn', '只剩配置'],
-  absent: ['none', '未安装'],
-};
-/* 能力位由命令层给（caps 逗号串，见 rust/src/backends.rs 的 caps_csv）。
-   这一处只做"名 → 短中文"的映射：矩阵据此讲清"这一版能做什么"，界面别按后端名猜。 */
 const CAP_LABEL = {
   targets: '名单', keybox: 'keybox', patches: '补丁表', identity: '身份',
   per_app: '按应用', hot_apply: '热生效', intercept: '拦截',
@@ -1099,61 +544,6 @@ const CAP_LABEL = {
 function capsLabel(csv) {
   return String(csv || '').split(',').filter(Boolean)
     .map(function (c) { return CAP_LABEL[c] || c; }).join(' · ');
-}
-function backendMatrix() {
-  const st = S.status;
-  /* 键名先按字面量读一遍：kv-shape-check.mjs 只看得见 `st.xxx` 这种写法，
-     `st[b[2]]` 这种算出来的下标是它的盲区 —— 与其让这三条读取脱离闸门，
-     不如在这里落三个字面量，再把值发给表。 */
-  const sv = { tricky: st.tricky_state, teesim: st.teesim_state, omk: st.omk_state };
-  /* `backends` 一条命令给全 id/state/version/caps；没有它的老命令层退回上面三个键。
-     rows 非空 = 命令确实答了，此时"表里没有某一家"就是它真没装（detect_all 只列探到的）。 */
-  const rows = (S.backends && S.backends.rows) || [];
-  const by = {};
-  rows.forEach(function (r) { by[r.id] = r; });
-  const stateOf = function (id) {
-    const r = by[id];
-    return r ? r.state : (rows.length ? 'absent' : (sv[id] || ''));
-  };
-  const on = BACKENDS.filter(function (b) { return stateOf(b[0]) === 'active'; });
-  const c = card();
-  const s = section('三家后端');
-  s.appendChild(list(BACKENDS.map(function (b) {
-    const r = by[b[0]];
-    const cur = st.backend === b[0];
-    const state = stateOf(b[0]);
-    const rep = BSTATE[state] || ['none', '读不到状态'];
-    /* 副行只报版本：能力位一长就折行，把行尾状态挤到文字中间（截图里
-       「● 启用」就这么卡在「热生效 · 拦截」旁边）。能力位挪到列表下面一行说。 */
-    const ver = r && r.version && r.version !== '-' ? 'v' + r.version : '';
-    const caps = r ? capsLabel(r.caps) : '';
-    const why = state === 'disabled' ? '模块目录里有 disable'
-      : state === 'config-only' ? '配置文件还在，模块没装' : '';
-    const sup = [ver, cur ? '' : why].filter(Boolean).join(' · ') || b[3];
-    const it = item({
-      headline: b[1],
-      supporting: sup,
-      trailing: (cur ? '● ' : '') + (state ? rep[1] : '读不到'),
-      tone: cur ? 'ok' : rep[0],
-    });
-    it.appendChild(tile(b[4]));
-    return it;
-  })));
-  if (st.conflict === '1') {
-    s.appendChild(h('p', 'read-err', '同时启用 ' + (on.length || '?') + ' 家（'
-      + (on.length ? on.map(function (b) { return b[1]; }).join('、') : '具体哪几家读不到')
-      + '）—— 它们抢同一个 keymint HAL，模块已经停在这里。把多余的禁用或卸载，只留一家。'));
-  } else if (S.backends && S.backends.err) {
-    s.appendChild(h('p', 'hint', '版本与能力这次没读到（backends 命令失败），右列只是状态。'
-      + '回到本页点一下重新读取可以再试。'));
-  } else if (rows.length) {
-    s.appendChild(h('p', 'hint', '标着 ● 的那一行就是「当前生效的就是这一家」。三家抢同一个 keymint HAL，'
-      + '同一时间只能有一家生效 —— 换一家先禁用现在这家，再启用目标那家，然后回到本页重新读取。'));
-  } else {
-    s.appendChild(h('p', 'hint', '只想换一家：先在 Manager 里把现在这家禁用（或卸载），再启用目标那家，然后回到本页重新读取。'));
-  }
-  c.appendChild(s);
-  return c;
 }
 
 /* 状态条：一行讲清"还在不在跑、写的哪一版"，不再占一整屏 */
@@ -1175,118 +565,6 @@ function foldButton(key, labelWhenShut, labelWhenOpen, repaint) {
 
 /* 体检不再是一张单独的卡：主人"体检可以直接放在主页的大卡片上"。
    汇总数进英雄卡的统计行，按钮和逐行结果跟在统计下面同一张卡里展开。 */
-function doctorStat() {
-  if (S.doctorErr) return ['读不到', 'bad'];
-  if (!S.doctor) return ['未跑', ''];
-  const kv = S.doctor.kv || {};
-  const bad = Number(kv.bad || 0), warn = Number(kv.warn || 0);
-  if (bad) return [bad + ' 项有问题', 'bad'];
-  if (warn) return [warn + ' 项注意', 'warn'];
-  return [(kv.checks || '?') + ' 项都过', 'ok'];
-}
-function doctorBlock(statEl) {
-  const wrap = h('div', 'hero-doctor');
-  const LABEL = { ok: '正常', warn: '注意', bad: '有问题', skip: '跳过' };
-  /* 统计行那一格与下面的结果是同一件事的两处读数：跑完必须一起动。
-     以前体检是一张独立的卡，汇总句就在卡里、paint 顺手就改了；搬进英雄卡之后
-     结论在**上面那一格**，不显式同步就会出现"下面 12 行都出来了、上面还写着未跑"。 */
-  function syncStat() {
-    if (!statEl) return;
-    const ds = doctorStat();
-    statEl.textContent = ds[0];
-    statEl.className = 'hero-v' + (ds[1] ? ' is-' + ds[1] : '');
-  }
-  const acts = h('div', 'acts');
-  /* 英雄卡底色就是 primary-container：tonal 按钮在这上面和底色几乎同色（浅色
-     主题里几乎看不见），换成 filled —— 落在卡上是深色的一颗，对比明确。 */
-  acts.appendChild(button(S.doctor ? '重新体检' : '运行体检', { variant: 'filled', icon: ICON.ok, on: run }));  wrap.appendChild(acts);
-  const box = h('div');
-  wrap.appendChild(box);
-  function run() {
-    box.textContent = '';
-    box.appendChild(h('p', 'hint', '正在体检…（约 1 秒）'));
-    loadDoctor().then(paint);
-  }
-  function paint() {
-    box.textContent = '';
-    syncStat();
-    if (S.doctorErr) { box.appendChild(h('p', 'read-err', '体检命令读失败 —— 命令层可能不是这一版。')); return; }
-    if (!S.doctor) { box.appendChild(h('p', 'hint', '点上面这颗按钮开始。')); return; }
-    const kv = S.doctor.kv || {};
-    box.appendChild(h('p', 'hint', '共 ' + (kv.checks || '?') + ' 项 · 有问题 ' + (kv.bad || '0')
-      + ' · 注意 ' + (kv.warn || '0') + ' · 跳过 ' + (kv.skip || '0')));
-    /* 12 行全留在英雄卡里，主页从 200px 长到 900px、后端矩阵被顶出首屏 ——
-       所以这里照属性页那条规矩收起：默认只留**不正常的那几行**（全正常时就一行都不留，
-       汇总句已经说清了），要逐条看的人点一下展开。 */
-    const rows = S.doctor.rows;
-    const okN = rows.filter(function (r) { return r[1] === 'ok'; }).length;
-    const shown = okN && !S.doctorOpen ? rows.filter(function (r) { return r[1] !== 'ok'; }) : rows;
-    if (okN) {
-      box.appendChild(foldButton('doctorOpen',
-        (rows.length - okN ? '展开其余 ' : '展开全部 ') + okN + ' 项（都正常）',
-        '收起这 ' + okN + ' 项正常的'));
-    }
-    const l = h('md-list');
-    shown.forEach(function (r) {
-      const st = r[1];
-      /* skip 不染色：它既不是成功也不是问题，涂绿会让人以为"这项也查过了" */
-      const tone = st === 'bad' ? 'bad' : st === 'warn' ? 'warn' : st === 'ok' ? 'ok' : '';
-      l.appendChild(item({ headline: r[0], trailing: LABEL[st] || st, tone: tone || undefined,
-        supporting: (r[2] || '') + (r[3] ? ' · 下一步：' + r[3] : '') }));
-    });
-    box.appendChild(l);
-  }
-  paint();
-  return wrap;
-}
-function statusStrip() {
-  const st = S.status;
-  const [tone, label] = toneOfState(st.state);
-  const c = card('hero');
-  const top = h('div', 'hero-top');
-  /* 品牌标识：淡粉底 + 墨色 KL，只换字符。 */
-  const badge = h('img', 'kl-logo');
-  badge.src = logoUrl;
-  badge.alt = 'KL';
-  top.appendChild(badge);
-  const id = h('div', 'hero-id');
-  id.appendChild(h('span', 'brand-eyebrow', 'KEYLENS'));
-  id.appendChild(h('b', 'hero-name', st.backend_name || '未探测到后端'));
-  /* 后端自己的版本（module.prop 的 version）与 KeyLens 版本是两件事：
-     换后端 / 升级后端之后，第一眼要能看出设备上现在跑的是哪一版。 */
-  if (S.backendInfo && S.backendInfo.module_version) {
-    id.appendChild(h('span', 'hero-ver', S.backendInfo.module_version));
-  }
-  top.appendChild(id);
-  top.appendChild(h('span', 'chip chip-' + tone + ' hero-state', label));
-  c.appendChild(top);
-  const stats = h('div', 'hero-stats');
-  const ds = doctorStat();
-  let doctorCell = null;
-  [['版本', st.mod_version || '—', ''],
-   ['生效名单', (bi_entries() || '—') + ' 条', ''],
-   ['属性伪装', maskKnown(st) ? (maskOn(st) ? '开' : '关') : '?', ''],
-   /* 第四格就是主人要的那个"体检直接放在大卡片上"：没跑过写「未跑」，跑过写结论。 */
-   ['体检', ds[0], ds[1]]].forEach(function (s) {
-    const d = h('div', 'hero-stat');
-    d.appendChild(h('span', 'hero-k', s[0]));
-    /* 体检那一格交给 doctorBlock 持有：跑完由它同步改写，免得"下面 12 行出来了、
-       上面还写着未跑"这种两处读数各说一套。 */
-    const v = h('b', 'hero-v' + (s[2] ? ' is-' + s[2] : ''), s[1]);
-    if (s[0] === '体检') doctorCell = v;
-    d.appendChild(v);
-    stats.appendChild(d);
-  });
-  c.appendChild(stats);
-  /* 体检的按钮与逐行结果跟在统计下面，同一张卡里展开（不再另起一张卡）。 */
-  c.appendChild(doctorBlock(doctorCell));
-  /* 契约不匹配横幅：写命令已在传输层被拦，这里只负责说清楚 */
-  if (S.contract.bad) {
-    c.appendChild(h('p', 'warn-text', '命令层契约不匹配（界面要 api=' + EXPECT_API + '，命令层是 '
-      + (S.contract.api === null ? '读不到' : S.contract.api) + '）：已停止一切写入，把模块整体重装一次。'));
-  }
-  return c;
-}
 function bi_entries() { return S.backendInfo.target_entries || ''; }
 
 /* 名单：作为后端配置的一部分呈现（语法跟着后端走） */
@@ -1784,45 +1062,6 @@ function teesimOverrides() {
    名单文件，跟"这一家的配置面"同格才是它的语境；不占独立目的地（附加功能
    占一格 = 摆到主体前面）。这里同时吸掉了原来那张"自动纳入"卡：
    只有 TEESim 有这个概念，用一段说明带过即可。 */
-function autoSyncCard() {
-  const st = S.status, env = S.env;
-  const c = card();
-  /* 这张卡以前自己占一页，标题在顶栏（「自动同步」），卡里不需要分组标题。
-     现在它挂在名单页下面，得自己说清是哪一块 —— 名字也跟着任务走：这是"把名单补齐"。 */
-  const s = section('同步名单');
-  s.appendChild(h('p', 'hint', '三家后端自己都不主动改名单：模块在开机与文件变化时把已装应用同步进'
-    + '当前后端的名单文件（「目标名单」里那份）。后端自己的配置在「后端配置」里。'));
-  const ino = !env.inotify_mode ? '读取中' : env.inotify_mode === 'none' ? '未找到 inotify 工具' : env.inotify_mode;
-  /* 四行压成两行：这四项都是一句话的事，行数就是切页成本（实测约 1.2ms/节点）。 */
-  const rows = list([
-    item({ headline: '运行', trailing: daemonLabel(st) + ' · ' + ino,
-      tone: daemonDown(st) || env.inotify_mode === 'none' ? 'bad' : 'ok',
-      supporting: '目标文件 ' + (st.target_exists == null || st.target_exists === '' ? '读不到'
-        : st.target_exists === '1' ? '存在' : '不存在')
-        + (st.target_exists === '1' ? (st.target_writable === '1' ? ' · 可写' : ' · 不可写') : '')
-        + ' · 上次写入 ' + timeLabel(st.target_mtime) }),
-    item({ headline: '日志', trailing: bytesLabel(st.log_bytes),
-      supporting: (st.log_lines || '?') + ' 行 · ' + (st.log_file || '') }),
-  ]);
-  rows.children[0].appendChild(tile('refresh'));
-  rows.children[1].appendChild(tile('article'));
-  s.appendChild(rows);
-  const acts = h('div', 'acts');
-  /* 命令层回来的就是同步**之后**的条数（shell 与 Rust 同口径：`count` = 目标文件行数）——
-     以前这句写死"已请求同步"，点完只知道自己"请求"了，名单到底变成几条得另找地方看。 */
-  acts.appendChild(button('立即同步一次', { variant: 'filled', icon: ICON.sync,
-    on: function () { write('sync', '', function (kv) {
-      return (kv && kv.count) ? '已同步：名单现在 ' + kv.count + ' 条' : '已请求同步';
-    }); } }));
-  acts.appendChild(button('重新读取', { variant: 'tonal', icon: ICON.read, on: function () { reload(); } }));
-  s.appendChild(acts);
-  s.appendChild(h('p', 'hint', '最近一次描述：' + (stripEmoji(st.description || '') || '—')));
-  if (S.backendInfo.backend === 'teesim') {
-    s.appendChild(h('p', 'hint', '「自动纳入新应用」在「后端配置」里逐份设置（profile 级 autoIncludeNewApps）。'));
-  }
-  c.appendChild(s);
-  return c;
-}
 
 /* 同一个 `no` 在两家意思相反，同一个 `yyyy` 在两家一边能认一边不认 ——
    这套值不能共用一句说明（判据与出处见 webui.sh 的 valid_patch / valid_tricky_patch
@@ -2012,30 +1251,6 @@ export function stripEmoji(s) { return String(s == null ? '' : s).replace(EMOJI_
 var RE_BAD = new RegExp('[\\u274C\\u26D4]|失败|超时|错误');
 var RE_WARN = new RegExp('\\u26A0|警告|未能|不存在|未找到');
 var RE_OK = new RegExp('\\u2705|完成|就绪');
-export function logLevel(line) {
-  if (RE_BAD.test(line)) return 'bad';
-  if (RE_WARN.test(line)) return 'warn';
-  if (RE_OK.test(line)) return 'ok';
-  return '';
-}
-export function logParts(line) {
-  var s = String(line);
-  var m = s.match(/^(\d\d-\d\d\s+\d\d:\d\d:\d\d)\s+/);
-  var time = '';
-  if (m) { time = m[1]; s = s.slice(m[0].length); }
-  var bare = stripEmoji(s);
-  var lv = logLevel(line);
-  if (!lv && bare !== s) lv = 'none';
-  return { time: time, text: bare, lvl: lv };
-}
-export function logRow(line) {
-  const p = logParts(line);
-  const d = h('div', 'log-line' + (p.lvl ? ' t-' + p.lvl : ''));
-  d.appendChild(h('span', 'log-time', p.time));
-  d.appendChild(h('span', 'log-lvl', p.lvl ? { bad: '✕', warn: '!', ok: '✓', none: '·' }[p.lvl] : ''));
-  d.appendChild(h('span', 'log-msg', p.text));
-  return d;
-}
 
 /* TEESim：profiles 是一张表 —— 先选哪一份，再编辑那一份 */
 function teesimProfiles() {
@@ -2378,113 +1593,7 @@ function keyboxCard() {
 /* ── 日志页 ───────────────────────────────────────────────────────── */
 /* 只重画日志台（不动芯片/按钮/开关）。切级别档以前走 redraw() —— 整页重建，
    60 行日志（每行三个节点）重造一遍，还会把滚动位置与焦点一起丢掉。 */
-function paintLogRows(console_) {
-  console_.textContent = '';
-  /* 级别档 + 关键字两层过滤；关键字对"显示出来的文本"匹配（日志行里的 emoji
-     在渲染时会被剥掉，按原文匹配会让用户搜他看得见的字却搜不到）。 */
-  const q = String(S.logQuery || '').trim().toLowerCase();
-  const shown = S.log.filter(function (l) {
-    if (S.logFilter !== 'all') {
-      const k = logLevel(l);
-      if (S.logFilter === 'bad' ? k !== 'bad' : (k !== 'bad' && k !== 'warn')) return false;
-    }
-    if (!q) return true;
-    return stripEmoji(l).toLowerCase().indexOf(q) >= 0;
-  });
-  if (!S.log.length) console_.appendChild(h('p', 'empty', S.logErr ? '日志读取失败。' : '还没有日志 —— 模块只在开机与文件变化时写。'));
-  else if (!shown.length) console_.appendChild(h('p', 'empty',
-    q ? '没有匹配「' + S.logQuery.trim() + '」的行（' + S.log.length + ' 行里）。' : '这一档没有行（' + S.log.length + ' 行里没有符合的）。'));
-  else shown.forEach(function (l) { console_.appendChild(logRow(l)); });
-}
-export function renderLog() {
-  const box = h('div', 'stack');
-  const c = card();
-  const s = section('运行日志', ICON.log);
-  const bar = h('div', 'acts');
-  /* 行数档位是筛选性质的（四选一），用芯片；刷新/清空仍是动作按钮 */
-  const tailRow = h('div', 'acts filter-grid');
-  [30, 60, 120, 300].forEach(function (n) {
-    tailRow.appendChild(chip(String(n) + ' 行', n === S.tail, function () { S.tail = n; S.loaded.log = false; reload(); }));
-  });
-  s.appendChild(tailRow);
-  /* 级别筛选：排障时只想看要处理的（问题 = 警告 + 错误）。计数写在芯片上，
-     点一下就知道这一档有没有东西，不用滚到底再找颜色。 */
-  const lv = { bad: 0, issue: 0 };
-  S.log.forEach(function (l) {
-    const k = logLevel(l);
-    if (k === 'bad') { lv.bad++; lv.issue++; } else if (k === 'warn') lv.issue++;
-  });
-  const lvRow = h('div', 'acts filter-grid');
-  const lvChips = [];
-  [['all', '全部 ' + S.log.length], ['issue', '问题 ' + lv.issue], ['bad', '错误 ' + lv.bad]].forEach(function (v) {
-    lvChips.push({ v: v[0], el: chip(v[1], S.logFilter === v[0], function () {
-      S.logFilter = v[0];
-      /* 芯片的选中态就地改：整页重建会把正在看的那一屏连同滚动位置一起重来。 */
-      lvChips.forEach(function (o) {
-        o.el.selected = (o.v === v[0]);
-        if (o.v === v[0]) o.el.setAttribute('selected', ''); else o.el.removeAttribute('selected');
-      });
-      paintLogRows(console_);
-    }) });
-    lvRow.appendChild(lvChips[lvChips.length - 1].el);
-  });
-  s.appendChild(lvRow);
-  /* 关键字过滤：只重画日志台（与级别芯片同一个理由），查询词存在 S 里，
-     整页重建/重新进入后不丢。 */
-  const qTf = h('md-text-field');
-  qTf.setAttribute('variant', 'filled');
-  qTf.setAttribute('single-line', '');
-  qTf.setAttribute('label', '在日志里搜（包名、错误词、命令名）');
-  qTf.value = S.logQuery || '';
-  qTf.addEventListener('input', function () {
-    S.logQuery = String(qTf.value || '');
-    paintLogRows(console_);
-  });
-  s.appendChild(qTf);
-  bar.appendChild(button('刷新', { variant: 'tonal', icon: ICON.read,
-    on: function () { S.loaded.log = false; reload(); } }));
-  bar.appendChild(button('清空缓冲', { variant: 'text',
-    on: function () { write('clear-log', '', '已清空日志缓冲'); } }));
-  s.appendChild(bar);
-  /* 自动刷新：5 秒一次。开与关都要把定时器收掉，否则切走页面它还在跑。 */
-  const row = h('div', 'row');
-  row.appendChild(h('span', 'row-t', '自动刷新（5 秒）'));
-  const sw = h('md-switch');
-  sw.checked = !!S.autoTimer;
-  sw.addEventListener('change', function () { setAuto(sw.checked); });
-  row.appendChild(sw);
-  s.appendChild(row);
-  s.appendChild(h('p', 'hint', '末尾 ' + S.log.length + ' 行 · 缓冲 ' + bytesLabel(S.status.log_bytes)
-    + '（' + (S.status.log_lines || '?') + ' 行）· 文件 ' + (S.status.log_file || '/data/adb/keylens.log')));
-  const console_ = h('div', 'console tall');
-  paintLogRows(console_);
-  s.appendChild(console_);
-  c.appendChild(s);
-  box.appendChild(c);
-  return box;
-}
 let autoFn = function () {};
-export function onAuto(fn) { autoFn = fn; }
-function setAuto(on) { autoFn(!!on); }
-
-/* ── 主题与外观（旧版有，新版不能少） ─────────────────────────────── */
-export function renderTheme() {
-  const c = card();
-  const s = section('外观', ICON.moon);
-  const seg = h('div', 'acts');
-  [['auto', '跟随系统'], ['light', '浅色'], ['dark', '深色']].forEach(function (v) {
-    seg.appendChild(chip(v[1], v[0] === S.theme, function () { S.theme = v[0]; applyThemeFn(); redraw(); }));
-  });
-  s.appendChild(seg);
-  s.appendChild(h('p', 'hint', '跟随系统时用管理器报告的系统深浅；强调色自动取系统主题色。'));
-  if (S.env.sys_seed_src && S.env.sys_seed_src !== 'none') {
-    s.appendChild(h('p', 'hint', '系统强调色来源：' + S.env.sys_seed_src));
-  }
-  /* 落了什么色由 theme.js 算（frro 解析 + tonal 自检 + 明度取内置），这里只照报 */
-  s.appendChild(h('p', 'hint', accentNote()));
-  c.appendChild(s);
-  return c;
-}
 let applyThemeFn = function () {};
 export function onApplyTheme(fn) { applyThemeFn = fn; }
 
@@ -2537,20 +1646,13 @@ let drawFn = function () {};
 export function onDraw(fn) { drawFn = fn; }
 function redraw() { drawFn(); }
 
-/* props_masking 是三态：'on' / 'off' / 根本没读到（status 那次失败）。
-   两态写法 `=== 'on' ? 开 : 关` 会把"读不到"画成"关"，而那颗切换键于是
-   默认要"开" —— 用户点下去动的是他没打算动的东西。 */
-function maskOn(st) { return !!(st && st.props_masking === 'on'); }
-function maskKnown(st) { return !!(st && st.props_masking != null && st.props_masking !== ''); }
-
-/* ── 草稿：正在输入但还没保存的值，跨"同一页重建"存活 ─────────────────
-   写入后的 reloadAll、切视图芯片、换 profile 都会整页重建，以前把它一并抹掉：
-   OMK 那一页有 config.toml 与 injector.toml 两份表单，存一份就把另一份正在粘的
-   内容吃掉；keybox 页粘完整份 XML 再点一下 profile 芯片也一样没。
+/* 草稿：写入后的 reloadAll、切视图芯片、换 profile 都会整页重建，以前会把正在输入的
+   内容一并抹掉：OMK 那一页有 config.toml 与 injector.toml 两份表单，存一份就把另一份
+   正在粘的内容吃掉；keybox 页粘完整份 XML 再点一下 profile 芯片也一样没。
    做法：重建前把当前页上带 data-ek 的控件按 key 收进 S.edits（app.js 的 draw()
    调 captureEdits），重建时同名 key 回填（fieldKey），保存成功只清那一条命令的
-   key（dropEdits），换页则整个作废（clearEdits）—— 草稿只在本页内活着，
-   不会哪天回到这页突然冒出一周前输入的半截东西。 */
+   key（dropEdits），换页则整个作废（clearEdits）—— 草稿只在本页内活着，不会哪天
+   回到这页突然冒出一周前输入的半截东西。 */
 let editFocus = '';
 export function fieldKey(el, key) {
   el.setAttribute('data-ek', key);
@@ -2580,4 +1682,101 @@ export function restoreEditFocus(root) {
   const el = root.querySelector('[data-ek="' + k + '"]');
   editFocus = '';
   if (el && el.focus) { try { el.focus(); } catch (e) { } }
+}
+
+/* ── 页面层：只剩「后端配置」+ 目标名单 / keybox 两张二级页 ─────────────
+   2026-12-03：主人要求删掉多余功能（"就仅保留后端配置"）。命令层的日志、
+   属性伪装、体检、备份、更新都已整体删除，这里也不再留任何入口。
+   主页 = 当前后端摘要 + 两个入口 + 这一家的可编辑项，一屏能回答
+   "现在装的哪家、名单几条、keybox 有没有、这家能改什么"。 */
+
+export const SUB_TITLES = { targets: '目标名单', keybox: 'keybox' };
+
+const BACKEND_META = {
+  tricky: { name: 'Tricky Store', icon: 'label', what: 'target.txt + keybox.xml' },
+  teesim: { name: 'TEE Simulator', icon: 'verified', what: '多 profile · config.json' },
+  omk: { name: 'OhMyKeymint', icon: 'extension', what: 'injector.toml + config.toml' },
+};
+
+function activeRow() {
+  const rows = (S.backends && S.backends.rows) || [];
+  return rows.filter(function (r) { return r.state === 'active'; })[0] || null;
+}
+
+function backendCard() {
+  const c = card('hero');
+  const bi = S.backendInfo;
+  const id = bi.backend || '';
+  const meta = BACKEND_META[id];
+  const rows = (S.backends && S.backends.rows) || [];
+  const row = activeRow();
+  const ver = (row && row.version && row.version !== '-') ? row.version : (bi.version || '');
+  const caps = capsLabel((row && row.caps) || bi.caps || '');
+
+  c.appendChild(h('p', 'hero-eyebrow', '当前后端'));
+  const top = h('div', 'hero-top');
+  top.appendChild(tile(meta ? meta.icon : 'help', meta ? 'inv' : ''));
+  const head = h('div', 'hero-head');
+  head.appendChild(h('h2', 'hero-name', meta ? meta.name : '没有可用的后端'));
+  head.appendChild(h('p', 'hero-sub', meta ? meta.what : '三家都没装/都被禁用'));
+  top.appendChild(head);
+  const chipTone = id ? (S.conflict ? 'bad' : 'ok') : 'none';
+  top.appendChild(h('span', 'hero-state ' + (chipTone === 'bad' ? 'bad' : ''), id ? (S.conflict ? '互斥停写' : '运行中') : '未启用'));
+  c.appendChild(top);
+  if (ver) c.appendChild(h('span', 'hero-ver', 'v' + ver));
+
+  if (S.conflict) {
+    c.appendChild(h('p', 'hero-note bad', '检测到多家后端同时启用 —— 模块的写入已经停掉，先只留一家再回本页重新读取。'));
+  }
+
+  const rowsBox = h('div', 'hero-rows');
+  if (bi.target_file) rowsBox.appendChild(h('p', 'kv', '目标文件：' + bi.target_file));
+  if (caps) rowsBox.appendChild(h('p', 'kv', '这一版能做：' + caps));
+  if (rowsBox.children.length) c.appendChild(rowsBox);
+  return c;
+}
+
+function entriesCard() {
+  const c = card('flush');
+  const l = h('md-list');
+  const n = bi_entries();
+  const kb = S.backendInfo.keybox_bytes;
+  const it1 = item({ icon: 'group', headline: '目标名单', supporting: n ? ('当前生效 ' + n + ' 条 · 点这里增删') : '点这里增删目标应用',
+    trailing: n, interactive: true });
+  it1.addEventListener('click', function () { openSubFn('targets'); });
+  it1.classList.add('entry');
+  l.appendChild(it1);
+  const it2 = item({ icon: 'https', headline: '密钥箱 keybox',
+    supporting: kb ? ('已设置 · ' + bytesLabel(Number(kb)) + ' · 点这里替换') : '还没有 keybox · 点这里导入',
+    interactive: true });
+  it2.addEventListener('click', function () { openSubFn('keybox'); });
+  it2.classList.add('entry');
+  l.appendChild(it2);
+  c.appendChild(l);
+  return c;
+}
+
+function configArea() {
+  const bi = S.backendInfo;
+  const box = h('div', 'stack');
+  if (bi.backend === 'teesim') { box.appendChild(teesimProfiles()); box.appendChild(teesimOverrides()); }
+  if (bi.backend === 'tricky') { box.appendChild(trickyBlocks()); }
+  if (bi.backend === 'omk') { box.appendChild(omkReload()); }
+  return box;
+}
+
+export function renderMain() {
+  const box = h('div', 'stack');
+  box.appendChild(backendCard());
+  box.appendChild(entriesCard());
+  if (S.backendInfo.backend) box.appendChild(configArea());
+  else box.appendChild(h('p', 'read-err', '没有可用的后端：装好并启用 Tricky Store / TEE Simulator / OhMyKeymint 其中一家，再回到本页重新读取。'));
+  return box;
+}
+
+export function renderSub(page) {
+  const box = h('div', 'stack');
+  if (page === 'targets') box.appendChild(listSection());
+  if (page === 'keybox') box.appendChild(keyboxCard());
+  return box;
 }

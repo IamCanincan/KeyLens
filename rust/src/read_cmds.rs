@@ -1,5 +1,7 @@
 //! 读命令与写命令实现。
 
+use std::io::Write;
+
 /// 与 shell 版一致：输出被下游关掉（EPIPE / Broken pipe）不算错误。
 /// Rust 默认忽略 SIGPIPE，println! 会 panic；统一走这个宏，写失败就放弃。
 macro_rules! println_ok {
@@ -43,67 +45,9 @@ pub fn tail_bytes(data: &[u8], n: usize) -> Vec<u8> {
     out
 }
 
-/// cmd_log：优先读缓冲文件；不存在时退回 `logcat -d -s KeyLens`。
-pub fn log(arg: &str) {
-    let n = clamp_int(arg, 60, 1, 400) as usize;
-    let root = Root::from_env();
-    let p = Paths::new(&root);
-    let path = std::env::var("KEYLENS_LOG").map(PathBuf::from).unwrap_or_else(|_| p.log.clone());
-    if let Ok(data) = std::fs::read(&path) {
-        let _ = std::io::stdout().write_all(&tail_bytes(&data, n));
-        return;
-    }
-    if let Ok(out) = std::process::Command::new("logcat").args(["-d", "-s", "KeyLens"]).output() {
-        let _ = std::io::stdout().write_all(&tail_bytes(&out.stdout, n));
-    }
-}
 
-use std::io::Write;
 
-/// backup_target_for：备份名 → 它对应的后端文件；未映射返回 None（shell 里是 continue）。
-fn backup_target(b: &Backend, p: &Paths, name: &str) -> Option<PathBuf> {
-    match name {
-        "config.json.bak" if b.id == BackendId::Teesim => Some(p.teesim_config.clone()),
-        "overrides.json.bak" if b.id == BackendId::Teesim => Some(p.teesim_dir.join("overrides.json")),
-        "injector.toml.bak" if b.id == BackendId::Omk => Some(p.omk_injector.clone()),
-        "config.toml.bak" if b.id == BackendId::Omk => Some(p.omk_dir.join("config.toml")),
-        "keybox.xml.bak" => Some(match b.id {
-            BackendId::Teesim => p.teesim_dir.join("keybox.xml"),
-            BackendId::Omk => p.omk_dir.join("keybox.xml"),
-            BackendId::Tricky => p.tstore_dir.join("keybox.xml"),
-        }),
-        "security_patch.txt.bak" if b.id == BackendId::Tricky => Some(p.tstore_dir.join("security_patch.txt")),
-        _ => None,
-    }
-}
 
-/// cmd_backups：列当前后端目录里的 .bak（名称<TAB>字节<TAB>mtime<TAB>目标文件）。
-pub fn backups() {
-    let root = Root::from_env();
-    let p = Paths::new(&root);
-    let b = backend::detect(&p);
-    let mut names: Vec<String> = match std::fs::read_dir(&b.dir) {
-        Ok(rd) => rd
-            .filter_map(|e| {
-                let e = e.ok()?;
-                let n = e.file_name().into_string().ok()?;
-                if n.ends_with(".bak") && e.path().is_file() { Some(n) } else { None }
-            })
-            .collect(),
-        Err(_) => Vec::new(),
-    };
-    names.sort();
-    for name in names {
-        let Some(tgt) = backup_target(&b, &p, &name) else { continue };
-        let path = b.dir.join(&name);
-        let md = match std::fs::metadata(&path) { Ok(m) => m, Err(_) => continue };
-        let mt = md.modified().ok()
-            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-            .map(|d| d.as_secs())
-            .unwrap_or(0);
-        println_ok!("{}\t{}\t{}\t{}", name, md.len(), mt, tgt.display());
-    }
-}
 
 /// module.prop 的某个键（mod_prop）：`k=值` 的第一行。
 fn mod_prop(prop_file: &Path, key: &str) -> String {
@@ -188,8 +132,6 @@ pub fn status() {
     kv("target_exists", if exists == 1 { "1" } else { "0" });
     kv("target_writable", if tw == 1 { "1" } else { "0" });
     kv("target_mtime", &mtime);
-    kv("props_masking", if p.props_off.is_file() { "off" } else { "on" });
-    kv("props_off_file", &p.props_off.to_string_lossy());
     // 守护进程：pids 文件里仍存活的进程数（同 shell 的 kill -0）
     let mut alive = 0u32;
     if let Ok(text) = std::fs::read_to_string(b.dir.join(".kl_daemon_pids.list")) {
@@ -537,202 +479,15 @@ pub fn excluded() {
     }
 }
 
-/// boot_hash_valid：长度 64/128 且全是十六进制。
-fn boot_hash_valid(s: &str) -> bool {
-    matches!(s.len(), 64 | 128) && s.bytes().all(|b| b.is_ascii_hexdigit())
-}
 
-/// boot_hash 文件里的原始内容（去空白→小写）。文件不在就是空串。
-fn boot_hash_raw(p: &Paths) -> String {
-    std::fs::read_to_string(&p.boot_hash)
-        .map(|t| t.chars().filter(|c| !c.is_whitespace()).collect::<String>().to_ascii_lowercase())
-        .unwrap_or_default()
-}
 
-/// 三态：文件不在=auto，合法 hex=manual，"off"=off，别的=invalid。
-/// 与 lib/props.sh 的 boot_hash_mode 同语义。
-fn boot_hash_mode(p: &Paths) -> &'static str {
-    let raw = boot_hash_raw(p);
-    if raw.is_empty() {
-        "auto"
-    } else if boot_hash_valid(&raw) {
-        "manual"
-    } else if raw == "off" {
-        "off"
-    } else {
-        "invalid"
-    }
-}
 
-/// 取 TOML 里某个键的值（与 lib/props.sh 那条 sed 同形：行首允许空白、引号可有可无、
-/// 取到下一个引号为止）。注释行以 # 开头 ⇒ 天然不匹配。
-fn toml_line_value(text: &str, key: &str) -> String {
-    for line in text.lines() {
-        let t = line.trim_start();
-        let Some(rest) = t.strip_prefix(key) else { continue };
-        let Some(rest) = rest.trim_start().strip_prefix('=') else { continue };
-        let rest = rest.trim_start();
-        let rest = rest.strip_prefix('"').unwrap_or(rest);
-        return rest.split('"').next().unwrap_or("").trim().to_string();
-    }
-    String::new()
-}
 
-/// 取 JSON 里某个字符串键的值（`"key":"value"`；null 不带引号 ⇒ 取不到，正是要的行为）。
-fn json_string_value(text: &str, key: &str) -> String {
-    let pat = format!("\"{key}\"");
-    let Some(at) = text.rfind(&pat) else { return String::new() };
-    let rest = &text[at + pat.len()..];
-    let Some(colon) = rest.find(':') else { return String::new() };
-    let after = rest[colon + 1..].trim_start();
-    let Some(after) = after.strip_prefix('"') else { return String::new() };
-    after.split('"').next().unwrap_or("").trim().to_string()
-}
 
-/// auto 档的取值：只问**当前启用的那一家后端**自己的配置。
-/// 返回 (来源, 值)；值不合法（random / null / 缺文件 / 缺字段）时返回 ("none", "")——
-/// 过期值比空着更糟（检测器的 mismatch 与 missing 同为 Danger），所以这里宁可不写。
-/// 绝不缓存：每次调用都重读文件。
-fn boot_hash_source(p: &Paths) -> (String, String) {
-    let v;
-    if backend::active(&p.teesim_module) {
-        // 与 OMK 不同：TEESim 守护进程每次 push 都把这条 prop 强制成它自己正在证明的值
-        // （App.kt:516-523「the value we attest wins unconditionally」），而 overrides.json
-        // 里那串 hex 只在它当前那份是合成兜底值时才被采纳（Harvester.kt:183-189、
-        // applyUserOverrides 对非 editable 字段直接 continue：399-415）。已有合法值就采用它，
-        // 拿 override 去覆盖正好会在上游不采纳时造出"证明与 prop 不符"那一格 Danger。
-        let live: String = getprop("ro.boot.vbmeta.digest")
-            .chars()
-            .filter(|c| !c.is_whitespace())
-            .collect::<String>()
-            .to_ascii_lowercase();
-        if boot_hash_valid(&live) {
-            return ("daemon".into(), live);
-        }
-        let text = std::fs::read_to_string(p.teesim_dir.join("overrides.json")).unwrap_or_default();
-        v = json_string_value(&text, "verifiedBootHash");
-        if v.is_empty() || !boot_hash_valid(&v) {
-            return ("none".into(), String::new());
-        }
-        return ("teesim".into(), v.to_ascii_lowercase());
-    }
-    if backend::active(&p.omk_module) {
-        let text = std::fs::read_to_string(p.omk_dir.join("config.toml")).unwrap_or_default();
-        v = toml_line_value(&text, "vb_hash");
-        if v.is_empty() || !boot_hash_valid(&v) {
-            return ("none".into(), String::new());
-        }
-        return ("omk".into(), v.to_ascii_lowercase());
-    }
-    ("none".into(), String::new())
-}
 
-/// 生效值：手动优先；auto 才派生；off / invalid 一个字节都不写。
-/// 与 lib/props.sh 的 boot_hash_get 同语义。
-fn boot_hash_effective(p: &Paths) -> String {
-    match boot_hash_mode(p) {
-        "manual" => boot_hash_raw(p),
-        "auto" => boot_hash_source(p).1,
-        _ => String::new(),
-    }
-}
 
-/// 体检「启动哈希」那一行。必须按三态取生效值：auto 档配置文件是不存在的，
-/// 直接读文件会把「自动档一切正常」报成跳过、把「已设为不写」报成不合格（真机红过一次）。
-/// 返回 (状态, 说明, 下一步)。
-fn boot_hash_doctor_row(mode: &str, eff: &str, cur: &str) -> (&'static str, String, String) {
-    let cur = cur.to_ascii_lowercase();
-    if mode == "off" {
-        return ("skip", "已设为不写 vbmeta digest".into(), String::new());
-    }
-    if mode == "invalid" {
-        return ("skip", "配置值不是十六进制，这一项没生效".into(),
-                "在「属性伪装」页重填，或改回自动".into());
-    }
-    if eff.is_empty() {
-        return ("skip", "自动档但后端没给出值".into(), String::new());
-    }
-    if cur == eff {
-        return if mode == "manual" {
-            ("ok", "当前值等于配置值".into(), String::new())
-        } else {
-            ("ok", "自动取到的值与当前值一致".into(), String::new())
-        };
-    }
-    let next = "点「保存并应用」重写一次；重启后仍不一致说明这台设备的值变了".to_string();
-    if mode == "manual" {
-        ("warn", "当前值与配置值不一致".into(), next)
-    } else {
-        ("warn", "自动取到的值与当前值不一致".into(), next)
-    }
-}
 
-#[cfg(test)]
-mod bh_row_tests {
-    use super::*;
-    const H: &str = "1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef";
 
-    #[test]
-    fn auto_with_backend_value_is_ok_not_skip() {
-        // 真机红过的那一格：auto 档没有配置文件，但生效值取得到 ⇒ 必须是 ok
-        let (st, msg, _) = boot_hash_doctor_row("auto", H, H);
-        assert_eq!((st, msg.as_str()), ("ok", "自动取到的值与当前值一致"));
-    }
-
-    #[test]
-    fn off_is_skip_not_bad() {
-        let (st, msg, next) = boot_hash_doctor_row("off", "", H);
-        assert_eq!((st, msg.as_str(), next.as_str()),
-                   ("skip", "已设为不写 vbmeta digest", ""));
-    }
-
-    #[test]
-    fn manual_matches_and_mismatches() {
-        assert_eq!(boot_hash_doctor_row("manual", H, H).0, "ok");
-        let (st, msg, next) = boot_hash_doctor_row("manual", H, "aaa");
-        assert_eq!((st, msg.as_str()), ("warn", "当前值与配置值不一致"));
-        assert!(next.contains("保存并应用"));
-    }
-
-    #[test]
-    fn auto_without_value_and_invalid_file() {
-        let (st, msg, next) = boot_hash_doctor_row("auto", "", H);
-        assert_eq!((st, msg.as_str(), next.as_str()), ("skip", "自动档但后端没给出值", ""));
-        let (st, msg, next) = boot_hash_doctor_row("invalid", "", H);
-        assert_eq!((st, msg.as_str()), ("skip", "配置值不是十六进制，这一项没生效"));
-        assert!(next.contains("重填"));
-    }
-
-    #[test]
-    fn current_is_case_insensitive_and_auto_warns() {
-        assert_eq!(boot_hash_doctor_row("manual", H, &H.to_ascii_uppercase()).0, "ok");
-        assert_eq!(boot_hash_doctor_row("auto", H, "bbb").0, "warn");
-    }
-}
-
-/// cmd_boot_hash：mode / configured / source / effective / current / status。
-pub fn boot_hash() {
-    let root = Root::from_env();
-    let p = Paths::new(&root);
-    let raw = boot_hash_raw(&p);
-    let mode = boot_hash_mode(&p).to_string();
-    let (src, _) = boot_hash_source(&p);
-    let eff = boot_hash_effective(&p);
-    let current = getprop("ro.boot.vbmeta.digest");
-    let status = match mode.as_str() {
-        "off" => "off",
-        "invalid" => "invalid",
-        _ if eff.is_empty() => "unset",
-        _ if current == eff => "ok",
-        _ => "mismatch",
-    };
-    println_ok!("mode={}", mode);
-    println_ok!("configured={}", raw);
-    println_ok!("source={}", src);
-    println_ok!("effective={}", eff);
-    println_ok!("current={}", current);
-    println_ok!("status={}", status);
-}
 
 /// 期望值表（与 lib/props.sh 的 props_expect_pairs 单点对齐，由对拍守着）。
 /// 固定表：缺失也要**凭空补出来**（`missing` 状态），所以往里加键之前要先想清楚
@@ -824,134 +579,11 @@ enum SpecRow {
     Rule(&'static str, &'static str, &'static str),
 }
 
-fn props_spec() -> Vec<SpecRow> {
-    let mut v = Vec::with_capacity(PROPS_PAIRS.len() + PROPS_RULES.len());
-    for (name, expected) in PROPS_PAIRS {
-        v.push(SpecRow::Pair(name, expected));
-    }
-    for (name, needle, replacement) in PROPS_RULES {
-        v.push(SpecRow::Rule(name, needle, replacement));
-    }
-    v
-}
 
-/// 展示四列，与 lib/props.sh 的 `props_plan display` 逐字节同形。
-/// 状态：固定表用 missing（缺了要凭空补出来），特征表用 absent
-/// —— 这台机压根没有那个分区不是缺陷，不能计入「写入并复核」的不符项。
-fn props_display_rows(snapshot: &std::collections::HashMap<String, String>) -> Vec<[String; 4]> {
-    let cur_of = |name: &str| -> String { snapshot.get(name).cloned().unwrap_or_default() };
-    let mut out = Vec::new();
-    for row in props_spec() {
-        match row {
-            SpecRow::Pair(name, expected) => {
-                let cur = cur_of(name);
-                let st = if cur.is_empty() {
-                    "missing"
-                } else if cur == expected {
-                    "ok"
-                } else {
-                    "diff"
-                };
-                out.push([name.to_string(), cur, expected.to_string(), st.to_string()]);
-            }
-            SpecRow::Rule(name, needle, replacement) => {
-                let cur = cur_of(name);
-                let st = if cur.is_empty() {
-                    "absent"
-                } else if cur.contains(needle) {
-                    "diff"
-                } else {
-                    "ok"
-                };
-                out.push([
-                    name.to_string(),
-                    cur,
-                    format!("不含 {needle}（则改写为 {replacement}）"),
-                    st.to_string(),
-                ]);
-            }
-        }
-    }
-    out
-}
 
-/// 写入计划，与 awk 的 `props_plan write` 同语义：固定表缺/不同就写期望值；
-/// 特征行命中就就地改写，同一个属性的多条规则按表序链式串完，合起来只出一条。
-fn props_write_plan(snapshot: &std::collections::HashMap<String, String>) -> Vec<(String, String)> {
-    let mut goal: std::collections::HashMap<String, String> = std::collections::HashMap::new();
-    let mut order: Vec<String> = Vec::new();
-    for row in props_spec() {
-        let (name, is_rule, needle, replacement, expected) = match row {
-            SpecRow::Pair(n, e) => (n, false, "", "", Some(e)),
-            SpecRow::Rule(n, nd, rp) => (n, true, nd, rp, None),
-        };
-        let touch = |order: &mut Vec<String>, name: &str| {
-            if !order.iter().any(|k| k == name) {
-                order.push(name.to_string());
-            }
-        };
-        if !is_rule {
-            goal.insert(name.to_string(), expected.unwrap_or_default().to_string());
-            touch(&mut order, name);
-            continue;
-        }
-        let cur = snapshot.get(name).cloned().unwrap_or_default();
-        if cur.is_empty() || !cur.contains(needle) {
-            continue;
-        }
-        let base = goal.get(name).cloned().unwrap_or_else(|| cur.clone());
-        goal.insert(name.to_string(), base.replace(needle, replacement));
-        touch(&mut order, name);
-    }
-    let mut plan = Vec::new();
-    for k in order {
-        let Some(g) = goal.get(&k) else { continue };
-        let c = snapshot.get(&k).cloned().unwrap_or_default();
-        if g != &c {
-            plan.push((k, g.clone()));
-        }
-    }
-    plan
-}
 
-/// cmd_props：name<TAB>当前<TAB>期望<TAB>状态（先固定表，再特征替换表）。
-pub fn props() {
-    let snap = prop_snapshot();
-    for row in props_display_rows(&snap) {
-        println_ok!("{}\t{}\t{}\t{}", row[0], row[1], row[2], row[3]);
-    }
-}
 
-/// 单个属性的读数口径，对齐 `module/webui.sh` 的 `prop_now`（那边也是 getprop）。
-/// 报告用的 current= 一律走这里，不走 resetprop：resetprop 不在 PATH 时它会答空，
-/// 而属性其实有值 —— 真机上就这么报出过一次假空。写完的复核仍用 resetprop（两边同）。
-fn getprop(name: &str) -> String {
-    std::process::Command::new("getprop")
-        .arg(name)
-        .output()
-        .ok()
-        .map(|o| String::from_utf8_lossy(&o.stdout).trim_end_matches('\n').to_string())
-        .unwrap_or_default()
-}
 
-/// 一次 `getprop` 全量 dump 建快照。
-/// 为什么：这台机每次 fork 约 18ms，props 页有 17 行，逐键取实测 294ms；
-/// 而全量 dump 实测 45ms（同机、同一次开机）。只给只读的 props 页用 ——
-/// props_apply 的"写完读回"仍逐键读，那是复核，不能拿快照糊过去。
-fn prop_snapshot() -> std::collections::HashMap<String, String> {
-    let mut m = std::collections::HashMap::new();
-    if let Ok(o) = std::process::Command::new("getprop").output() {
-        for line in String::from_utf8_lossy(&o.stdout).lines() {
-            // 形如 `[键]: [值]`；值里可以有 ] 与空格，所以只在第一个 `]: [` 处切
-            if let Some(rest) = line.strip_prefix('[') {
-                if let Some((k, v)) = rest.split_once("]: [") {
-                    m.insert(k.to_string(), v.strip_suffix(']').unwrap_or(v).to_string());
-                }
-            }
-        }
-    }
-    m
-}
 
 /// tricky_patches.awk 的等价：global + `[包名]` 段，system/vendor/boot/all，
 /// 输出「范围<TAB>system<TAB>vendor<TAB>boot」，空值记 "-"；无任何值退出 1。
@@ -1310,6 +942,30 @@ const CONFLICT_MSG: &str =
     "检测到多个密钥库后端同时启用（Tricky Store / TEE Simulator / OhMyKeymint），模块停止运行（请只保留一个）";
 
 /// 后端互斥：同时启用多于一家。
+/// 单个属性的读数口径，对齐 `module/webui.sh` 的 `prop_now`（那边也是 getprop）。
+fn getprop(name: &str) -> String {
+    std::process::Command::new("getprop")
+        .arg(name)
+        .output()
+        .ok()
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim_end_matches('\n').to_string())
+        .unwrap_or_default()
+}
+
+/// 一次 `getprop` 全量 dump 建快照（env 要一次读 6 个键 + 密度兜底）。
+fn prop_snapshot() -> std::collections::HashMap<String, String> {
+    let mut m = std::collections::HashMap::new();
+    if let Ok(o) = std::process::Command::new("getprop").output() {
+        for line in String::from_utf8_lossy(&o.stdout).lines() {
+            if let Some(rest) = line.strip_prefix('[') {
+                if let Some((k, v)) = rest.split_once("]: [") {
+                    m.insert(k.to_string(), v.strip_suffix(']').unwrap_or(v).to_string());
+                }
+            }
+        }
+    }
+    m
+}
 fn backends_conflict(p: &Paths) -> bool {
     [&p.teesim_module, &p.tricky_module, &p.omk_module]
         .iter()
@@ -1327,8 +983,7 @@ fn log_line(p: &Paths, msg: &str) {
         .map(|o| String::from_utf8_lossy(&o.stdout).trim_end_matches('\n').to_string())
         .unwrap_or_default();
     let line = format!("{}{}\n", if ts.is_empty() { String::new() } else { format!("{} ", ts) }, msg);
-    use std::io::Write;
-    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&p.log) {
+        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&p.log) {
         let _ = f.write_all(line.as_bytes());
     }
 }
@@ -1406,222 +1061,12 @@ fn tricky_mode_rewrite(text: &str, pkg: &str, mode: &str) -> (String, &'static s
     (out, status)
 }
 
-fn resetprop(args: &[&str]) -> String {
-    std::process::Command::new("resetprop")
-        .args(args)
-        .output()
-        .ok()
-        .map(|o| String::from_utf8_lossy(&o.stdout).trim_end_matches('\n').to_string())
-        .unwrap_or_default()
-}
 
-/// cmd_props_boot_hash：保存/清除 verifiedBootHash 并立即应用（resetprop -n）。
-/// 原子写 boot_hash（600），返回是否落盘成功。
-fn write_boot_hash(p: &Paths, content: &str) -> bool {
-    let tmp = format!("{}.tmp.{}", p.boot_hash.display(), std::process::id());
-    let wrote = std::fs::write(&tmp, format!("{content}\n")).is_ok();
-    if wrote {
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600));
-        }
-    }
-    let ok = wrote && std::fs::rename(&tmp, &p.boot_hash).is_ok() && p.boot_hash.is_file();
-    if !ok {
-        let _ = std::fs::remove_file(&tmp);
-    }
-    ok
-}
 
-/// apply_boot_hash：把 h 写进 digest（不同才写）、hash_alg 为空时按长度补、读回比对。
-/// h 为空 = 无需处理，按成功返回（与 lib/props.sh 同一条：没值可写不算失败）。
-fn apply_digest(h: &str) -> bool {
-    if h.is_empty() {
-        return true;
-    }
-    let cur = resetprop(&["ro.boot.vbmeta.digest"]);
-    if cur != h {
-        let _ = resetprop(&["-n", "ro.boot.vbmeta.digest", h]);
-    }
-    let alg = resetprop(&["ro.boot.vbmeta.hash_alg"]);
-    if alg.is_empty() {
-        let want = if h.len() == 128 { "sha512" } else { "sha256" };
-        let _ = resetprop(&["-n", "ro.boot.vbmeta.hash_alg", want]);
-    }
-    resetprop(&["ro.boot.vbmeta.digest"]) == h
-}
 
-/// props-boot-hash：三态写入（hex=手动 / auto·-·空=回到自动 / off=明确不写）。
-/// 输出键与顺序必须与 lib/write.sh 的 cmd_set_boot_hash 逐字节相同。
-pub fn props_boot_hash(arg: &str) {
-    let root = Root::from_env();
-    let p = Paths::new(&root);
-    if backends_conflict(&p) {
-        eprintln_ok!("{}", CONFLICT_MSG);
-        std::process::exit(1);
-    }
-    let v: String = arg.chars().filter(|c| !c.is_whitespace()).collect::<String>().to_ascii_lowercase();
 
-    if v.is_empty() || v == "-" || v == "auto" {
-        let _ = std::fs::remove_file(&p.boot_hash);
-        if p.boot_hash.exists() {
-            eprintln_ok!("清除失败：{}", p.boot_hash.display());
-            std::process::exit(1);
-        }
-        // 删掉文件不等于"不写"：自动档会当场从当前后端的配置派生并应用
-        let applied = if apply_digest(&boot_hash_effective(&p)) { 1 } else { 0 };
-        log_line(&p, "🔄 WebUI 把 Verified Boot 哈希改回自动档（开机与本次都从当前后端的配置取；取不到就不写）");
-        println_ok!("saved=0");
-        println_ok!("mode={}", boot_hash_mode(&p));
-        println_ok!("applied={applied}");
-        println_ok!("current={}", getprop("ro.boot.vbmeta.digest"));
-        return;
-    }
 
-    if v == "off" {
-        if !write_boot_hash(&p, "off") {
-            eprintln_ok!("写入失败：{}", p.boot_hash.display());
-            std::process::exit(1);
-        }
-        log_line(&p, "🚫 WebUI 设置 Verified Boot 哈希为「不写 digest」（本次运行已写进去的值要重启才回原值）");
-        println_ok!("saved=1");
-        println_ok!("mode=off");
-        println_ok!("applied=0");
-        println_ok!("current={}", getprop("ro.boot.vbmeta.digest"));
-        return;
-    }
 
-    if !boot_hash_valid(&v) {
-        eprintln_ok!("哈希必须是 64 或 128 位十六进制（或 auto / off）");
-        std::process::exit(1);
-    }
-    if !write_boot_hash(&p, &v) {
-        eprintln_ok!("写入失败：{}", p.boot_hash.display());
-        std::process::exit(1);
-    }
-    let applied = apply_digest(&v);
-    if applied {
-        log_line(&p, &format!("🧩 WebUI 设置 Verified Boot 哈希（{} 位）并已应用", v.len()));
-    } else {
-        log_line(&p, "⚠️ WebUI 保存 Verified Boot 哈希，但写入后读回不一致");
-        println_ok!("apply_note=已保存到配置，但立即应用失败（写入后读回不一致）；下次开机仍会再写一次");
-    }
-    println_ok!("saved=1");
-    println_ok!("mode=manual");
-    println_ok!("applied={}", if applied { 1 } else { 0 });
-    println_ok!("current={}", getprop("ro.boot.vbmeta.digest"));
-}
-
-/// cmd_props_apply：按期望表写一次（缺/不符才写），复核后输出 applied / mismatch。
-pub fn props_apply() {
-    let root = Root::from_env();
-    let p = Paths::new(&root);
-    if backends_conflict(&p) {
-        eprintln_ok!("{}", CONFLICT_MSG);
-        std::process::exit(1);
-    }
-    if std::process::Command::new("resetprop").arg("--version").output().is_err() {
-        eprintln_ok!("未找到 resetprop 命令");
-        std::process::exit(1);
-    }
-    if p.props_off.is_file() {
-        eprintln_ok!("属性伪装已关闭，请先在界面上重新开启");
-        std::process::exit(1);
-    }
-    // apply_resetprop：一次全量 dump 出计划，再按计划落盘（与 lib/props.sh 同语义）。
-    // dump 空了说明 getprop 没跑成，逐键回落 —— 不能把"读不到"当成"属性不存在"，
-    // 那会凭空写出一堆 stock 没有的键。
-    let pre = prop_snapshot();
-    if pre.is_empty() {
-        for (name, expected) in PROPS_PAIRS {
-            let cur = resetprop(&[name]);
-            if cur.is_empty() || cur != *expected {
-                let _ = resetprop(&["-n", name, expected]);
-            }
-        }
-        for (name, needle, replacement) in PROPS_RULES {
-            let cur = resetprop(&[name]);
-            if !cur.is_empty() && cur.contains(needle) {
-                // 就地替换每一处命中；同名多条规则会各自重读一次，天然链式
-                let v = cur.replace(needle, replacement);
-                let _ = resetprop(&["-n", name, &v]);
-            }
-        }
-    } else {
-        for (name, value) in props_write_plan(&pre) {
-            let _ = resetprop(&["-n", &name, &value]);
-        }
-    }
-    apply_boot_hash_quiet(&p);
-    log_line(&p, "🛠 WebUI 触发一次属性伪装（运行期写入；已被应用读取的静态字段不会刷新）");
-
-    // 复核：写完之后**重新取一次**快照，不复用写前那份。shell 侧的复核是新起
-    // 一个进程跑 props（同样只用 getprop），所以这里也不给复核留 resetprop 回落：
-    // getprop 废掉时两侧都得照实报读不到，宁可红，不能一边靠另一边的工具兜住。
-    let post = prop_snapshot();
-    let rows = props_display_rows(&post);
-    let want = PROPS_PAIRS.len();
-    let got = rows.len();
-    if got < want {
-        eprintln_ok!("写入后复核失败（重读退码 0，读到 {}/{} 行），不能报已生效", got, want);
-        println_ok!("applied=0");
-        println_ok!("mismatch=-1");
-        std::process::exit(1);
-    }
-    // 只数 diff / missing：特征表那侧的 absent（这台机没那个分区）不是缺陷。
-    let bad = rows.iter().filter(|r| r[3] == "diff" || r[3] == "missing").count();
-    println_ok!("applied=1");
-    println_ok!("mismatch={}", bad);
-}
-
-/// apply_boot_hash 的非致命版本（失败只在调用方提示）。
-/// 用**生效值**：手动档是文件里的 hex，自动档现读当前后端的配置（不缓存）。
-fn apply_boot_hash_quiet(p: &Paths) {
-    let _ = apply_digest(&boot_hash_effective(p));
-}
-
-/// cmd_props_switch：props-on / props-off（开关文件即关闭标记）。
-pub fn props_switch(want: &str) {
-    let root = Root::from_env();
-    let p = Paths::new(&root);
-    if want != "on" && want != "off" {
-        eprintln_ok!("参数只能是 on 或 off");
-        std::process::exit(1);
-    }
-    let ok = if want == "off" {
-        let created = std::fs::OpenOptions::new()
-            .create(true)
-            .write(true)
-            .truncate(true)
-            .open(&p.props_off)
-            .is_ok();
-        if created {
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt;
-                let _ = std::fs::set_permissions(&p.props_off, std::fs::Permissions::from_mode(0o600));
-            }
-        }
-        created && p.props_off.is_file()
-    } else {
-        let _ = std::fs::remove_file(&p.props_off);
-        !p.props_off.exists()
-    };
-    if !ok {
-        eprintln_ok!("开关文件写入失败：{}", p.props_off.display());
-        std::process::exit(1);
-    }
-    log_line(
-        &p,
-        if want == "off" {
-            "🛠 WebUI 关闭属性伪装（下次开机起不再写入期望值）"
-        } else {
-            "🛠 WebUI 开启属性伪装（下次开机起恢复写入）"
-        },
-    );
-    println_ok!("props_masking={}", want);
-}
 
 /// tricky_patch_set.awk 的 drop 分支：删掉 `[scope]` 段（含段前注释与空行）。
 fn tricky_drop_rewrite(text: &str, scope: &str) -> (String, &'static str) {
@@ -2113,25 +1558,6 @@ pub fn omk_restart(which: &str) {
     println_ok!("trigger={}", f.display());
 }
 
-/// cmd_clear_log：删日志缓冲与 .tmp，再写一条「已清空」记录，输出 cleared=1。
-pub fn clear_log() {
-    let root = Root::from_env();
-    let p = Paths::new(&root);
-    let _ = std::fs::remove_file(&p.log);
-    let _ = std::fs::remove_file(format!("{}.tmp", p.log.display()));
-    let ts = std::process::Command::new("date")
-        .arg("+%m-%d %H:%M:%S")
-        .output()
-        .ok()
-        .map(|o| String::from_utf8_lossy(&o.stdout).trim_end_matches('\n').to_string())
-        .unwrap_or_default();
-    let line = format!("{} 🧹 WebUI 已清空运行日志缓冲\n", if ts.is_empty() { String::new() } else { format!("{} ", ts) });
-    use std::io::Write;
-    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&p.log) {
-        let _ = f.write_all(line.as_bytes());
-    }
-    println_ok!("cleared=1");
-}
 
 /// cmd_tee_status：读 Tricky 自己写的 tee_status（present/file + 四个已知键）。
 pub fn tee_status() {
@@ -2539,89 +1965,6 @@ pub fn keybox_save(arg: &str) {
     println_ok!("keybox_sha={}", sha);
 }
 
-/// cmd_backup_restore：把 KL_DIR/<name> 还原回它对应的后端文件（保留属主与权限）。
-pub fn backup_restore(name: &str) {
-    let root = Root::from_env();
-    let p = Paths::new(&root);
-    if backends_conflict(&p) {
-        eprintln_ok!("{}", CONFLICT_MSG);
-        std::process::exit(1);
-    }
-    let b = backend::detect(&p);
-    if name.is_empty() || name.contains('/') || name.contains("..") {
-        eprintln_ok!("备份名不合法：{}", name);
-        std::process::exit(1);
-    }
-    let src = b.dir.join(name);
-    let Some(tgt) = backup_target(&b, &p, name) else {
-        eprintln_ok!("当前后端没有这个备份：{}", name);
-        std::process::exit(1);
-    };
-    let Ok(md) = std::fs::metadata(&src) else { eprintln_ok!("备份不存在或为空：{}", src.display()); std::process::exit(1) };
-    if md.len() == 0 {
-        eprintln_ok!("备份不存在或为空：{}", src.display());
-        std::process::exit(1);
-    }
-    if name == "keybox.xml.bak" {
-        let data = std::fs::read(&src).unwrap_or_default();
-        if let Err(msg) = crate::keybox::check(&data, b.id.as_str()) {
-            eprintln_ok!("这份 keybox 备份结构不合格：{}", msg);
-            std::process::exit(1);
-        }
-    }
-    let marks: Vec<String> = vec![std::env::var("KL_LOCK_MARK").unwrap_or_else(|_| {
-        p.module_prop.parent().and_then(|m| m.file_name()).map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "keylens".to_string())
-    })];
-    let lockdir = b.dir.join(".kl_lock");
-    if !crate::lock::acquire(&lockdir, 6, &marks) {
-        eprintln_ok!("守护进程正在写入，请几秒后再试");
-        std::process::exit(1);
-    }
-    // 记下目标文件原有的属主/权限，写完还原
-    let mut own = String::new();
-    let mut mode = None;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::{MetadataExt, PermissionsExt};
-        if let Ok(m) = std::fs::metadata(&tgt) {
-            own = format!("{}:{}", m.uid(), m.gid());
-            mode = Some(m.permissions().mode() & 0o7777);
-        }
-    }
-    let pre = b.dir.join(format!("{}.pre-restore", name));
-    if tgt.is_file() {
-        let _ = std::fs::copy(&tgt, &pre);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = std::fs::set_permissions(&pre, std::fs::Permissions::from_mode(0o600));
-        }
-    }
-    let tmp = b.dir.join(format!(".kl_restore.bak.{}", std::process::id()));
-    let copied = std::fs::copy(&src, &tmp).is_ok();
-    let moved = copied && std::fs::rename(&tmp, &tgt).is_ok();
-    if moved {
-        if !own.is_empty() {
-            let _ = std::process::Command::new("chown").arg(&own).arg(&tgt).output();
-        }
-        #[cfg(unix)]
-        if let Some(m) = mode {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = std::fs::set_permissions(&tgt, std::fs::Permissions::from_mode(m));
-        }
-    } else {
-        let _ = std::fs::remove_file(&tmp);
-    }
-    crate::lock::release(&lockdir);
-    if !moved {
-        eprintln_ok!("回滚失败：{} 没被改动", tgt.display());
-        std::process::exit(1);
-    }
-    let base = tgt.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-    log_line(&p, &format!("♻️ WebUI 用备份还原了 {}（来源 {}）", base, name));
-    println_ok!("restored=1");
-    println_ok!("name={}", name);
-}
 
 /// 从对象里删掉一个成员（含逗号与行内残留空白），返回新文本。
 fn delete_member(b: &[u8], ob: usize, oc: usize, hit: &crate::json_flat::Hit) -> Vec<u8> {
@@ -2885,196 +2228,6 @@ pub fn teesim_profile_new(name: &str) {
     println_ok!("profile={}", name);
 }
 
-/// doctor：11 项自检（与 webui.sh 的 cmd_doctor 同序同文案）。
-pub fn doctor() {
-    let root = Root::from_env();
-    let p = Paths::new(&root);
-    let b = backend::detect(&p);
-    let has_backend = true; // detect 总会给出一个后端；shell 里 KL_BACKEND 为空才算没有
-    let mut rows: Vec<(String, String, String, String)> = Vec::new();
-    let mut doc = |cat: &str, st: &str, desc: &str, tip: &str| {
-        rows.push((cat.to_string(), st.to_string(), desc.to_string(), tip.to_string()));
-    };
-    // 1. 权限
-    if is_root() {
-        doc("权限", "ok", "以 root 运行", "");
-    } else {
-        doc("权限", "bad", "不是 root", "在管理器里给本模块 / WebUI root 权限");
-    }
-    // 2. 后端
-    let bname = match b.id {
-        BackendId::Teesim => "TEE Simulator",
-        BackendId::Omk => "OhMyKeymint",
-        BackendId::Tricky => "Tricky Store",
-    };
-    doc("后端", "ok", &format!("{} · 配置 {}", bname, b.target.display()), "");
-
-    if has_backend {
-        let marks: Vec<String> = {
-            // 与 shell 的 KL_OUR_MARKS 完全一致：判定"是不是本模块的进程"只看这几个标记，
-            // 不看模块安装路径（换目录/换名字安装时仍能认出自己）。
-            let mut v: Vec<String> = vec![
-                "keylens".to_string(),
-                "ts-auto-add".to_string(),
-                "ts_auto".to_string(),
-            ];
-            if let Ok(extra) = std::env::var("KL_OUR_MARKS") {
-                v.extend(extra.split_whitespace().map(|s| s.to_string()));
-            }
-            v
-        };
-        // 3. 守护进程
-        let mut np = 0;
-        if let Ok(text) = std::fs::read_to_string(b.dir.join(".kl_daemon_pids.list")) {
-            for pid in text.lines().map(str::trim).filter(|s| !s.is_empty()) {
-                if pid_is_ours(pid, &marks) {
-                    np += 1;
-                }
-            }
-        }
-        if np > 0 {
-            doc("守护进程", "ok", &format!("{} 个进程在跑", np), "");
-        } else {
-            doc("守护进程", "bad", "没有守护进程在跑", "现在装/卸应用不会自动进名单：重启一次，或重新刷入模块");
-        }
-        // 4. 目标文件
-        if b.target.is_file() {
-            if writable(&b.target) {
-                doc("目标文件", "ok", &format!("{} 存在且可写", b.target.display()), "");
-            } else {
-                doc("目标文件", "warn", &format!("{} 不可写", b.target.display()), "检查是否被别的模块或后端改成了只读");
-            }
-        } else {
-            doc("目标文件", "bad", &format!("不存在：{}", b.target.display()), "让后端先跑一轮生成默认文件，或在「目标名单」页底部点「立即同步一次」");
-        }
-        // 5. 名单 vs 已装（只比数量）
-        let nl = if b.target.is_file() {
-            let data = std::fs::read(&b.target).unwrap_or_default();
-            match b.id {
-                BackendId::Tricky => tricky_tokens(&String::from_utf8_lossy(&data)).len(),
-                BackendId::Teesim => teesim_apps(&data).map(|v| v.len()).unwrap_or(0),
-                BackendId::Omk => omk_scoop(&data).map(|v| v.len()).unwrap_or(0),
-            }
-        } else {
-            0
-        };
-        let ni = installed_count();
-        if ni > 0 {
-            if nl < ni {
-                doc("名单", "warn", &format!("已装 {} 个 · 名单 {} 条（只比数量，可能只是你手动排除过）", ni, nl), "点「立即同步一次」，或等下一次安装/卸载自动触发");
-            } else {
-                doc("名单", "ok", &format!("已装 {} 个 · 名单 {} 条", ni, nl), "");
-            }
-        } else {
-            doc("名单", "skip", "读不到已装应用列表", "");
-        }
-        // 6. keybox
-        let kb = keybox_path_for(&p, b.id);
-        if !kb.is_file() {
-            doc("keybox", "bad", &format!("不存在：{}", kb.display()), "在「密钥箱」页粘贴一份，或让后端生成默认 keybox");
-        } else {
-            let data = std::fs::read(&kb).unwrap_or_default();
-            match crate::keybox::check(&data, b.id.as_str()) {
-                Ok(()) => {
-                    let base = kb.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-                    /* 结构合格之后再看**有效期**：这一版加它，是因为这台机的 keybox 叶证书
-                       只有 12 天寿命、到期后 attestation 整个失效，而只查结构的话体检照报 ok。 */
-                    match crate::keybox::nearest_expiry(&data) {
-                        Some((iso, days)) if days < 0 => doc("keybox", "bad",
-                            &format!("证书已于 {} 过期（早 {} 天）", iso, -days),
-                            "在「密钥箱」页换一份有效期内（未过期）的 keybox"),
-                        Some((iso, days)) if days <= 7 => doc("keybox", "warn",
-                            &format!("{} 结构通过校验 · 证书 {} 到期（还有 {} 天）", base, iso, days),
-                            "快到期的 keybox 会在到期那天让 attestation 失效，提前换一份"),
-                        Some((iso, _)) => doc("keybox", "ok",
-                            &format!("{} 结构通过校验 · 证书 {} 到期", base, iso), ""),
-                        None => doc("keybox", "ok", &format!("{} 结构通过校验", base), ""),
-                    }
-                }
-                Err(msg) => {
-                    doc("keybox", "bad", &format!("结构不合格：{}", msg), "在「密钥箱」页重新粘贴一份完整的 keybox.xml");
-                }
-            }
-        }
-        // 7. 属性伪装
-        if p.props_off.is_file() {
-            doc("属性伪装", "ok", "开机写入已关闭（开关文件存在）", "");
-        } else {
-            let mut dif = 0;
-            for (name, expected) in PROPS_PAIRS {
-                let cur = getprop(name);
-                if cur.is_empty() || cur != *expected {
-                    dif += 1;
-                }
-            }
-            if dif > 0 {
-                doc("属性伪装", "warn", &format!("开机写入已开启，{} 项与期望值不符", dif), "点「立即应用一次」；仍不符就看属性页里那几行的当前值");
-            } else {
-                doc("属性伪装", "ok", "开机写入已开启，对照项全部一致", "");
-            }
-        }
-        // 8. 启动哈希
-        let (bh_st, bh_msg, bh_next) = boot_hash_doctor_row(
-            boot_hash_mode(&p), &boot_hash_effective(&p), &getprop("ro.boot.vbmeta.digest"));
-        doc("启动哈希", bh_st, &bh_msg, &bh_next);
-        // 9. 监听工具
-        match find_inotify() {
-            Some(mode) => doc("监听工具", "ok", mode, ""),
-            None => doc("监听工具", "bad", "没找到 inotify 工具", "模块靠它感知安装/卸载；这期间只能手动同步"),
-        }
-        // 10. 并发锁
-        let lock = b.dir.join(".kl_lock");
-        if lock.is_dir() {
-            let pid = std::fs::read_to_string(lock.join("pid")).unwrap_or_default().trim().to_string();
-            if !pid.is_empty() && pid_is_ours(&pid, &marks) {
-                doc("并发锁", "warn", &format!("正在写入（pid {}）", pid), "等几秒再试；长期不释放的会在日志里留一条");
-            } else {
-                doc("并发锁", "warn", "有残留锁，持有者已不在", "不用管，下一次写入会自动接管");
-            }
-        } else {
-            doc("并发锁", "ok", "空闲", "");
-        }
-        // 11. 名单共用：同一份 target 文件可能有别的模块也在写（Tricky-Addon 的自动更新、
-        // TSupport-A 的自动同步）。两边各写各的，用户只会看见"名单自己变了"。
-        let mut others: Vec<&str> = Vec::new();
-        if std::fs::metadata("/data/adb/modules/TA_utl").is_ok()
-            || std::fs::metadata("/data/adb/modules/.TA_utl").is_ok()
-        {
-            others.push("Tricky-Addon（更新目标名单）");
-        }
-        if std::fs::metadata("/data/adb/modules/tsupport-advance").is_ok() {
-            others.push("TSupport-A");
-        }
-        if others.is_empty() && std::fs::metadata("/storage/emulated/0/stop-tspa-auto-target").is_ok() {
-            others.push("TSupport-A 留下的停更标记（模块不在了，标记还在）");
-        }
-        if others.is_empty() {
-            doc("名单共用", "ok", "没有别的工具在写这份名单", "");
-        } else {
-            doc("名单共用", "warn",
-                &format!("还有别的东西在写同一份名单：{}", others.join("、")),
-                "二选一：卸掉它，或在它自己的界面里关掉自动同步");
-        }
-        // 12. 日志
-        match std::fs::metadata(&p.log) {
-            Ok(md) => {
-                let base = p.log.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-                doc("日志", "ok", &format!("{} {} 字节", base, md.len()), "");
-            }
-            Err(_) => doc("日志", "skip", "还没有日志文件（没发生过同步）", ""),
-        }
-    }
-    let count = |st: &str| rows.iter().filter(|r| r.1 == st).count();
-    let (n_ok, n_warn, n_bad, n_skip) = (count("ok"), count("warn"), count("bad"), count("skip"));
-    // 与 shell 版一致：checks 计入 skip（skip 也是"检查过的一项"）
-    println_ok!("checks={}", n_ok + n_warn + n_bad + n_skip);
-    println_ok!("bad={}", n_bad);
-    println_ok!("warn={}", n_warn);
-    println_ok!("skip={}", n_skip);
-    for (cat, st, desc, tip) in rows {
-        println_ok!("{}\t{}\t{}\t{}", cat, st, desc, tip);
-    }
-}
 
 fn is_root() -> bool {
     if let Ok(t) = std::fs::read_to_string("/proc/self/status") {
@@ -3090,37 +2243,8 @@ fn is_root() -> bool {
         .unwrap_or(false)
 }
 
-fn pid_is_ours(pid: &str, marks: &[String]) -> bool {
-    let dir = std::path::PathBuf::from(format!("/proc/{}", pid));
-    if !dir.exists() { return false; }
-    match std::fs::read(dir.join("cmdline")) {
-        Ok(d) => {
-            let text = String::from_utf8_lossy(&d).replace('\0', " ");
-            marks.iter().filter(|m| !m.is_empty()).any(|m| text.contains(m.as_str()))
-        }
-        Err(_) => true,
-    }
-}
 
-fn installed_count() -> usize {
-    let run = |prog: &str, args: &[&str]| -> Option<Vec<u8>> {
-        std::process::Command::new(prog).args(args).output().ok().map(|o| o.stdout)
-    };
-    let out = run("cmd", &["package", "list", "packages", "-3", "--user", "all"])
-        .filter(|o| !o.is_empty())
-        .or_else(|| run("pm", &["list", "packages", "-3"]))
-        .unwrap_or_default();
-    String::from_utf8_lossy(&out).lines().filter(|l| !l.trim().is_empty()).count()
-}
 
-fn find_inotify() -> Option<&'static str> {
-    for name in ["inotifywait", "inotifyd"] {
-        if std::process::Command::new(name).arg("--help").output().is_ok() {
-            return Some(name);
-        }
-    }
-    None
-}
 
 /// 名单去重（add_target_apps 的判重语义）：返回需要追加的新条目。
 ///
@@ -3737,105 +2861,7 @@ pub fn remove_target_apps(b: &Backend, req: &[String]) -> (i32, Vec<String>) {
     (0, removed)
 }
 
-/// update-fetch <https://… 或 /绝对路径>：把更新包下载到模块目录的 update.zip。
-/// 只下载、不安装 —— 界面负责问版本，这里负责落盘。先写 .tmp，校验 zip 魔数与长度再改名，
-/// 半截文件不许冒充 update.zip。与 shell 侧 cmd_update_fetch 逐字节同输出。
-pub fn update_fetch(raw: &str) {
-    let root = Root::from_env();
-    let p = Paths::new(&root);
-    let src = raw.trim();
-    if src.is_empty() {
-        eprintln!("参数为空");
-        std::process::exit(1);
-    }
-    let dir = p.module_prop.parent().map(|d| d.to_path_buf()).unwrap_or_else(|| PathBuf::from("."));
-    let dest = dir.join("update.zip");
-    let tmp = dir.join("update.zip.tmp");
-    let _ = std::fs::remove_file(&tmp);
-    if src.starts_with("http://") || src.starts_with("https://") {
-        let ran = std::process::Command::new("curl")
-            .args(["-L", "--max-time", "180", "--retry", "2", "--retry-connrefused", "--retry-delay", "2", "-fsS", "-o"])
-            .arg(&tmp).arg("--").arg(src)
-            .output()
-            .map(|o| o.status.success())
-            .unwrap_or(false);
-        let ran = if ran { true } else {
-            std::process::Command::new("wget")
-                .arg("-q").arg("-O").arg(&tmp).arg(src)
-                .output().map(|o| o.status.success()).unwrap_or(false)
-        };
-        if !ran || !tmp.is_file() {
-            let _ = std::fs::remove_file(&tmp);
-            eprintln!("下载失败：{}", src);
-            std::process::exit(1);
-        }
-    } else if src.starts_with('/') {
-        if std::fs::copy(src, &tmp).is_err() {
-            let _ = std::fs::remove_file(&tmp);
-            eprintln!("复制失败：{}", src);
-            std::process::exit(1);
-        }
-    } else {
-        eprintln!("不是 http(s) 地址或绝对路径：{}", src);
-        std::process::exit(1);
-    }
-    let bytes = std::fs::metadata(&tmp).map(|m| m.len()).unwrap_or(0);
-    let mut magic = [0u8; 2];
-    let ok_magic = std::fs::File::open(&tmp)
-        .and_then(|mut f| std::io::Read::read_exact(&mut f, &mut magic))
-        .is_ok() && &magic == b"PK";
-    if bytes <= 4 || !ok_magic {
-        let _ = std::fs::remove_file(&tmp);
-        eprintln!("不是有效的 zip（{} 字节）", bytes);
-        std::process::exit(1);
-    }
-    if std::fs::rename(&tmp, &dest).is_err() {
-        let _ = std::fs::remove_file(&tmp);
-        eprintln!("无法写入 {}", dest.display());
-        std::process::exit(1);
-    }
-    println_ok!("saved={}", dest.display());
-    println_ok!("bytes={}", bytes);
-}
 
-/// update-install：把已下载的 update.zip 交给管理器（ksud）安装。
-/// 安装本身是管理器的事 —— `ksud module install <zip>` 把包解到 modules_update，重启才落地，
-/// 这正是管理器自己按「更新」时走的那一步。我们只递包并如实转述它的输出；
-/// 不自己解压、不动 /data/adb/modules（那等于在管理器之外再做一个管理器）。
-/// Magisk / APatch 没有 ksud：直接说清该去哪装，不假装支持。
-pub fn update_install() {
-    let root = Root::from_env();
-    let p = Paths::new(&root);
-    let dir = p.module_prop.parent().map(|d| d.to_path_buf()).unwrap_or_else(|| PathBuf::from("."));
-    let zip = dir.join("update.zip");
-    if !zip.is_file() {
-        eprintln!("还没有下载好的更新包（先点「下载更新包」）");
-        std::process::exit(1);
-    }
-    let ksud = PathBuf::from("/data/adb/ksud");
-    if !ksud.is_file() {
-        eprintln!("这台管理器没有 ksud；Magisk/APatch 请用管理器自己的「从本地安装」");
-        std::process::exit(1);
-    }
-    match std::process::Command::new(&ksud).arg("module").arg("install").arg(&zip).output() {
-        Ok(o) => {
-            // ksud 成功时通常一声不吭；有输出就原样转给界面/日志，别把它的理由吞掉
-            let out = format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
-            if !out.trim().is_empty() {
-                eprint!("{}", out);
-                if !out.ends_with('\n') { eprintln!(); }
-            }
-            if !o.status.success() { std::process::exit(1); }
-        }
-        Err(e) => { eprintln!("无法运行 ksud：{}", e); std::process::exit(1); }
-    }
-    // ksud 已经把它拷进 modules_update 了；留在模块目录里只是一份 538 KB 的死文件
-    // （以后也不会再被读 —— 装完界面就把「安装」收了）。装失败时保留，方便重试。
-    let _ = std::fs::remove_file(&zip);
-    println_ok!("installed=1");
-    println_ok!("zip={}", zip.display());
-    println_ok!("how=ksud");
-}
 
 /// cmd_remove_apps：逗号分隔的批量移出（名单至少保留一条）。
 pub fn remove_apps(arg: &str) {

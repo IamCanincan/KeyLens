@@ -257,6 +257,17 @@ md-card.hero{--md-card-container-color:var(--md-sys-color-primary-container);
 .hero-watermark{position:absolute;right:-14px;top:-20px;font-family:var(--md-icon-font-family);
   font-size:132px;line-height:1;color:var(--md-sys-color-on-primary-container);opacity:.10;
   pointer-events:none;font-variation-settings:'FILL' 0,'wght' 300}
+.hero-eyebrow{margin:0 0 10px;font-size:12.5px;line-height:16px;letter-spacing:.02em;
+  color:color-mix(in srgb, var(--md-sys-color-on-primary-container) 68%, transparent)}
+.hero-head{display:flex;flex-direction:column;gap:2px;min-width:0;flex:1 1 auto}
+.hero-sub{margin:0;font-size:13px;line-height:18px;
+  color:color-mix(in srgb, var(--md-sys-color-on-primary-container) 78%, transparent)}
+.hero-rows{margin-top:12px;display:flex;flex-direction:column;gap:6px;width:100%}
+.hero-rows .kv{margin:0;width:100%;font-size:13px;line-height:19px;overflow-wrap:anywhere;
+  color:color-mix(in srgb, var(--md-sys-color-on-primary-container) 82%, transparent)}
+.hero-note{margin:12px 0 0;font-size:13px;line-height:19px;
+  color:color-mix(in srgb, var(--md-sys-color-on-primary-container) 88%, transparent)}
+.hero-note.bad{color:var(--md-sys-color-error)}
 .hero .hero-top{display:flex;align-items:center;gap:14px;flex-wrap:nowrap;position:relative}
 .kl-logo{box-sizing:border-box;width:52px;height:52px;border-radius:var(--kl-r-m);flex:none;display:block;
   object-fit:cover;background:#FCE4EC;

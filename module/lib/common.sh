@@ -17,7 +17,7 @@
 
 _kl_lib="${MODDIR:-$MODPATH}/lib"
 
-for _kl_part in core lock tools applist backend props watch; do
+for _kl_part in core lock tools applist backend watch; do
     . "$_kl_lib/$_kl_part.sh" || return 1
 done
 

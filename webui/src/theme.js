@@ -23,7 +23,7 @@ const ROLES = ['primary', 'on-primary', 'primary-container', 'on-primary-contain
 /* 表面层也带一点种子色的色相：安卓的动态配色里 surface 系是"中性色带一点主色"，
    卡片深一层浅一层都看得出生在同一个色系里。只染色相、明度照抄库里的，
    彩度压在很低的档位上（太高会变成粉红大底，正文的对比度也会开始抖）。 */
-const SURF_ROLES = ['surface', 'surface-container-lowest', 'surface-container-low',
+const SURF_ROLES = ['surface-container-lowest', 'surface-container-low',
   'surface-container', 'surface-container-high', 'surface-container-highest',
   'outline-variant'];
 

@@ -196,17 +196,6 @@ else
     log_info "⚠️ 等了 $((tries * 2)) 秒 sys.boot_completed 仍不为 1，仍继续首次同步：结果可能不完整"
 fi
 
-# ---------- 开机后复核属性 ----------
-# 说明：有些机型在 post-fs-data 之后才落锁状态 / AVB 元数据，早段写进去的值
-#       会被系统覆盖。这里再幂等跑一遍（已经符合的不会重复写）；digest 与伪装
-#       开关无关，配置了就应用。
-if [ -n "$(boot_hash_get)" ]; then
-    apply_boot_hash || log_warn "⚠️ 开机后复核：Verified Boot 哈希读回不一致"
-fi
-if ! props_disabled; then
-    apply_resetprop
-fi
-log_info "🧩 开机后属性复核完成"
 
 dispatch_sync
 

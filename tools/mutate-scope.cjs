@@ -81,11 +81,11 @@ sync();
       app.js 把 screens.js 的名字都 import 了，所以这一条借 bridge.js 里
       它没 import 过的 loadTeeStatus 当"必须被看见"的参照物。 */
 patch('webui/src/app.js',
-  'export { reloadAll, show, draw, S, DEMO };',
-  'function _ctlDiv(a, b) { var half = (1 / 2) + (a) / (b); return loadTeeStatus() + half; }\n'
-  + 'export { reloadAll, show, draw, S, DEMO };', 1);
+  'export { reloadAll, goto, draw, S, DEMO };',
+  'function _ctlDiv(a, b) { var half = (1 / 2) + (a) / (b); return entriesCard() + half; }\n'
+  + 'export { reloadAll, goto, draw, S, DEMO };', 1);
 r = run();
-chk('变异「除号后面接一句真引用」仍被点名 → 退码 1', r.code === 1 && /loadTeeStatus/.test(r.out),
+chk('变异「除号后面接一句真引用」仍被点名 → 退码 1', r.code === 1 && /entriesCard/.test(r.out),
   '退码 ' + r.code);
 sync();
 
