@@ -27,7 +27,7 @@ import java.lang.reflect.Method;
  * icon 是 WebP（无前缀的 base64，空串表示取不到）；取不到时 label 回落到包名。
  */
 public final class KlApps {
-    private static final int ICON_PX = 144;
+    private static final int ICON_PX = 96;
 
     private KlApps() {}
 

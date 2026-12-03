@@ -65,33 +65,40 @@ function schedulePaint() {
   });
 }
 
-function ensureMeta(pkgs) {
-  if (!pkgs.length) return;
-  const sig = metaSig(pkgs);
-  const box = readMetaStore(sig);
+/* ?????363 ? / 96px ????app_process ????? 1.9s?
+   ????? 12?17ms????? 1.9s ?????????? 2s ?????????
+   ??????????????????????????????? */
+const metaBusy = new Set();
+
+function loadMeta(pkgs, withIcons) {
+  const want = [...new Set(pkgs)].filter(Boolean).slice(0, 400);
+  if (!want.length) return Promise.resolve();
+  const sig = metaSig(want) + (withIcons ? ':i' : ':l');
+  if (metaBusy.has(sig)) return Promise.resolve();
+  /* ?????????????????? icons ????????
+     ????????????????????????? */
+  const base = metaSig(want);
+  const box = readMetaStore(base);
   if (box) {
-    for (const a of box.apps) metaCache.set(a.pkg, a);
+    for (const a of box.apps) metaCache.set(a.pkg, Object.assign(metaCache.get(a.pkg) || {}, a));
     schedulePaint();
-    if (Date.now() - (box.at || 0) < META_TTL) {
-      metaState = 'done';
-      return;
-    }
+    if (Date.now() - (box.at || 0) < META_TTL && (!withIcons || box.icons)) return Promise.resolve();
   }
-  if (metaState === 'loading' || metaState === 'done') return;
-  metaState = 'loading';
-  load('app-meta', { pkgs: pkgs.slice(0, 400).join(',') }, { noCache: true })
+  metaBusy.add(sig);
+  const params = { pkgs: want.join(',') };
+  if (!withIcons) params.icons = '0';
+  return load('app-meta', params, { noCache: true })
     .then((r) => {
-      const apps = r && r.data && r.data.apps;
-      if (Array.isArray(apps)) {
-        for (const a of apps) metaCache.set(a.pkg, a);
-        writeMetaStore(sig, apps);
-      }
-      metaState = 'done';
+      const apps = (r && r.data && r.data.apps) || [];
+      for (const a of apps) metaCache.set(a.pkg, Object.assign(metaCache.get(a.pkg) || {}, a));
+      writeMetaStore(base, want.map((pkg) => metaCache.get(pkg)).filter(Boolean), withIcons);
       schedulePaint();
     })
     .catch(() => {
-      /* 失败就退回未加载：下次进页面（或手动刷新）再试，不在后台重试。 */
-      metaState = 'idle';
+      /* ????????????????? */
+    })
+    .then(() => {
+      metaBusy.delete(sig);
     });
 }
 
@@ -258,6 +265,8 @@ export async function render(ctx) {
     b.addEventListener('click', () => {
       view.tab = f.id;
       for (const [id, btn] of tabBtns) btn.classList.toggle('active', id === f.id);
+      /* ??????????????????????????? */
+      if (f.id === 'system') loadMeta([...systemSet], false);
       renderList();
     });
     tabBtns.push([f.id, b]);
@@ -354,6 +363,9 @@ export async function render(ctx) {
 
   renderList();
   /* 一次问全量（三档去重、最多 400 个）：名字 + 144px 图标一起回来，只花一次 app_process。 */
-  ensureMeta([...new Set([...thirdList, ...systemSet, ...denied])]);
+  /* ?????????? + ???????????????????? */
+  const here = [...new Set([...thirdList, ...denied])];
+  loadMeta(here, false).then(() => loadMeta(here, true));
+  setTimeout(() => loadMeta([...systemSet], false), 800);
   return page;
 }

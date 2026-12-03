@@ -14,12 +14,24 @@ const VIEWS = [
 const META_LIMIT = 400;
 
 /* 显示名与图标一次问全量（app_process 启动一次约 1 秒，分批反而更慢）。 */
-async function ensureMeta(pkgs) {
+async function ensureMeta(pkgs, iconPkgs, onPartial) {
   const want = [...new Set(pkgs)].slice(0, META_LIMIT);
   if (!want.length) return new Map();
-  const r = await load('app-meta', { pkgs: want.join(',') }, { noCache: true });
   const out = new Map();
-  for (const a of (r.data && r.data.apps) || []) out.set(a.pkg, a);
+  const absorb = (r) => {
+    for (const a of (r.data && r.data.apps) || []) out.set(a.pkg, Object.assign(out.get(a.pkg) || {}, a));
+    if (onPartial) onPartial(out);
+  };
+  /* ???????icons=0???????????????? 7.5s / 1.6MB? */
+  absorb(await load('app-meta', { pkgs: want.join(','), icons: '0' }));
+  const icons = [...new Set(iconPkgs || [])].slice(0, META_LIMIT);
+  if (icons.length) {
+    try {
+      absorb(await load('app-meta', { pkgs: icons.join(',') }));
+    } catch (_) {
+      /* ?????????????????? */
+    }
+  }
   return out;
 }
 
@@ -241,17 +253,19 @@ export async function render(ctx) {
   paint();
 
   /* 显示名与图标后到：只把到手的这几行原地补上，不整表重画。 */
-  ensureMeta([...rowsFor('user'), ...rowsFor('system')].map((r) => r.pkg))
-    .then((meta) => {
-      if (!meta.size) return;
-      state.meta = meta;
-      for (const row of listBox.querySelectorAll('.kl-pkg')) {
-        const pkg = row.dataset.pkg;
-        const item = (rowsFor(state.view).find((r) => r.pkg === pkg)) || { pkg, uid: '' };
-        fillRow(row, item);
-      }
-    })
-    .catch(() => {});
+  const refill = (meta) => {
+    if (!meta || !meta.size) return;
+    state.meta = meta;
+    for (const row of listBox.querySelectorAll('.kl-pkg')) {
+      const pkg = row.dataset.pkg;
+      const item = (rowsFor(state.view).find((r) => r.pkg === pkg)) || { pkg, uid: '' };
+      fillRow(row, item);
+    }
+  };
+  /* ??????????????????????????? */
+  const here = rowsFor('user').map((r) => r.pkg);
+  ensureMeta(here, here, refill).catch(() => {});
+  setTimeout(() => ensureMeta(rowsFor('system').map((r) => r.pkg), [], refill).catch(() => {}), 800);
 
   return page;
 }
