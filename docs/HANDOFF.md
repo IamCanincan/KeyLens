@@ -1977,3 +1977,15 @@ scheme、也没有 pm 桥，只能走 `app_process`。
 
 WebUI 侧另有 localStorage 缓存（`kl.appmeta.v1`，按整张清单哈希失效，30 天）。两层叠加后：首次进入
 名单页约 1.2–1.5s，之后每次 ≤0.1s 拿数据，渲染再按帧分批贴行。
+## 2026-12-03 自动同步：只在真变化时落盘
+
+`targets refresh` 原来每轮都重写 `targets`/`ever`/`installed-last` 三个文件并触发一次注入层重载，
+哪怕什么都没变（装个应用就是一次）。现在：
+
+- `autosync` 先算差异，`targets`/`ever` 内容不变就不写；`installed-last` 每轮照写，它是下一轮的基线
+- 真发生纳入/移出时写一行日志：`core: 自动同步：纳入 2 个（a、b）`（超过 4 个用「等」带过）
+- watcher 对 `/data/system/packages.list` 的去抖从 1 秒放宽到 3 秒——安装风暴会连写多次，
+  1 秒去抖等于跑三四轮完整 refresh
+
+真机实测（Sony XQ-DQ72，136 个包）：无变化一轮 133–181ms，`targets`/`ever` 的 mtime 不动；
+人为从名单里挪掉 `com.termux` 后跑一轮，137ms 把它加回来并在日志里留下上面那行。
