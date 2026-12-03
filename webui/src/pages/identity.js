@@ -85,9 +85,6 @@ export async function render(ctx) {
   const d = id.data;
 
   const page = el('div', 'kl-page');
-  page.appendChild(pageHead('', '出证时写进证词的设备信息', [
-    iconBtn('refresh', { label: '重读', onClick: ctx.refresh }),
-  ]));
 
   /* 按应用覆盖：给单个应用换机型/指纹/补丁，不影响别人。放最上面，别让它藏在推导卡下面。 */
   page.appendChild(panelGroup('按应用', [

@@ -451,7 +451,7 @@ const entryLabels = () => globalThis.document.querySelectorAll('.kl-entry-label'
 
   await app.show('identity');
   await tick(20);
-  check('身份页 · 从功能可进', viewText().includes('出证时写进证词的设备信息'), viewText().slice(0, 24));
+  check('身份页 · 从功能可进', viewText().includes('按应用覆盖') && viewText().includes('当前身份'), viewText().slice(0, 24));
 
   await app.show('evidence');
   await tick(20);
