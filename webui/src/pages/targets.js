@@ -235,6 +235,33 @@ async function bulk(pkgs, action, ctx) {
   ctx.refresh();
 }
 
+/**
+ * 反选：该加的一批加进来，该减的一批移出去。
+ * 两批互不相交（被排除的包两边都不算），所以各发一次批量命令就够，不必逐条往返。
+ */
+async function invert(add, remove, ctx) {
+  if (!add.length && !remove.length) {
+    toast('当前列表没有可反选的包', 'warn');
+    return;
+  }
+  if (add.length) {
+    const r = await write('restore-apps', { _: add });
+    if (!r.ok) {
+      toast('反选失败：' + r.error, 'bad');
+      return;
+    }
+  }
+  if (remove.length) {
+    const r = await write('remove-apps', { _: remove });
+    if (!r.ok) {
+      toast('反选失败：' + r.error, 'bad');
+      return;
+    }
+  }
+  toast('反选完成：加入 ' + add.length + '、移出 ' + remove.length, 'ok');
+  ctx.refresh();
+}
+
 export async function render(ctx) {
   /* 一条 apps all 就够：core 那条路读 /data/system/packages.list（进程内缓存），
      不再为「第三方 / 系统」各起一次 pm。 */
@@ -365,6 +392,14 @@ export async function render(ctx) {
       bar.appendChild(btn('全不选' + (toRemove.length ? ' ' + toRemove.length : ''), {
         variant: 'tonal', onClick: () => bulk(toRemove, 'remove', ctx),
       }));
+      /* 反选 = 把「没选中的选上、选中的取消」，只算当前页签看得到的这批。 */
+      const flipOn = toAdd;
+      const flipOff = toRemove;
+      if (flipOn.length || flipOff.length) {
+        bar.appendChild(btn('反选 ' + (flipOn.length + flipOff.length), {
+          variant: 'tonal', onClick: () => invert(flipOn, flipOff, ctx),
+        }));
+      }
     }
     listHost.appendChild(bar);
 

@@ -308,7 +308,23 @@ await tick(20);
   /* 批量操作：全选 / 全不选，只作用于当前页签（含搜索词）看到的包。 */
   const bulkBar = globalThis.document.querySelector('.kl-bulk');
   check('targets · 有批量操作条', !!bulkBar);
-  const allBtn = bulkBar && [...bulkBar.querySelectorAll('button')].find((b) => (b.textContent || '').trim().startsWith('全选'));
+  /* 反选：当前页签看得到的这批「没选的选上、选中的取消」，两批各发一条批量命令。 */
+  const flipBtn = bulkBar && [...bulkBar.querySelectorAll('button')].find((b) => (b.textContent || '').trim().startsWith('反选'));
+  check('targets · 反选按钮在', !!flipBtn);
+  if (flipBtn) {
+    const before = EXEC_LOG.length;
+    flipBtn.click();
+    const ok = await until(() => bodyText().includes('反选完成'), 3000);
+    const fresh = EXEC_LOG.slice(before);
+    const adds = fresh.filter((l) => l.startsWith('restore-apps')).length;
+    const dels = fresh.filter((l) => l.startsWith('remove-apps')).length;
+    check('targets · 反选同时发加入与移出', ok && adds >= 1 && dels >= 1, `add=${adds} rm=${dels}`);
+  }
+
+  /* 全选：反选之后整页已经刷新过，重新取一次批量条。 */
+  await until(() => !!globalThis.document.querySelector('.kl-bulk'), 3000);
+  const bulkBar2 = globalThis.document.querySelector('.kl-bulk');
+  const allBtn = bulkBar2 && [...bulkBar2.querySelectorAll('button')].find((b) => (b.textContent || '').trim().startsWith('全选'));
   check('targets · 全选按钮在', !!allBtn);
   if (allBtn) {
     allBtn.click();
