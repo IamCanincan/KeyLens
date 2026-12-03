@@ -583,17 +583,20 @@ function listSection() {
   /* 二级页标题已经是「目标名单」，这里不再重复同名分组标题；
      第一行直接给目标文件与写法，信息密度更自然。 */
   const s = h('div');
+  /* 这一档的"怎么写的"说明做成页脚注：压在芯片与搜索下面会挤掉真正的名单，
+     而它是解释性内容，看完行再看更合理（主人 2026-12-03：二级页要更 MD3E）。 */
+  const notes = h('div', 'list-notes');
   /* 读不到时不许说"是空的" —— 命令层在目标文件缺失时就是 return 1，
      这条错误必须在名单卡的第一行，而不是滚到页尾的黄条里。 */
   if (S.listErr) s.appendChild(h('p', 'read-err', '名单读不到：' + S.listErr));
   /* 路径不再塞进标题：`/data/misc/keystore/omk/injector.toml` 会把标题折成三行，
      而且从词中间断开（截图里 "injector.to" / "ml"）。放说明行里整条给。 */
-  s.appendChild(h('p', 'hint', '目标文件：' + (bi.target_file || '—')));
-  s.appendChild(h('p', 'hint', '这个后端接受的写法：' + syn.label));
+  notes.appendChild(h('p', 'hint', '目标文件：' + (bi.target_file || '—')));
+  notes.appendChild(h('p', 'hint', '这个后端接受的写法：' + syn.label));
   /* §5.19 #2：TEESim 的名单只有 default 那一份 —— 在别的 profile 页面上点加/减，
      改的仍是 profiles.default.apps，而这一屏原来一句话都没说（假成功）。 */
   if (bi.backend === 'teesim') {
-    s.appendChild(h('p', 'hint', S.profile && S.profile !== 'default'
+    notes.appendChild(h('p', 'hint', S.profile && S.profile !== 'default'
       ? '注意：现在选中的 profile 是「' + S.profile + '」，但名单只有一份 —— 加/减写的都是 profiles.default.apps。'
       : '这一档的加/减写的是 profiles.default.apps（TEESim 的名单只有 default 那一份）。'));
   }
@@ -983,6 +986,7 @@ function listSection() {
   s.appendChild(empty);
   s.appendChild(clearBtn);
   s.appendChild(more);
+  s.appendChild(notes);
   c.appendChild(s);
   paintRows();
   /* 吸顶层在卡外面、和卡做兄弟（理由见上面那段）；repaintBulk 找批量行仍走 #view 查询，

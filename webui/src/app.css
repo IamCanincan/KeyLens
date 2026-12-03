@@ -484,8 +484,8 @@ md-list + .form{margin-top:20px}
 #view .filter-grid{flex-wrap:nowrap;overflow-x:auto;padding:2px 2px 4px;scrollbar-width:none}
 #view .filter-grid::-webkit-scrollbar{display:none}
 #view .filter-grid md-chip{--md-comp-chip-label-text-size:12.5px;flex:0 0 auto}
-#view .filter-grid[data-scrolls]{-webkit-mask-image:linear-gradient(90deg,#000 88%,transparent 100%);
-  mask-image:linear-gradient(90deg,#000 88%,transparent 100%)}
+#view .filter-grid[data-scrolls]{-webkit-mask-image:linear-gradient(90deg,#000 72%,transparent 100%);
+  mask-image:linear-gradient(90deg,#000 72%,transparent 100%)}
 #view .filter-grid::-webkit-scrollbar{display:none}
 #view .list-head md-text-field{display:block;margin-top:8px;border-radius:var(--kl-r-m);overflow:hidden;
   background:var(--md-sys-color-surface-container-high)}
@@ -497,3 +497,22 @@ md-list + .form{margin-top:20px}
 #view .app-list .app-row:last-child{margin-bottom:0;border-radius:var(--kl-r-xs) var(--kl-r-xs) var(--kl-r-xl) var(--kl-r-xl)}
 #view .app-list .app-row:only-child{border-radius:var(--kl-r-xl)}
 
+
+/* ── 名单页的 MD3E 化（2026-12-03 12:5x）──────────────────────────────────
+   ① 搜索框收成一枚 52px 的搜索条（整圆、surface-container-high），像 M3 的 search bar；
+   ② 说明文字整体挪到列表后面，做成一块低对比的脚注，不再挡在第一条前面；
+   ③ 行高 72、头像 44 整圆、标题 15/500、副行 12.5 —— 与 M3 列表项规格对齐。 */
+#view .list-head md-text-field{display:block;margin-top:10px;border-radius:var(--kl-r-m);overflow:hidden;
+  background:var(--md-sys-color-surface-container-high)}
+#view .list-head{padding-bottom:0}
+#view .view-note{margin:2px 0 20px;font-size:12.5px;line-height:1.55;color:var(--md-sys-color-on-surface-variant)}
+#view .list-notes{margin-top:18px;padding:14px 16px;border-radius:var(--kl-r-l);
+  background:var(--md-sys-color-surface-container-high)}
+#view .list-notes .hint{margin:0;font-size:12.5px;line-height:1.6}
+#view .list-notes .hint + .hint{margin-top:6px}
+#view .app-list .app-row{min-height:72px;gap:14px}
+#view .app-list .app-ic,#view .app-list .app-ic-fallback{width:44px;height:44px;border-radius:22px}
+#view .app-list .app-ic-fallback{font-size:16px}
+#view .app-list .app-row-title{font-size:15px;font-weight:500}
+#view .app-list .app-row-sub{font-size:12.5px}
+#view .list-count-row{font-size:12.5px}
