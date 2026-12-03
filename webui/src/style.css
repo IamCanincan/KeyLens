@@ -2079,8 +2079,8 @@ button.kl-kb-row {
   min-height: 40px;
   justify-content: center;
   padding-inline: 8px;
-  /* 相邻边小圆角：6px 在 40px 高的块上几乎看不出来，10px 才读得出「圆了一点」。 */
-  border-radius: 10px;
+  /* 相邻边跟卡内行一样用 8px（--kl-panel-inner-radius），别自成一套。 */
+  border-radius: var(--kl-panel-inner-radius);
   background: var(--md-sys-color-surface-container-low);
 }
 
