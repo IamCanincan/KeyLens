@@ -145,11 +145,13 @@ md-snackbar{position:fixed;left:50%;bottom:calc(var(--nav-h) + var(--inset-botto
 
 /* ── 页面骨架 ─────────────────────────────────────────────────────── */
 .stack{display:flex;flex-direction:column;gap:var(--gap)}
+.sub-lead{margin:0 2px 4px;font-size:14px;line-height:20px;color:var(--md-sys-color-on-surface-variant)}
 .page{display:flex;flex-direction:column;min-width:0}
 /* 分组标题（Opticon GroupTitle）：14/600/主色，不带图标 —— 图标留给行首，
    一个区块标题不再占一个彩色圆点。左缘与行内文对齐（行内 padding 16）。 */
 .sec{display:block}
-.sec-h{display:flex;align-items:center;gap:8px;margin:0 0 10px;padding:0 16px}
+.sec-h{display:flex;align-items:center;gap:8px;margin:22px 0 10px;padding:0 16px}
+.stack > .sec:first-child .sec-h{margin-top:0}
 .sec-h b{font-size:14px;font-weight:600;letter-spacing:.1px;color:var(--md-sys-color-primary);
   min-width:0;overflow-wrap:anywhere}
 
@@ -189,6 +191,8 @@ md-card.card.panel > .sec > .sec-h{padding-inline:0;margin-bottom:8px}
    行是一块面：首行上角 28、末行下角 28、中间行 8，行距 2 —— 整组看起来是
    一个大圆角容器被行切开，缝里露出页面底色。 */
 #view md-list{display:block}
+#view md-list.entry-group{display:flex;flex-direction:column;gap:2px;padding:0}
+#view md-list.entry-group md-list-item{margin-bottom:0}
 #view md-list md-list-item{border-radius:var(--kl-r-xs);margin-bottom:2px}
 #view md-list md-list-item:first-child{border-top-left-radius:var(--kl-r-xl);border-top-right-radius:var(--kl-r-xl)}
 #view md-list md-list-item:last-child{border-bottom-left-radius:var(--kl-r-xl);border-bottom-right-radius:var(--kl-r-xl);margin-bottom:0}
@@ -246,59 +250,29 @@ md-list-item[data-tone="warn"]{outline:1px solid color-mix(in srgb, var(--kl-war
 /* 图标缺失时的首字块：同尺寸同圆角，用容器色，不抢眼 */
 #view .app-ic-fallback{width:40px;height:40px;border-radius:var(--kl-r-s);flex:none;display:flex;align-items:center;justify-content:center;font-size:15px;font-weight:600;background:var(--md-sys-color-secondary-container);color:var(--md-sys-color-on-secondary-container)}
 
-/* ── 主页英雄卡（Opticon HeroCard）────────────────────────────────────
-   整卡 primary-container，反色图标块，右上一枚 132px、10% 的同语义水印。 */
-/* 360px 这类窄屏：名字 24px 会把 `OhMyKeymint` 从词中间折断（芯片还占着右边），*/
-/* 掉到 20px 就能整词放下，字形不挤。 */
-@media (max-width:380px){md-card.hero .hero-name{font-size:20px;line-height:26px;letter-spacing:-.2px}}
-md-card.hero{--md-card-container-color:var(--md-sys-color-primary-container);
-  --md-card-padding:18px;border-radius:var(--kl-r-xl);color:var(--md-sys-color-on-primary-container);
-  position:relative;overflow:hidden}
-.hero-watermark{position:absolute;right:-14px;top:-20px;font-family:var(--md-icon-font-family);
-  font-size:132px;line-height:1;color:var(--md-sys-color-on-primary-container);opacity:.10;
-  pointer-events:none;font-variation-settings:'FILL' 0,'wght' 300}
-.hero-eyebrow{margin:0 0 10px;font-size:12.5px;line-height:16px;letter-spacing:.02em;
-  color:color-mix(in srgb, var(--md-sys-color-on-primary-container) 68%, transparent)}
-.hero-head{display:flex;flex-direction:column;gap:2px;min-width:0;flex:1 1 auto}
-.hero-sub{margin:0;font-size:13px;line-height:18px;
-  color:color-mix(in srgb, var(--md-sys-color-on-primary-container) 78%, transparent)}
-.hero-rows{margin-top:12px;display:flex;flex-direction:column;gap:6px;width:100%}
-.hero-rows .kv{margin:0;width:100%;font-size:13px;line-height:19px;overflow-wrap:anywhere;
-  color:color-mix(in srgb, var(--md-sys-color-on-primary-container) 82%, transparent)}
-.hero-note{margin:12px 0 0;font-size:13px;line-height:19px;
-  color:color-mix(in srgb, var(--md-sys-color-on-primary-container) 88%, transparent)}
-.hero-note.bad{color:var(--md-sys-color-error)}
-.hero .hero-top{display:flex;align-items:center;gap:14px;flex-wrap:nowrap;position:relative}
-.kl-logo{box-sizing:border-box;width:52px;height:52px;border-radius:var(--kl-r-m);flex:none;display:block;
-  object-fit:cover;background:#FCE4EC;
-  border:1px solid color-mix(in srgb, #031019 14%, transparent)}
-.hero-id{display:flex;flex-direction:column;gap:2px;min-width:0;flex:1 1 auto}
-.brand-eyebrow{font-size:10px;line-height:14px;font-weight:700;letter-spacing:.18em;
-  color:color-mix(in srgb, var(--md-sys-color-on-primary-container) 65%, transparent)}
-.hero-name{font-size:24px;line-height:30px;font-weight:600;letter-spacing:-.3px;
-  min-width:0;overflow-wrap:anywhere;color:var(--md-sys-color-on-primary-container)}
-.hero-ver{font-size:12px;line-height:18px;padding:2px 9px;border-radius:999px;white-space:nowrap;
-  align-self:flex-start;margin-top:3px;
+/* ── 状态卡（Opticon 的 HeroCard，收到三行）─────────────────────────────
+   一行状态（图标 + 大字 + 右侧计数）、一行「谁 · 版本」、一行等宽路径。 */
+md-card.status{--md-card-container-color:var(--md-sys-color-primary-container);
+  --md-card-padding:20px;border-radius:var(--kl-r-xl);color:var(--md-sys-color-on-primary-container);
+  display:block;overflow:hidden}
+.st-top{display:flex;align-items:center;gap:14px}
+.st-head{display:flex;flex-direction:column;gap:2px;min-width:0;flex:1 1 auto}
+.st-title{font-size:20px;line-height:26px;font-weight:600;letter-spacing:-.2px;margin:0;
+  color:var(--md-sys-color-on-primary-container)}
+.st-sub{margin:0;font-size:13px;line-height:18px;min-width:0;overflow-wrap:anywhere;
+  color:color-mix(in srgb, var(--md-sys-color-on-primary-container) 80%, transparent)}
+.st-chip{flex:none;align-self:flex-start;padding:4px 12px;border-radius:999px;white-space:nowrap;
+  font-size:13px;line-height:18px;font-weight:500;font-variant-numeric:tabular-nums;
   background:color-mix(in srgb, var(--md-sys-color-on-primary-container) 14%, transparent);
-  color:var(--md-sys-color-on-primary-container);font-variant-numeric:tabular-nums}
-.hero-state{margin-inline-start:auto;flex:none;align-self:flex-start;margin-top:4px}
-.hero .chip-ok,.hero .chip-warn,.hero .chip-bad,.hero .chip-none{
-  background:color-mix(in srgb, var(--md-sys-color-on-primary-container) 16%, transparent);
   color:var(--md-sys-color-on-primary-container)}
-/* 四格改成 2×2：版本号（v2.2.19.5-yuzu）在四列里会被折成三行，一格 74px 放不下。
-   两列时每格 150px 上下，长值也只在格内换一次行。 */
-.hero-stats{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px 20px;margin-top:18px;position:relative}
-.hero-stat{display:flex;flex-direction:column;gap:3px;min-width:0}
-.hero-k{font-size:12.5px;line-height:16px;color:color-mix(in srgb, var(--md-sys-color-on-primary-container) 72%, transparent)}
-.hero-v{font-size:18px;line-height:24px;font-weight:600;font-variant-numeric:tabular-nums;overflow-wrap:anywhere;
-  color:var(--md-sys-color-on-primary-container)}
-.hero-v.is-bad{color:var(--md-sys-color-error)}
-.hero-v.is-warn{color:var(--kl-warn)}
-.hero-v.is-ok{color:var(--md-sys-color-on-primary-container)}
-.hero-doctor{margin-top:12px;padding-top:12px;position:relative;
-  border-top:1px solid color-mix(in srgb, var(--md-sys-color-on-primary-container) 20%, transparent)}
-.hero-doctor .acts{margin-top:12px}
-.hero-doctor md-button{--md-button-color:var(--md-sys-color-on-primary-container)}
+.st-note{margin:14px 0 0;font-size:13px;line-height:19px;color:var(--md-sys-color-error)}
+.st-path{margin:12px 0 0;font-family:var(--kl-mono);font-size:12px;line-height:18px;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+  color:color-mix(in srgb, var(--md-sys-color-on-primary-container) 66%, transparent)}
+md-card.status .tile.inv{background:var(--md-sys-color-on-primary-container);color:var(--md-sys-color-primary-container)}
+
+/* 断点：窄屏时「运行中 + 计数」挤在一行，计数收窄不换行 */
+@media (max-width:380px){.st-title{font-size:19px;line-height:25px}.st-chip{padding:3px 10px;font-size:12.5px}}
 /* 卡内的行在英雄卡里再亮一档，免得和 primary-container 糊成一片 */
 .hero{--kl-row-bg:color-mix(in srgb, var(--md-sys-color-surface) 92%, transparent)}
 

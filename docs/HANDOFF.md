@@ -1719,6 +1719,20 @@ omk-restart teesim-overrides teesim-save-overrides teesim-profile-new teesim-pro
   `dev-keybox-new.png`）：后端卡是 OMK 真实版本/路径/能力位，名单 5 条真图标，keybox 显示
   5573 字节与真 sha256 `41666778…`。
 
+**2026-12-03 12:0x：按 Opticon 的疏密再收一遍（主人：「感觉还是没有opticon那样简洁美观」）**
+- 主页只留「一张状态卡 + 一组入口」：`md-card.status` = 一行状态（图标 + `运行中/互斥停写/未启用`
+  + 右侧 `N 条`）+ 一行「后端名 · 版本」+ 一行等宽路径；不再有眉题、版本 chip、能力串。
+  下面一组三行（目标名单 / 密钥箱 / 后端配置），同一张分组列表、2px 缝、首末 28px 圆角、
+  右侧 `›`。点「后端配置」才进可编辑项（`#/config`），主页因此和 Opticon 一样一屏就完。
+- 表面色收中性：`theme.js` 的 `SURF_TINT` 从 1.8–3.0 压到 0.6–1.6、彩度上限 `0.012`
+  （原来 0.055 让每一层卡都泛出同一种米黄，整页像同一张纸）。
+- `.sec-h` 上间距 22px；`.sub-lead` 给二级页一句说明；`verify.mjs` 的后端卡断言跟着改成
+  `.st-title/.st-sub/.st-chip/.st-path`，29 项全过；`ui-shape`、`kv-shape`、`doc-consistency`、
+  `mutate-scope`、`check-artifact`、`accent-theme` 全部仍绿。
+- 布局与浅深两套截图：`shots/backend.png`、`shots/sub-config.png`（另有 `--dark` 变体）。
+  新产物 772 KB 已 push 到设备 `/data/adb/modules/keylens/webroot/index.html`（sha256
+  `b6429186…`）；**真机截图待下次解锁后补**（12:03 时设备又回到锁屏）。
+
 **改这几处时最容易踩的**：
 1. `module/webui.sh` 的 `KL_COMMANDS`、`cmd_help` 的文案、dispatch 的 case 臂、Rust `COMMANDS` 与
    `USAGE` 五处必须同序同集合（`tests/contract-pair.sh` 与 `module-bin.sh` 盯着）；

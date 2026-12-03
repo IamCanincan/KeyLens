@@ -1,4 +1,4 @@
-﻿/* 构建验收：证明产物真的能跑，而不是"文件存在"。
+/* 构建验收：证明产物真的能跑，而不是"文件存在"。
  *
  * 判据一律对着**渲染出来的 DOM**，不 grep 源码字符串 —— 上一版骨架就是那样蒙过去的。
  *
@@ -198,21 +198,20 @@ async function main() {
       !!barTitles && barTitles.vis === 'hidden' && barTitles.op === '0',
       barTitles ? barTitles.vis + '/' + barTitles.op : '没读到');
     const hero = await ev(`(function(){
-      var c=document.querySelector('#view md-card');
-      var t=(c?c.textContent:'').replace(/\\s+/g,' ');
-      return { ok:!!c, cls:c?c.className:'', text:t.slice(0,220),
-        eyebrow:(document.querySelector('#view .hero-eyebrow')||{}).textContent||'',
-        name:(document.querySelector('#view .hero-name')||{}).textContent||'',
-        ver:(document.querySelector('#view .hero-ver')||{}).textContent||'',
-        state:(document.querySelector('#view .hero-state')||{}).textContent||'',
-        caps:(document.querySelector('#view .hero-rows')||{}).textContent||'',
-        tile:!!document.querySelector('#view .hero .tile') }; })()`);
-    chk('后端卡是一张卡（不是裸文本）', hero.ok && hero.cls.indexOf('hero') >= 0, hero.cls);
-    chk('后端卡有眉题与图标块', hero.eyebrow.trim() === '当前后端' && hero.tile, hero.eyebrow + ' / tile=' + hero.tile);
+      var c=document.querySelector('#view md-card.status');
+      return { ok:!!c, cls:c?c.className:'',
+        title:(document.querySelector('#view .st-title')||{}).textContent||'',
+        sub:(document.querySelector('#view .st-sub')||{}).textContent||'',
+        chip:(document.querySelector('#view .st-chip')||{}).textContent||'',
+        path:(document.querySelector('#view .st-path')||{}).textContent||'',
+        tile:!!document.querySelector('#view md-card.status .tile') }; })()`);
+    chk('后端卡是一张卡（不是裸文本）', hero.ok && hero.cls.indexOf('status') >= 0, hero.cls);
+    chk('后端卡有状态图标块', hero.tile, 'tile=' + hero.tile);
     chk('后端卡报出名字与版本（demo 的 OMK）',
-      hero.name === 'OhMyKeymint' && /^v?1\.2\.5/.test(hero.ver), hero.name + ' / ' + hero.ver);
-    chk('后端卡有状态字', /运行中|互斥停写|未启用/.test(hero.state), hero.state);
-    chk('后端卡报出这一版能做什么', hero.caps.indexOf('这一版能做') >= 0, hero.caps.slice(0, 60));
+      hero.sub.indexOf('OhMyKeymint') >= 0 && /v1\.2\.5/.test(hero.sub), hero.sub);
+    chk('后端卡有状态字', /运行中|互斥停写|未启用/.test(hero.title), hero.title);
+    chk('后端卡报出名单条数与目标文件', /\d+ 条/.test(hero.chip) && /injector\.toml/.test(hero.path),
+      hero.chip + ' / ' + hero.path);
 
     const entries = await ev(`(function(){ return [...document.querySelectorAll('#view md-list-item')]
       .map(function(n){ return (n.getAttribute('headline')||''); }).filter(function(s){ return s; }); })()`);

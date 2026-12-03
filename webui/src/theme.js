@@ -29,13 +29,12 @@ const SURF_ROLES = ['surface-container-lowest', 'surface-container-low',
 
 /* 每个表面角色染多少彩度：容器类最多，outline-variant（描边）几乎不染。 */
 const SURF_TINT = {
-  'surface': 1.8,
-  'surface-container-lowest': 2.2,
-  'surface-container-low': 2.4,
-  'surface-container': 2.6,
-  'surface-container-high': 2.8,
-  'surface-container-highest': 3.0,
-  'outline-variant': 1.2,
+  'surface-container-lowest': 0.8,
+  'surface-container-low': 1.0,
+  'surface-container': 1.2,
+  'surface-container-high': 1.4,
+  'surface-container-highest': 1.6,
+  'outline-variant': 0.6,
 };
 
 /* 取不到系统种子时的兜底：不是"我喜欢的紫"（MD3E 的默认就是那支紫），
@@ -196,11 +195,13 @@ export function applyAccent(env){
     st.setProperty('--md-sys-color-' + r,
       'oklch(' + (d[r].L * 100).toFixed(1) + '% ' + Math.min(0.37, d[r].C * ratio).toFixed(4) + ' ' + hue.toFixed(1) + ')');
   });
-  /* 表面层：明度照抄、色相跟着种子、彩度只加一点点（见 SURF_TINT 的注释）。 */
+  /* 表面层：明度照抄、色相跟着种子、彩度只加一丝（见 SURF_TINT 的注释）。
+     上限 0.012：安卓的动态中性色本来就是这个量级（浅色 surface ≈ 0.008），
+     再高会让每一层卡都泛出同一种米黄，整页看着像同一张纸。 */
   SURF_ROLES.forEach(function (r){
     if (!d[r]) return;
-    const tint = SURF_TINT[r] || 2;
-    const c = Math.min(0.055, d[r].C * tint + 0.004);
+    const tint = SURF_TINT[r] || 1.2;
+    const c = Math.min(0.012, d[r].C * tint);
     st.setProperty('--md-sys-color-' + r,
       'oklch(' + (d[r].L * 100).toFixed(1) + '% ' + c.toFixed(4) + ' ' + hue.toFixed(1) + ')');
   });

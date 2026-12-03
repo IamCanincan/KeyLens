@@ -45,6 +45,7 @@ export function item(o) {
   if (o.icon) it.setAttribute('icon', o.icon);
   it.setAttribute('headline', o.headline);
   if (o.supporting != null) it.setAttribute('supporting-text', String(o.supporting));
+  if (o.arrow) { it.setAttribute('data-arrow', ''); it.setAttribute('trailing-text', '\u203a'); }
   if (o.trailing != null) it.setAttribute('trailing-text', String(o.trailing));
   if (o.tone) it.setAttribute('data-tone', o.tone);
   if (o.mono) it.setAttribute('data-mono', '');
@@ -74,6 +75,7 @@ function rowSkin() {
       + ':host([data-tone="ok"]) .trailing{color:var(--kl-ok)!important}'
       + ':host([data-tone="warn"]) .trailing{color:var(--kl-warn)!important}'
       + ':host([data-tone="bad"]) .trailing{color:var(--kl-bad)!important}'
+      + ':host([data-arrow]) .trailing{font:400 22px/22px system-ui,sans-serif!important;color:var(--md-sys-color-on-surface-variant)!important}'
       /* 行底色取 --kl-row-bg：默认与卡片同档，卡内（.panel）再亮一档 ——
          外层只改自定义属性，shadow 里的规则不用重写。 */
       + '.item{background:var(--kl-row-bg,var(--md-sys-color-surface-container-high))!important;border-radius:inherit!important}'
@@ -1690,7 +1692,7 @@ export function restoreEditFocus(root) {
    主页 = 当前后端摘要 + 两个入口 + 这一家的可编辑项，一屏能回答
    "现在装的哪家、名单几条、keybox 有没有、这家能改什么"。 */
 
-export const SUB_TITLES = { targets: '目标名单', keybox: 'keybox' };
+export const SUB_TITLES = { targets: '目标名单', keybox: 'keybox', config: '后端配置' };
 
 const BACKEND_META = {
   tricky: { name: 'Tricky Store', icon: 'label', what: 'target.txt + keybox.xml' },
@@ -1703,57 +1705,68 @@ function activeRow() {
   return rows.filter(function (r) { return r.state === 'active'; })[0] || null;
 }
 
+/* 状态卡：照 Opticon 的 HeroCard 收成三行 —— 一行状态 + 一行是谁 + 一行路径。
+   老版把眉题、大标题、版本 chip、能力串、目标文件全堆上来，一屏半都是这一张卡；
+   能力串与版本在下面「这一家的配置」里本来就看得见，这里只回答"现在在跑吗、跑的谁"。 */
 function backendCard() {
-  const c = card('hero');
+  const c = card('status');
   const bi = S.backendInfo;
   const id = bi.backend || '';
   const meta = BACKEND_META[id];
-  const rows = (S.backends && S.backends.rows) || [];
   const row = activeRow();
   const ver = (row && row.version && row.version !== '-') ? row.version : (bi.version || '');
-  const caps = capsLabel((row && row.caps) || bi.caps || '');
+  const n = bi_entries();
+  const kb = bi.keybox_bytes;
+  const bad = !!id && !!S.conflict;
 
-  c.appendChild(h('p', 'hero-eyebrow', '当前后端'));
-  const top = h('div', 'hero-top');
-  top.appendChild(tile(meta ? meta.icon : 'help', meta ? 'inv' : ''));
-  const head = h('div', 'hero-head');
-  head.appendChild(h('h2', 'hero-name', meta ? meta.name : '没有可用的后端'));
-  head.appendChild(h('p', 'hero-sub', meta ? meta.what : '三家都没装/都被禁用'));
+  const top = h('div', 'st-top');
+  top.appendChild(tile(id ? (bad ? 'warning' : 'check_circle') : 'help', id ? 'inv' : ''));
+  const head = h('div', 'st-head');
+  head.appendChild(h('h2', 'st-title', id ? (bad ? '互斥停写' : '运行中') : '未启用'));
+  const sub = [];
+  if (meta) sub.push(meta.name);
+  if (ver) sub.push('v' + ver);
+  head.appendChild(h('p', 'st-sub', sub.length ? sub.join(' · ') : '三家都没装/都被禁用'));
   top.appendChild(head);
-  const chipTone = id ? (S.conflict ? 'bad' : 'ok') : 'none';
-  top.appendChild(h('span', 'hero-state ' + (chipTone === 'bad' ? 'bad' : ''), id ? (S.conflict ? '互斥停写' : '运行中') : '未启用'));
+  if (n) top.appendChild(h('span', 'st-chip', n + ' 条'));
   c.appendChild(top);
-  if (ver) c.appendChild(h('span', 'hero-ver', 'v' + ver));
 
-  if (S.conflict) {
-    c.appendChild(h('p', 'hero-note bad', '检测到多家后端同时启用 —— 模块的写入已经停掉，先只留一家再回本页重新读取。'));
-  }
-
-  const rowsBox = h('div', 'hero-rows');
-  if (bi.target_file) rowsBox.appendChild(h('p', 'kv', '目标文件：' + bi.target_file));
-  if (caps) rowsBox.appendChild(h('p', 'kv', '这一版能做：' + caps));
-  if (rowsBox.children.length) c.appendChild(rowsBox);
+  if (bad) c.appendChild(h('p', 'st-note', '检测到多家后端同时启用 —— 模块的写入已经停掉，先只留一家再回本页重新读取。'));
+  if (bi.target_file) c.appendChild(h('p', 'st-path', bi.target_file));
+  else if (!id) c.appendChild(h('p', 'st-path', '装好并启用 Tricky Store / TEE Simulator / OhMyKeymint 其中一家，再回到本页重新读取。'));
   return c;
 }
 
+/* 两个入口是同一组的两行（Opticon 的分组行）：同一张卡、2px 缝、首末大圆角。
+   分开成两张卡时中间那道 20px 空档会让"同一件事的两个入口"看着像两块不同的东西。 */
 function entriesCard() {
-  const c = card('flush');
   const l = h('md-list');
+  l.classList.add('entry-group');
+  const bi = S.backendInfo;
+  const meta = BACKEND_META[bi.backend || ''];
   const n = bi_entries();
-  const kb = S.backendInfo.keybox_bytes;
-  const it1 = item({ icon: 'group', headline: '目标名单', supporting: n ? ('当前生效 ' + n + ' 条 · 点这里增删') : '点这里增删目标应用',
-    trailing: n, interactive: true });
+  const kb = bi.keybox_bytes;
+  const it1 = item({ icon: 'group', headline: '目标名单', supporting: '当前生效 ' + (n || 0) + ' 条',
+    arrow: true, interactive: true });
   it1.addEventListener('click', function () { openSubFn('targets'); });
   it1.classList.add('entry');
   l.appendChild(it1);
   const it2 = item({ icon: 'https', headline: '密钥箱 keybox',
-    supporting: kb ? ('已设置 · ' + bytesLabel(Number(kb)) + ' · 点这里替换') : '还没有 keybox · 点这里导入',
-    interactive: true });
+    supporting: kb ? bytesLabel(Number(kb)) : '还没有 keybox',
+    arrow: true, interactive: true });
   it2.addEventListener('click', function () { openSubFn('keybox'); });
   it2.classList.add('entry');
   l.appendChild(it2);
-  c.appendChild(l);
-  return c;
+  /* 这一家的可编辑项不摊在主页上：主页只回答"在跑吗、谁是后端、名单与 keybox"，
+     一屏之内像 Opticon 那样只有一张状态卡 + 一组入口，改配置再点进去。 */
+  if (bi.backend) {
+    const it3 = item({ icon: (meta && meta.icon) || 'tune', headline: '后端配置',
+      supporting: meta ? meta.what : '这一家后端的可编辑项', arrow: true, interactive: true });
+    it3.addEventListener('click', function () { openSubFn('config'); });
+    it3.classList.add('entry');
+    l.appendChild(it3);
+  }
+  return l;
 }
 
 function configArea() {
@@ -1768,8 +1781,7 @@ function configArea() {
 export function renderMain() {
   const box = h('div', 'stack');
   box.appendChild(backendCard());
-  box.appendChild(entriesCard());
-  if (S.backendInfo.backend) box.appendChild(configArea());
+  if (S.backendInfo.backend) box.appendChild(entriesCard());
   else box.appendChild(h('p', 'read-err', '没有可用的后端：装好并启用 Tricky Store / TEE Simulator / OhMyKeymint 其中一家，再回到本页重新读取。'));
   return box;
 }
@@ -1778,5 +1790,10 @@ export function renderSub(page) {
   const box = h('div', 'stack');
   if (page === 'targets') box.appendChild(listSection());
   if (page === 'keybox') box.appendChild(keyboxCard());
+  if (page === 'config') {
+    const meta = BACKEND_META[S.backendInfo.backend || ''];
+    box.appendChild(h('p', 'sub-lead', meta ? (meta.name + ' 的可编辑项：改完点每一项自己的保存。') : '先装一家后端再回来。'));
+    box.appendChild(configArea());
+  }
   return box;
 }
