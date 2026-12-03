@@ -1550,7 +1550,7 @@ const KEYBOX_HINT = {
 function keyboxCard() {
   const bi = S.backendInfo;
   const c = card();
-  const s = section('密钥箱 keybox', ICON.keybox);
+  const s = h('div');
   const kbNote = bi.backend === 'teesim' && S.profile && S.profile !== 'default'
     ? '这份属于 default profile；当前选中的是 ' + S.profile + '，它的 keybox 是另一个文件。' : '';
   s.appendChild(list([

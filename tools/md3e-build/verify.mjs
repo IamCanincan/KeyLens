@@ -186,16 +186,15 @@ async function main() {
 
   /* ── 主页面：后端配置 ─────────────────────────────────────────── */
   {
-    const title = await ev(`(function(){ var t=document.querySelector('#view .page-title');
-      return t ? { fs: getComputedStyle(t).fontSize, text: (t.textContent||'').trim() } : null; })()`);
-    chk('页标题在内容里且是 28px 大标题（随页滚走）',
-      !!title && title.fs === '28px' && title.text === '后端配置',
-      title ? title.fs + ' / ' + title.text : '没读到');
     const barTitles = await ev(`(function(){ var b=document.getElementById('bar');
       var t=b&&b.shadowRoot&&b.shadowRoot.querySelector('.titles');
-      return t ? { vis: getComputedStyle(t).visibility, op: getComputedStyle(t).opacity } : null; })()`);
-    chk('页首顶栏标题让位（滚动后才出现）',
-      !!barTitles && barTitles.vis === 'hidden' && barTitles.op === '0',
+      return { text:(b&&b.getAttribute('headline'))||'',
+        vis:t?getComputedStyle(t).visibility:'', op:t?getComputedStyle(t).opacity:'' }; })()`);
+    chk('页面标题只在顶栏（页内不再有一枚 28px 大标题）',
+      barTitles.text === '后端配置' && !(await ev("!!document.querySelector('#view .page-title')")),
+      barTitles.text);
+    chk('顶栏标题页首可见（不再等滚动）',
+      !!barTitles && barTitles.vis !== 'hidden' && barTitles.op !== '0',
       barTitles ? barTitles.vis + '/' + barTitles.op : '没读到');
     const hero = await ev(`(function(){
       var c=document.querySelector('#view md-card.status');
@@ -227,8 +226,8 @@ async function main() {
   await sleep(1200);
   {
     const st = await ev(`(function(){
-      var t=document.querySelector('#view .page-title');
-      return { hash:location.hash, title:(t?t.textContent:'').trim(),
+      var t=document.getElementById('bar');
+      return { hash:location.hash, title:(t?t.getAttribute('headline'):'').trim(),
         rows:document.querySelectorAll('#view .app-row').length,
         hasSearch:!!document.querySelector('#view md-text-field'),
         back:document.getElementById('bar').classList.contains('has-back') }; })()`);
@@ -256,8 +255,8 @@ async function main() {
   /* 返回按钮 → 回主页 */
   await clickSel('#bar md-icon-button');
   await sleep(900);
-  const backHome = await ev(`(function(){ var t=document.querySelector('#view .page-title');
-    return { hash:location.hash, title:(t?t.textContent:'').trim() }; })()`);
+  const backHome = await ev(`(function(){ var t=document.getElementById('bar');
+    return { hash:location.hash, title:(t?t.getAttribute('headline'):'').trim() }; })()`);
   chk('返回箭头回到后端配置', backHome.hash === '#/' && backHome.title === '后端配置',
     backHome.hash + ' / ' + backHome.title);
 
@@ -266,10 +265,10 @@ async function main() {
   await sleep(1200);
   {
     const kb = await ev(`(function(){
-      var t=document.querySelector('#view .page-title');
+      var t=document.getElementById('bar');
       var ta=document.querySelector('#view md-text-field.kb-field, #view textarea');
       var btn=[...document.querySelectorAll('#view md-button')].map(function(b){ return b.textContent.trim(); });
-      return { hash:location.hash, title:(t?t.textContent:'').trim(), ta:!!ta, btn:btn.join('|') }; })()`);
+      return { hash:location.hash, title:(t?t.getAttribute('headline'):'').trim(), ta:!!ta, btn:btn.join('|') }; })()`);
     chk('keybox 页有文本域与保存按钮',
       kb.hash === '#/keybox' && kb.title === 'keybox' && kb.ta && /保存|替换|导入/.test(kb.btn),
       kb.hash + ' / ' + kb.title + ' / ' + kb.btn);

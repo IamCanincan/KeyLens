@@ -86,8 +86,6 @@ body{min-height:100dvh;font-family:var(--md-sys-typescale-font-family);-webkit-f
 }
 /* 页标题：Expressive 的 headline-small 档位；台架按 28px 锁着（标题跟页滚走、
    顶栏只在小标题出现后才露字），字号别单独改。 */
-.page-title{font-size:28px;font-weight:600;line-height:36px;letter-spacing:-.3px;
-  margin:2px 0 18px;padding-inline-start:4px;overflow-wrap:anywhere}
 
 /* 悬浮药丸底栏：不贴边、不铺满，靠实色+描边浮在内容上。
    长页向下滑时整体下沉缩小消失，向上滑/回顶再回来（状态由 app.js 切）。 */
@@ -215,7 +213,7 @@ md-card.card.panel md-list md-list-item:last-child{border-bottom-left-radius:var
 .app-list{display:flex;flex-direction:column;gap:2px}
 /* 行尾复选框（照 Tricky-Addon）：勾选态就是"这条在名单里"，整行可点。
    已选的行铺一层 tonal 色，配合"已选排最前"，一屏之内先看见自己选过的那些。 */
-.app-row{box-sizing:border-box;display:flex;align-items:center;gap:12px;min-height:72px;padding:0 16px;
+.app-row{box-sizing:border-box;display:flex;align-items:center;gap:12px;min-height:64px;padding:0 16px;
   border-radius:var(--kl-r-xs);background:var(--md-sys-color-surface-container-high);color:var(--md-sys-color-on-surface);
   cursor:pointer;-webkit-tap-highlight-color:transparent;transition:background-color 120ms ease,border-radius var(--kl-dur-fast) ease}
 .app-row.is-in{background:var(--md-sys-color-secondary-container)}
@@ -469,3 +467,26 @@ md-list + .form{margin-top:20px}
 .md-lite .md-q{border-left:3px solid var(--line);padding-left:10px;color:var(--md-sys-color-on-surface-variant)}
 .md-lite code{font-family:var(--kl-mono);background:var(--md-sys-color-surface-container-high);padding:1px 4px;border-radius:4px;font-size:13px}
 .md-lite a{color:var(--md-sys-color-primary);text-decoration:none}
+
+/* ── 二级页统一（2026-12-03 12:3x，主人「不够简洁美观统一」）────────────────
+   三张二级页原来各走一套容器：名单页搜索框裸在页面上、说明文字 15px 铺开、
+   行是 16px 圆角块；keybox 页卡里还套一个和顶栏同名的分组标题。
+   统一成：说明 12.5px 压暗、搜索框进卡内圆角、名单行跟主页入口同一套
+   首末大圆角 / 中间小圆角 / 2px 缝。 */
+#view .list-head{margin-bottom:0}
+#view .filter-grid{flex-wrap:nowrap;overflow-x:auto;padding:2px 2px 4px;scrollbar-width:none}
+#view .filter-grid::-webkit-scrollbar{display:none}
+#view .filter-grid md-chip{--md-comp-chip-label-text-size:12.5px;flex:0 0 auto}
+#view .filter-grid[data-scrolls]{-webkit-mask-image:linear-gradient(90deg,#000 88%,transparent 100%);
+  mask-image:linear-gradient(90deg,#000 88%,transparent 100%)}
+#view .filter-grid::-webkit-scrollbar{display:none}
+#view .list-head md-text-field{display:block;margin-top:8px;border-radius:var(--kl-r-m);overflow:hidden;
+  background:var(--md-sys-color-surface-container-high)}
+#view .hint{font-size:12.5px;line-height:1.55;margin:6px 0 0}
+#view .list-head .hint{margin:2px 0 0}
+#view .app-list{margin-top:10px}
+#view .app-list .app-row{margin-bottom:2px;border-radius:var(--kl-r-xs)}
+#view .app-list .app-row:first-child{border-radius:var(--kl-r-xl) var(--kl-r-xl) var(--kl-r-xs) var(--kl-r-xs)}
+#view .app-list .app-row:last-child{margin-bottom:0;border-radius:var(--kl-r-xs) var(--kl-r-xs) var(--kl-r-xl) var(--kl-r-xl)}
+#view .app-list .app-row:only-child{border-radius:var(--kl-r-xl)}
+

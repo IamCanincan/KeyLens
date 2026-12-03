@@ -426,8 +426,11 @@ chk('bridge 里没有已删命令的加载器',
   !/loadLog|loadProps|loadDoctor|loadBackups|checkUpdate/.test(bridge), '');
 chk('后端卡吃 backends 命令的输出（版本/能力位）',
   /ensure\('backends'\)/.test(bridge) && /S\.backends/.test(screens), '');
-chk('顶栏标题仍然只在滚动后出现（injectSheet 没丢）',
-  app.includes('injectSheet') && app.includes(':host(.scrolled) .titles'), '');
+/* 2026-12-03：标题收进顶栏、页内不再有第二枚大标题，这条改成守
+   「顶栏注入还在、且不再靠滚动才露标题」——两个方向都要卡住。 */
+chk('顶栏标题页首常显（注入还在、不再等滚动）',
+  app.includes('injectSheet') && !app.includes(':host(.scrolled) .titles')
+  && !app.includes("'page-title'"), '');
 chk('二级页返回是 leading 槽 + popstate',
   app.includes("'has-back'") && app.includes("addEventListener('popstate'"), '');
 

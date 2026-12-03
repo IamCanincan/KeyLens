@@ -87,14 +87,12 @@ function injectSheet(el, css) {
 function whenDefined(tag, fn) {
   if (customElements.get(tag)) fn(); else customElements.whenDefined(tag).then(fn);
 }
-/* 顶栏标题只在滚动后露面：页内已经有一枚大标题，页首再来一行就是重复。
+/* 顶栏标题就是页面标题（2026-12-03 12:2x：页内不再重复一枚 28px 大标题）。
    组件 shadow 的 .bar 自己还吃一次 env(safe-area-inset-top)；让位只由外层 #barwrap 负责。 */
 whenDefined('md-top-app-bar', function () {
   injectSheet(bar, [
     '.bar{padding-top:0!important}',
     ':host(:not(.has-back)) .titles{left:16px!important}',
-    '.titles{opacity:0!important;visibility:hidden!important;transition:opacity .18s ease}',
-    ':host(.scrolled) .titles{opacity:1!important;visibility:visible!important}',
     '.headline{font-size:22px!important;line-height:28px!important;font-weight:500!important;letter-spacing:-.1px!important}',
   ].join(''));
 });
@@ -200,7 +198,6 @@ function draw() {
   const page = (!changed && prev && prev.classList && prev.classList.contains('page')) ? prev : h('div', 'page');
   if (page === prev) page.textContent = '';
   else { view.textContent = ''; view.appendChild(page); }
-  page.appendChild(h('h1', 'page-title', S.page === 'main' ? '后端配置' : SUB_TITLES[S.page]));
   const body = S.pagePending
     ? function () { return renderPending('正在读取…', S.page === 'targets' ? 'rows' : 'home'); }
     : function () { return S.page === 'main' ? renderMain() : renderSub(S.page); };
