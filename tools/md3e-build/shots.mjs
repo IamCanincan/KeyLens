@@ -24,6 +24,8 @@ const MODE = DARK ? 'dark' : (LIGHT ? 'light' : '');
 const subArg = (process.argv.find(a => a.startsWith('--sub')) || '').split('=')[1]
   || (process.argv.indexOf('--sub') >= 0 ? process.argv[process.argv.indexOf('--sub') + 1] : '');
 const SUBS = (subArg || '').split(',').map(s => s.trim()).filter(Boolean);
+const wArg = process.argv.indexOf('--w');
+const W = wArg >= 0 ? Number(process.argv[wArg + 1]) || 417 : 417;
 
 if (!fs.existsSync(FILE)) { console.error('✗ 先跑 build.mjs'); process.exit(1); }
 fs.mkdirSync(OUT, { recursive: true });
@@ -52,13 +54,13 @@ if (DARK) await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers
 const ev = async e => (await send('Runtime.evaluate', { expression: e, returnByValue: true, awaitPromise: true })).result.value;
 const shot = async (name) => {
   const h = Math.min(4200, await ev('document.documentElement.scrollHeight'));
-  await send('Emulation.setDeviceMetricsOverride', { width: 417, height: h, deviceScaleFactor: 2, mobile: true });
+  await send('Emulation.setDeviceMetricsOverride', { width: W, height: h, deviceScaleFactor: 2, mobile: true });
   await sleep(250);
   const s = await send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: true });
   const f = path.join(OUT, name + '.png');
   fs.writeFileSync(f, Buffer.from(s.data, 'base64'));
   console.log('→ ' + f);
-  await send('Emulation.setDeviceMetricsOverride', { width: 417, height: 975, deviceScaleFactor: 2, mobile: true });
+  await send('Emulation.setDeviceMetricsOverride', { width: W, height: 975, deviceScaleFactor: 2, mobile: true });
 };
 const clickAt = async (x, y) => {
   await send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', clickCount: 1 });
@@ -78,13 +80,15 @@ const back = async () => {
   if (p) { await clickAt(p.x, p.y); await sleep(600); }
 };
 
-await send('Emulation.setDeviceMetricsOverride', { width: 417, height: 975, deviceScaleFactor: 2, mobile: true });
+await send('Emulation.setDeviceMetricsOverride', { width: W, height: 975, deviceScaleFactor: 2, mobile: true });
 await send('Page.navigate', { url: URL0 });
 await sleep(3200);
 const evalArg = process.argv.indexOf('--eval');
 if (evalArg >= 0) {
   const atArg = process.argv.indexOf('--at');
   if (atArg >= 0) { await navTo(Number(process.argv[atArg + 1])); await sleep(1200); }
+  const subAt = process.argv.indexOf('--subat');
+  if (subAt >= 0) { await navTo(1); await sleep(500); await subTo(process.argv[subAt + 1]); await sleep(900); }
   console.log(JSON.stringify(await ev(process.argv[evalArg + 1]), null, 1));
   ws.close(); chrome.kill(); process.exit(0);
 }

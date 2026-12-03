@@ -797,6 +797,23 @@ export function renderFunc() {
     l.appendChild(it);
   });
   box.appendChild(l);
+  /* 「这一版能做什么」：直接读命令层 `backends` 报的能力位，不写死一张能力表 ——
+     换后端、升级后端，这一行自己跟着变。只画**当前生效那一家**：能力位是"这家
+     能做什么"，不是"三家合起来能做什么"；没读到 / 互斥时不画，不把未知当没有。 */
+  const bkRows = (S.backends && S.backends.rows) || [];
+  const live = bkRows.filter(function (r) { return r.state === 'active'; });
+  if (!(S.backends && S.backends.err) && live.length === 1) {
+    const r = live[0];
+    const nm = BACKENDS.filter(function (b) { return b[0] === r.id; })[0];
+    const c = card('panel');
+    const s = section('这一版能做什么');
+    s.appendChild(h('p', 'cap-line', (nm ? nm[1] : r.id)
+      + (r.version && r.version !== '-' ? ' ' + r.version : '')
+      + ' 报上来的能力：' + (capsLabel(r.caps) || '—') + '。'));
+    s.appendChild(h('p', 'cap-line', '这几项是命令层报的，换一家后端这一行就跟着变。'));
+    c.appendChild(s);
+    box.appendChild(c);
+  }
   return box;
 }
 
@@ -1130,11 +1147,8 @@ function backendMatrix() {
     s.appendChild(h('p', 'hint', '版本与能力这次没读到（backends 命令失败），右列只是状态。'
       + '回到本页点一下重新读取可以再试。'));
   } else if (rows.length) {
-    const curRow = by[st.backend];
-    const curCaps = curRow ? capsLabel(curRow.caps) : '';
-    s.appendChild(h('p', 'hint', '右列是模块状态；标着 ● 的那一行就是「当前生效的就是这一家」。'
-      + (curCaps ? '这一版能做的事：' + curCaps + '。' : '')
-      + '三家抢同一个 keymint HAL，同一时间只能有一家生效 —— 换一家先禁用现在这家，再启用目标那家，然后回到本页重新读取。'));
+    s.appendChild(h('p', 'hint', '标着 ● 的那一行就是「当前生效的就是这一家」。三家抢同一个 keymint HAL，'
+      + '同一时间只能有一家生效 —— 换一家先禁用现在这家，再启用目标那家，然后回到本页重新读取。'));
   } else {
     s.appendChild(h('p', 'hint', '只想换一家：先在 Manager 里把现在这家禁用（或卸载），再启用目标那家，然后回到本页重新读取。'));
   }

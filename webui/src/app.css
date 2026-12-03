@@ -91,7 +91,7 @@ body{min-height:100dvh;font-family:var(--md-sys-typescale-font-family);-webkit-f
 
 /* 悬浮药丸底栏：不贴边、不铺满，靠实色+描边浮在内容上。
    长页向下滑时整体下沉缩小消失，向上滑/回顶再回来（状态由 app.js 切）。 */
-.bottom-nav{position:fixed;inset-inline:0;bottom:calc(var(--inset-bottom) + 22px);z-index:30;
+.bottom-nav{position:fixed;inset-inline:0;bottom:calc(var(--inset-bottom) + 24px);z-index:30;
   box-sizing:border-box;width:fit-content;max-width:calc(100% - 32px);height:64px;margin-inline:auto;padding:6px;
   display:flex;align-items:center;justify-content:center;gap:4px;
   border-radius:999px;
@@ -248,13 +248,16 @@ md-list-item[data-tone="warn"]{outline:1px solid color-mix(in srgb, var(--kl-war
 
 /* ── 主页英雄卡（Opticon HeroCard）────────────────────────────────────
    整卡 primary-container，反色图标块，右上一枚 132px、10% 的同语义水印。 */
+/* 360px 这类窄屏：名字 24px 会把 `OhMyKeymint` 从词中间折断（芯片还占着右边），*/
+/* 掉到 20px 就能整词放下，字形不挤。 */
+@media (max-width:380px){md-card.hero .hero-name{font-size:20px;line-height:26px;letter-spacing:-.2px}}
 md-card.hero{--md-card-container-color:var(--md-sys-color-primary-container);
   --md-card-padding:18px;border-radius:var(--kl-r-xl);color:var(--md-sys-color-on-primary-container);
   position:relative;overflow:hidden}
 .hero-watermark{position:absolute;right:-14px;top:-20px;font-family:var(--md-icon-font-family);
   font-size:132px;line-height:1;color:var(--md-sys-color-on-primary-container);opacity:.10;
   pointer-events:none;font-variation-settings:'FILL' 0,'wght' 300}
-.hero .hero-top{display:flex;align-items:center;gap:14px;flex-wrap:wrap;position:relative}
+.hero .hero-top{display:flex;align-items:center;gap:14px;flex-wrap:nowrap;position:relative}
 .kl-logo{box-sizing:border-box;width:52px;height:52px;border-radius:var(--kl-r-m);flex:none;display:block;
   object-fit:cover;background:#FCE4EC;
   border:1px solid color-mix(in srgb, #031019 14%, transparent)}
@@ -267,7 +270,7 @@ md-card.hero{--md-card-container-color:var(--md-sys-color-primary-container);
   align-self:flex-start;margin-top:3px;
   background:color-mix(in srgb, var(--md-sys-color-on-primary-container) 14%, transparent);
   color:var(--md-sys-color-on-primary-container);font-variant-numeric:tabular-nums}
-.hero-state{margin-inline-start:auto;flex:none}
+.hero-state{margin-inline-start:auto;flex:none;align-self:flex-start;margin-top:4px}
 .hero .chip-ok,.hero .chip-warn,.hero .chip-bad,.hero .chip-none{
   background:color-mix(in srgb, var(--md-sys-color-on-primary-container) 16%, transparent);
   color:var(--md-sys-color-on-primary-container)}
@@ -323,6 +326,11 @@ md-card.hero{--md-card-container-color:var(--md-sys-color-primary-container);
 .view-note{margin-top:10px}
 .stale-row{margin-top:10px}
 .empty{font-size:13px;color:var(--md-sys-color-on-surface-variant);margin:6px 0 0}
+/* 功能页底部的「这一版能做什么」：一张 panel 卡里两段说明，数据来自 backends 的
+   caps。第一段是事实（哪一家、哪一版、哪几项），第二段小一号压暗当注脚。 */
+.cap-line{font-size:14px;line-height:21px;margin:0;color:var(--md-sys-color-on-surface-variant)}
+.cap-line + .cap-line{margin-top:8px;font-size:13px;line-height:1.6;
+  color:color-mix(in srgb, var(--md-sys-color-on-surface-variant) 82%, transparent)}
 .read-err{font-size:13px;line-height:1.55;margin:10px 4px 0;color:var(--md-sys-color-on-error-container);
   background:var(--md-sys-color-error-container);padding:10px 14px;border-radius:var(--kl-r-m)}
 .warn-text{margin:12px 4px 0;font-size:14px;line-height:1.5;color:var(--md-sys-color-error)}
@@ -397,8 +405,7 @@ md-list + .form{margin-top:20px}
 .sk-stat{flex:1;display:flex;flex-direction:column;gap:8px;min-width:0}
 .sk-stat .sk-line{height:10px}
 .sk-rows{display:flex;flex-direction:column;gap:2px}
-.sk-row{height:72px;display:flex;align-items:center;gap:16px;padding:0 16px;border-radius:var(--kl-r-xs);
-  background:var(--md-sys-color-surface-container-high)}
+.sk-row{height:72px;display:flex;align-items:center;gap:16px;padding:0 16px;border-radius:var(--kl-r-xs);background:var(--md-sys-color-surface-container)}
 .sk-rows > .sk-row:first-child{border-top-left-radius:var(--kl-r-xl);border-top-right-radius:var(--kl-r-xl)}
 .sk-rows > .sk-row:last-child{border-bottom-left-radius:var(--kl-r-xl);border-bottom-right-radius:var(--kl-r-xl)}
 .sk-ic{width:40px;height:40px;border-radius:var(--kl-r-s);flex:none;background:var(--md-sys-color-surface-container-highest)}
@@ -420,7 +427,7 @@ md-list + .form{margin-top:20px}
    不做纵向位移与缩放：名单页高近万像素，整页 translateY/scale 会让视口顶部的
    标题跟着上下位移几十像素，看起来就是"页面突然拉高"。 */
 #view > .page.page-in{animation:page-in 320ms var(--kl-spring)}
-@keyframes page-in{from{opacity:0;transform:translate3d(var(--page-dx,18px),0,0)}to{opacity:1;transform:none}}
+@keyframes page-in{from{opacity:0;transform:translate3d(var(--page-dx,16px),0,0)}to{opacity:1;transform:none}}
 @media (prefers-reduced-motion: reduce){#view > .page.page-in{animation:none}}
 /* 大块内容切换的过渡：骨架页/旧页整页克隆成固定遮罩，新内容先在底下就位，
    遮罩 200ms 淡出 —— 不再"啪"一下从骨架换成整页。 */

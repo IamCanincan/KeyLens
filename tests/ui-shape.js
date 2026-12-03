@@ -667,10 +667,13 @@ chk('打开 WebUI 有品牌启动页并淡出',
 /* 分组列表（参考系统设置）：一个 md-list = 一组，只有首行上角与末行下角是大圆角，
    行距 2px；行里的底色/圆角是**行内样式**，shadow 里的规则必须带 !important
    （探针实测：不带时 computed 仍是组件写的 surface/4px —— 属性看着改了、画面没变）。 */
+/* 2026-12-03 P4.5：圆角改由设计令牌给（--kl-r-xl=28 / --kl-r-xs=8，见 app.css 头部），
+   这条闸跟着认令牌、不再钉死 22/6 两个字面量 —— 判据仍是"组首上角大、组内小、行距 2"，
+   只是大圆角的具体像素归设计层管。 */
 chk('分组圆角：首行上角、末行下角大圆角',
-  /md-list-item:first-child\{border-top-left-radius:22px/.test(css)
-  && /md-list-item:last-child\{border-bottom-left-radius:22px/.test(css)
-  && /#view md-list md-list-item\{border-radius:6px;margin-bottom:2px\}/.test(css));
+  /md-list-item:first-child\{border-top-left-radius:var\(--kl-r-xl\)/.test(css)
+  && /md-list-item:last-child\{border-bottom-left-radius:var\(--kl-r-xl\)/.test(css)
+  && /#view md-list md-list-item\{border-radius:var\(--kl-r-xs\);margin-bottom:2px\}/.test(css));
 /* 名单行体量太大，不用 md-list-item：4 倍 CPU 限速下 129 行 div 43ms、
    md-list-item 881ms。轻量行一次画全，页高第一帧就是最终值。 */
 chk('目标名单用轻量行一次画全（不建 md-list-item、不分批）',
@@ -680,8 +683,8 @@ chk('目标名单用轻量行一次画全（不建 md-list-item、不分批）',
   /* 这里只认「一次画全 rowOf(t…)」这个形状，不钉死实参：给 rowOf 加一个参数
      （mixed）就让整条闸红过一次 —— 判据要钉行为，不要钉调用点的字面量。 */
   && /page\.forEach\(function \(t\) \{ l\.appendChild\(rowOf\(t[,)]/.test(screens)
-  && /\.app-row\{[^}]*min-height:72px[^}]*background:var\(--md-sys-color-surface-container\)/.test(css)
-  && /\.app-list > \.app-row:first-child\{border-top-left-radius:22px/.test(css)
+  && /\.app-row\{[^}]*min-height:72px[^}]*background:var\(--md-sys-color-surface-container(?:-high)?\)/.test(css)
+  && /\.app-list > \.app-row:first-child\{border-top-left-radius:var\(--kl-r-xl\)/.test(css)
   && /\.app-row-sub\{[^}]*font-family:var\(--kl-mono\)/.test(css)
   && /app-row-check/.test(screens) && /app-row-mode/.test(screens)
   && !/listToken/.test(screens) && !/CHUNK/.test(screens));
@@ -694,7 +697,9 @@ chk('名单搜索只重画行，不整页重建（保焦点/保查询）',
   && /function paintRows\(\)/.test(screens)
   && !/S\.search = String\(tf\.value \|\| ''\); redraw\(\);/.test(screens));
 chk('行面的底色与圆角用 !important 压过组件行内样式',
-  /\.item\{background:var\(--md-sys-color-surface-container\)!important;border-radius:inherit!important\}/.test(screens));
+  /* 底色改走 --kl-row-bg：默认 surface-container-high，卡内（.panel）再亮一档。
+     仍然是 !important + inherit —— 组件把这两条写在行内样式里，不带 !important 压不过。 */
+  /\.item\{background:var\(--kl-row-bg,var\(--md-sys-color-surface-container-high\)\)!important;border-radius:inherit!important\}/.test(screens));
 chk('行内文字、图标、行尾都在行中轴（钉到 50%）',
   /\.leading-slot\{top:50%!important;transform:translateY\(-50%\)!important\}/.test(screens)
   && /\.content\{top:50%!important;transform:translateY\(-50%\)!important\}/.test(screens)
@@ -827,7 +832,10 @@ chk('正常态用动态主色，注意用琥珀、问题用 error（不再另起
   && /--kl-warn: #b7791f/.test(css) && /--kl-bad: var\(--md-sys-color-error\)/.test(css)
   && /\.chip-ok\{background:var\(--md-sys-color-primary-container\)/.test(css)
   && /\.dot-ok\{background:var\(--kl-ok\)\}/.test(css));
-chk('分组标签有同源光圈点', /\.sec-h::before\{/.test(css) && /radial-gradient/.test(css));
+/* 2026-12-03 P4.5：分组标签改成 Opticon 的写法 —— 主色 + 600，不再挂那颗同源光圈点
+   （参考图里 GroupTitle 就是一行主色小标题，点与标题的层级关系反而更清楚）。 */
+chk('分组标签用主色加粗分层',
+  /\.sec-h b\{[^}]*font-weight:600[^}]*color:var\(--md-sys-color-primary\)/.test(css));
 chk('包名/摘要等技术值走等宽字', /if \(o\.mono\)/.test(screens) && /data-mono/.test(screens)
   && /--kl-mono:/.test(css));
 chk('OMK 配置页有运行状态卡（两个 daemon + keystore2 注入）',
