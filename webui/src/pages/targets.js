@@ -22,6 +22,7 @@ const view = { tab: 'third', q: '' };
 const metaCache = new Map();
 let metaRows = new Map();
 let metaState = 'idle';
+const metaBusy = new Set();
 let paintPending = false;
 
 /* 名字与图标这一次会话里只问一次，另外落一份 localStorage：
@@ -58,17 +59,23 @@ function writeMetaStore(sig, apps) {
 function schedulePaint() {
   if (paintPending) return;
   paintPending = true;
-  const raf = globalThis.requestAnimationFrame || ((fn) => setTimeout(fn, 0));
-  raf(() => {
+  const raf = globalThis.requestAnimationFrame || ((fn) => setTimeout(fn, 16));
+  const step = () => {
+    /* 一帧只贴 24 行：一次把 133 行 + 133 张图塞进同一帧会顶出 100ms 的卡顿。 */
+    let n = 0;
+    for (const [pkg, row] of metaRows) {
+      fillRow(row, pkg);
+      metaRows.delete(pkg);
+      if (++n >= 24) break;
+    }
+    if (metaRows.size) {
+      raf(step);
+      return;
+    }
     paintPending = false;
-    for (const [pkg, row] of metaRows) fillRow(row, pkg);
-  });
+  };
+  raf(step);
 }
-
-/* ?????363 ? / 96px ????app_process ????? 1.9s?
-   ????? 12?17ms????? 1.9s ?????????? 2s ?????????
-   ??????????????????????????????? */
-const metaBusy = new Set();
 
 function loadMeta(pkgs, withIcons) {
   const want = [...new Set(pkgs)].filter(Boolean).slice(0, 400);
@@ -91,7 +98,10 @@ function loadMeta(pkgs, withIcons) {
     .then((r) => {
       const apps = (r && r.data && r.data.apps) || [];
       for (const a of apps) metaCache.set(a.pkg, Object.assign(metaCache.get(a.pkg) || {}, a));
-      writeMetaStore(base, want.map((pkg) => metaCache.get(pkg)).filter(Boolean), withIcons);
+      /* 写 localStorage 是一次 400KB 级的 JSON.stringify + 同步写，挪到空闲再做，
+         别和这批行的首帧抢时间。 */
+      const snapshot = want.map((pkg) => metaCache.get(pkg)).filter(Boolean);
+      setTimeout(() => writeMetaStore(base, snapshot, withIcons), 1200);
       schedulePaint();
     })
     .catch(() => {
@@ -222,18 +232,6 @@ async function bulk(pkgs, action, ctx) {
   const label = action === 'add' ? '加入' : action === 'remove' ? '移出' : action === 'deny' ? '排除' : '取消排除';
   toast('已' + label + ' ' + pkgs.length + ' 个应用', 'ok');
   ctx.refresh();
-}
-
-/* ? WebUI ??????? + ??????????????
-   ?????????????????localStorage ?????6 ???????? */
-export function prefetch() {
-  return load('apps', { mode: 'all' })
-    .then((r) => {
-      const rows = (r && r.data && r.data.rows) || [];
-      const here = rows.filter((x) => !x.system).map((x) => x.pkg);
-      return loadMeta(here, true);
-    })
-    .catch(() => {});
 }
 
 export async function render(ctx) {
@@ -376,8 +374,8 @@ export async function render(ctx) {
   renderList();
   /* 一次问全量（三档去重、最多 400 个）：名字 + 144px 图标一起回来，只花一次 app_process。 */
   /* ?????????? + ???????????????????? */
-  const here = [...new Set([...thirdList, ...denied])];
-  loadMeta(here, false).then(() => loadMeta(here, true));
-  setTimeout(() => loadMeta([...systemSet], false), 800);
+  /* 当前页签一次问全（名字 + 图标）：两次调用要多付一次 app_process 冷启动（约 2s）， */
+  /* 实测「名字 1.9s + 图标 4.1s」比「一次全要 4.1s」更慢；系统页签等切过去再要名字。 */
+  loadMeta([...new Set([...thirdList, ...denied])], true);
   return page;
 }
