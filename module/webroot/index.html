@@ -202,11 +202,15 @@ md-card.card.panel > .sec > .sec-h{padding-inline:0;margin-bottom:8px}
    行是一块面：首行上角 28、末行下角 28、中间行 8，行距 2 —— 整组看起来是
    一个大圆角容器被行切开，缝里露出页面底色。 */
 #view md-list{display:block}
-/* 主人 12:21 的原话：「相邻窄缝小圆角版块」—— 行与行只留 2px 缝，四角统一小圆角（8px），
-   不做首末大圆角。早前两版（一组切开的大圆角、整张独立卡）都不对，这里定死这一版。 */
+/* 主人 12:23 的原话：「首尾要大圆角」—— 行与行 2px 窄缝；首行上角、末行下角 28px，
+   中间行四角 8px。这就是 Opticon 的 groupRowShape：一对大圆角收住整组，中间只是窄缝。 */
 #view md-list.entry-group{display:block;padding:0}
 #view md-list.entry-group md-list-item{margin-bottom:2px;border-radius:var(--kl-r-xs)!important}
-#view md-list.entry-group md-list-item:last-child{margin-bottom:0}
+#view md-list.entry-group md-list-item:first-child{
+  border-top-left-radius:var(--kl-r-xl)!important;border-top-right-radius:var(--kl-r-xl)!important}
+#view md-list.entry-group md-list-item:last-child{
+  margin-bottom:0;
+  border-bottom-left-radius:var(--kl-r-xl)!important;border-bottom-right-radius:var(--kl-r-xl)!important}
 #view md-list md-list-item{border-radius:var(--kl-r-xs);margin-bottom:2px}
 #view md-list md-list-item:first-child{border-top-left-radius:var(--kl-r-xl);border-top-right-radius:var(--kl-r-xl)}
 #view md-list md-list-item:last-child{border-bottom-left-radius:var(--kl-r-xl);border-bottom-right-radius:var(--kl-r-xl);margin-bottom:0}
