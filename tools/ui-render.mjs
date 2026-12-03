@@ -160,7 +160,7 @@ await app.boot();
 await tick(10);
 
 const CASES = [
-  ['home', ['运行中', '模块已加载']],
+  ['home', ['运行中', '模块已加载', 'Ciallo']],
   ['targets', ['第三方', '系统', '自动同步']],
   ['identity', ['当前身份', '换一份身份', '由上面的值推导']],
   ['evidence', ['keybox', '启用', '导入 keybox']],

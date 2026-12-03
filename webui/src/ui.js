@@ -76,7 +76,7 @@ export function panelGroup(title, ...panels) {
 
 /**
  * Hero 卡：首屏最重要的一张「状态块」。
- * opts: { pill, icon, title, meta: [节点], version, tone: 'ok'|'bad'|'info' }
+ * opts: { pill, icon, title, note, meta: [节点], version, tone: 'ok'|'bad'|'info' }
  */
 export function hero(opts = {}) {
   const box = el('div', 'kl-hero' + (opts.tone && opts.tone !== 'info' ? ' kl-hero-' + opts.tone : ''));
@@ -90,6 +90,7 @@ export function hero(opts = {}) {
   if (opts.version) top.appendChild(el('span', 'kl-hero-version', opts.version));
   box.appendChild(top);
   if (opts.title) box.appendChild(el('h2', 'kl-hero-title', opts.title));
+  if (opts.note) box.appendChild(el('p', 'kl-hero-note', opts.note));
   const meta = (opts.meta || []).filter(Boolean);
   if (meta.length) {
     const m = el('div', 'kl-inline');

@@ -1,6 +1,8 @@
 import { load } from '../api.js';
 import { el, card, section, icon, fmtDays, hero } from '../ui.js';
 
+const GREETING = 'Ciallo～(∠・ω< )⌒☆';
+
 function moduleState(status) {
   const keystore = status.keystore || {};
   if (!keystore.running) return { tone: 'bad', pill: '未运行', title: 'Keystore 未运行' };
@@ -52,7 +54,7 @@ export async function render() {
 
   const page = el('div', 'kl-page');
   const version = status.version ? 'v' + String(status.version).replace(/^v/i, '') : '';
-  page.appendChild(hero({ ...moduleState(status), version }));
+  page.appendChild(hero({ ...moduleState(status), version, note: GREETING }));
   const alerts = problems(status);
   if (alerts) page.appendChild(alerts);
   return page;

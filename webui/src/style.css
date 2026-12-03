@@ -933,6 +933,14 @@ a {
   height: 16px;
 }
 
+.kl-hero-note {
+  margin: -6px 0 0;
+  font-size: 13px;
+  line-height: 20px;
+  letter-spacing: 0.02em;
+  opacity: 0.78;
+}
+
 .kl-hero-title {
   font-size: 20px;
   line-height: 1.18;
