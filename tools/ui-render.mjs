@@ -35,6 +35,22 @@ const readFixture = (dir, cmd) => {
   return fs.readFileSync(file, 'utf8').trim();
 };
 
+/** apps.json + apps-system.json → 一份 mode=all 的响应（rows 带 system 标记）。 */
+function mergeAppsFixtures() {
+  const third = readFixture(FIXTURES, 'apps');
+  const sys = readFixture(FIXTURES, 'apps-system');
+  if (!third && !sys) return null;
+  const pick = (raw, isSystem) => {
+    const list = raw ? (JSON.parse(raw).data.packages || []) : [];
+    return list.map((pkg, i) => ({ pkg, uid: isSystem ? 1000 + i : 10200 + i, system: isSystem }));
+  };
+  const rows = [...pick(third, false), ...pick(sys, true)];
+  return JSON.stringify({
+    ok: true, api: 5, version: '5.0.0',
+    data: { mode: 'all', count: rows.length, packages: rows.map((r) => r.pkg), rows },
+  });
+}
+
 function argvOf(full) {
   const parts = String(full).trim().split(/\s+/);
   const i = parts.findIndex((p) => p.endsWith('webui.sh'));
@@ -57,7 +73,11 @@ function fixtureExec(full) {
   /* apps 两档各一份夹具（apps.json 是第三方，apps-system.json 是系统），
    * 都没有时回落到演示数据。 */
   const system = cmd === 'apps' && (args.mode === 'system' || args.filter === 'system');
-  const fixture = readFixture(WRITE_FIXTURES, cmd)
+  const all = cmd === 'apps' && args.mode === 'all';
+  /* mode=all 是界面现在唯一用的通道：把两份夹具合成一份，并补上 system 标记。 */
+  const mergedAll = all ? mergeAppsFixtures() : null;
+  const fixture = mergedAll
+    || readFixture(WRITE_FIXTURES, cmd)
     || (system ? readFixture(FIXTURES, cmd + '-system') : null)
     || readFixture(FIXTURES, cmd);
   const text = fixture || demo.demoJson(cmd, args);
@@ -95,6 +115,16 @@ async function until(fn, ms = 3000) {
     await tick(25);
   }
   return fn();
+}
+
+/* 名单页首屏只铺 12 行（滚到底再追加 10 个），断言要取样靠后的包时先全部摊开。 */
+async function expandAll(limit = 40) {
+  for (let i = 0; i < limit; i++) {
+    const more = globalThis.document.querySelector('.kl-more');
+    if (!more) break;
+    more.click();
+    await tick(0);
+  }
 }
 
 function findByText(node, needle) {
@@ -261,6 +291,8 @@ await tick(20);
   check('targets · 有系统 tab', !!sysTab);
   if (sysTab) {
     sysTab.click();
+    await tick(20);
+    await expandAll();
     await until(() => viewText().includes('com.android.settings'), 2000);
   }
   const addBtn = globalThis.document.getElementById('kl-view').querySelectorAll('button').find((b) => b.textContent.trim() === '加入');
@@ -301,6 +333,8 @@ await tick(20);
   const thirdTab = [...globalThis.document.querySelectorAll('.kl-tab')].find((b) => (b.textContent || '').trim().startsWith('第三方'));
   if (thirdTab) {
     thirdTab.click();
+    await tick(20);
+    await expandAll();
     await until(() => bodyText().includes('com.tencent.mm'), 2000);
   }
   const labelOk = await until(() => bodyText().includes('微信'), 2500);
@@ -311,6 +345,8 @@ await tick(20);
   const systemTab = [...globalThis.document.querySelectorAll('.kl-tab')].find((b) => (b.textContent || '').trim().startsWith('系统'));
   if (systemTab) {
     systemTab.click();
+    await tick(20);
+    await expandAll();
     await until(() => bodyText().includes('com.android.settings'), 2000);
   }
 

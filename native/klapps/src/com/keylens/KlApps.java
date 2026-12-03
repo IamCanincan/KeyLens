@@ -27,7 +27,7 @@ import java.lang.reflect.Method;
  * icon 是 WebP（无前缀的 base64，空串表示取不到）；取不到时 label 回落到包名。
  */
 public final class KlApps {
-    private static final int ICON_PX = 64;
+    private static final int ICON_PX = 144;
 
     private KlApps() {}
 
@@ -36,16 +36,19 @@ public final class KlApps {
             System.out.println("[]");
             return;
         }
+        /* --labels：只给名字，不画图标。首屏先要名字，图标等滚到眼前再按批取。 */
+        boolean labelsOnly = args[0].equals("--labels");
+        int first = labelsOnly ? 1 : 0;
         try {
             // ActivityThread.systemMain() 会 new Handler，主线程必须先备好 Looper。
             android.os.Looper.prepareMainLooper();
             PackageManager pm = packageManager();
             StringBuilder out = new StringBuilder("[");
-            for (int i = 0; i < args.length; i++) {
-                if (i > 0) {
+            for (int i = first; i < args.length; i++) {
+                if (i > first) {
                     out.append(',');
                 }
-                out.append(entry(pm, args[i]));
+                out.append(entry(pm, args[i], labelsOnly));
             }
             out.append(']');
             System.out.println(out);
@@ -69,7 +72,7 @@ public final class KlApps {
         return (PackageManager) Context.class.getMethod("getPackageManager").invoke(ctx);
     }
 
-    private static String entry(PackageManager pm, String pkg) {
+    private static String entry(PackageManager pm, String pkg, boolean labelsOnly) {
         ApplicationInfo ai;
         try {
             ai = pm.getApplicationInfo(pkg, 0);
@@ -85,7 +88,8 @@ public final class KlApps {
         } catch (Throwable ignored) {
             // 标签读不到不算错，回落到包名。
         }
-        return "{\"pkg\":" + json(pkg) + ",\"label\":" + json(label) + ",\"icon\":\"" + icon(pm, pkg) + "\"}";
+        String ic = labelsOnly ? "" : icon(pm, pkg);
+        return "{\"pkg\":" + json(pkg) + ",\"label\":" + json(label) + ",\"icon\":\"" + ic + "\"}";
     }
 
     private static String icon(PackageManager pm, String pkg) {

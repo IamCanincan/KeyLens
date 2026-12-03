@@ -14,45 +14,84 @@ const FILTERS = [
 
 const view = { tab: 'third', q: '' };
 
-/* app-meta 每次都要起一个 app_process，实测冷启动 ~1 秒、361 个包和 24 个包一样是 ~1 秒：
-   成本在进程启动，不在包数。所以一次问完、只问一次，然后分帧把结果贴回行里；
-   拆成每批 40 个反而会连起十来个 app_process，把手机拖住十几秒。 */
-const META_PAINT_CHUNK = 40;
+/* 名单页的加载顺序（真机实测：apps 26ms、app-meta 冷 ~1.2s / 热 ~0.6s）：
+   1) 只用一条 apps all 拿全部包名（core 读 /data/system/packages.list，不起 pm），
+      列表先用包名画出来 —— 首屏只花几十毫秒；
+   2) 显示名与图标再走一次 app-meta（图标 144px，44dp 头像在 dpr2 上不再糊），
+      回来以后原地换掉，不阻塞首屏。 */
 const metaCache = new Map();
 let metaRows = new Map();
 let metaState = 'idle';
-let metaPaint = null;
+let paintPending = false;
 
-function paintMetaRows() {
-  const rows = [...metaRows];
-  let i = 0;
+/* 名字与图标这一次会话里只问一次，另外落一份 localStorage：
+   下次进列表（或重开 WebUI）先按缓存把行贴满，后台再补一次最新的。
+   app-meta 的冷启动要 1 秒上下（app_process + PackageManager），缓存能吃掉这段。 */
+const META_STORE = 'kl.appmeta.v1';
+const META_TTL = 6 * 3600 * 1000;
+
+function metaSig(pkgs) {
+  return pkgs.length + ':' + (pkgs[0] || '') + ':' + (pkgs[pkgs.length - 1] || '');
+}
+
+function readMetaStore(sig) {
+  try {
+    const raw = globalThis.localStorage && localStorage.getItem(META_STORE);
+    if (!raw) return null;
+    const box = JSON.parse(raw);
+    if (!box || box.sig !== sig || !Array.isArray(box.apps)) return null;
+    return box;
+  } catch (e) {
+    return null;
+  }
+}
+
+function writeMetaStore(sig, apps) {
+  try {
+    if (!globalThis.localStorage) return;
+    localStorage.setItem(META_STORE, JSON.stringify({ sig, at: Date.now(), apps }));
+  } catch (e) {
+    /* 配额或隐私模式：缓存只是加速，失败不影响功能。 */
+  }
+}
+
+function schedulePaint() {
+  if (paintPending) return;
+  paintPending = true;
   const raf = globalThis.requestAnimationFrame || ((fn) => setTimeout(fn, 0));
-  const step = () => {
-    const end = Math.min(i + META_PAINT_CHUNK, rows.length);
-    for (; i < end; i += 1) {
-      const [pkg, row] = rows[i];
-      if (metaCache.has(pkg)) fillRow(row, pkg);
-    }
-    if (i < rows.length) raf(step);
-  };
-  step();
+  raf(() => {
+    paintPending = false;
+    for (const [pkg, row] of metaRows) fillRow(row, pkg);
+  });
 }
 
 function ensureMeta(pkgs) {
-  if (metaState === 'loading' || metaState === 'done' || !pkgs.length) return;
+  if (!pkgs.length) return;
+  const sig = metaSig(pkgs);
+  const box = readMetaStore(sig);
+  if (box) {
+    for (const a of box.apps) metaCache.set(a.pkg, a);
+    schedulePaint();
+    if (Date.now() - (box.at || 0) < META_TTL) {
+      metaState = 'done';
+      return;
+    }
+  }
+  if (metaState === 'loading' || metaState === 'done') return;
   metaState = 'loading';
   load('app-meta', { pkgs: pkgs.slice(0, 400).join(',') }, { noCache: true })
     .then((r) => {
       const apps = r && r.data && r.data.apps;
-      if (Array.isArray(apps)) for (const a of apps) metaCache.set(a.pkg, a);
+      if (Array.isArray(apps)) {
+        for (const a of apps) metaCache.set(a.pkg, a);
+        writeMetaStore(sig, apps);
+      }
       metaState = 'done';
+      schedulePaint();
     })
     .catch(() => {
-      /* 失败就退回未加载，下次进页面（或手动刷新）再试，不在后台重试。 */
+      /* 失败就退回未加载：下次进页面（或手动刷新）再试，不在后台重试。 */
       metaState = 'idle';
-    })
-    .finally(() => {
-      if (metaPaint) metaPaint();
     });
 }
 
@@ -62,23 +101,24 @@ function fillRow(row, pkg) {
   const label = info.label || pkg;
   const avatar = row.querySelector('.kl-app-icon');
   const names = row.querySelector('.kl-pkg-names');
-  if (avatar) {
+  if (avatar && !avatar.querySelector('img')) {
     avatar.textContent = '';
     avatar.classList.toggle('kl-app-icon-img', !!info.icon);
     if (info.icon) {
       const img = el('img', 'kl-app-pic');
-      img.src = 'data:image/webp;base64,' + info.icon;
       img.alt = '';
+      img.src = 'data:image/webp;base64,' + info.icon;
       avatar.appendChild(img);
     } else {
       avatar.textContent = label.slice(0, 1).toUpperCase();
     }
   }
   if (names) {
-    names.textContent = '';
-    names.appendChild(el('span', 'kl-pkg-name', label));
-    /* 显示名和包名不同时把包名保留成副标题，方便核实到底动了哪个包。 */
-    if (label !== pkg) names.appendChild(el('span', 'kl-pkg-id', pkg));
+    const name = names.querySelector('.kl-pkg-name');
+    const id = names.querySelector('.kl-pkg-id');
+    if (name && name.textContent !== label) name.textContent = label;
+    if (label !== pkg && !id) names.appendChild(el('span', 'kl-pkg-id', pkg));
+    else if (label === pkg && id) id.remove();
   }
 }
 
@@ -173,22 +213,24 @@ async function bulk(pkgs, action, ctx) {
 }
 
 export async function render(ctx) {
-  const [tg, appsThird, appsSystem] = await Promise.all([
+  /* 一条 apps all 就够：core 那条路读 /data/system/packages.list（进程内缓存），
+     不再为「第三方 / 系统」各起一次 pm。 */
+  const [tg, appsAll] = await Promise.all([
     load('targets'),
-    load('apps', { mode: 'user' }),
-    load('apps', { mode: 'system' }),
+    load('apps', { mode: 'all' }),
   ]);
   if (!tg.data) return errorBox('读不到名单：' + tg.error, ctx.refresh);
 
   const targets = tg.data;
   const selected = new Set(targets.packages || []);
   const denied = new Set(targets.deny || []);
-  const systemSet = new Set((appsSystem.data && appsSystem.data.packages) || []);
+  const allRows = (appsAll.data && appsAll.data.rows) || [];
+  const systemSet = new Set(allRows.filter((r) => r.system).map((r) => r.pkg));
+  const thirdList = allRows.filter((r) => !r.system).map((r) => r.pkg);
 
-  /* 显示名与图标由 app-meta 一次性补：列表先按包名画出来，回来以后分帧贴回。
-     结果进 metaCache，同一次会话里切页签、重新渲染都不再重复要。 */
+  /* 列表先按包名画出来；显示名与图标随后由 app-meta 补（见文件头）。
+     结果进 metaCache，切页签、重新渲染都不再重复要。 */
   metaRows = new Map();
-  metaPaint = () => paintMetaRows();
 
   const page = el('div', 'kl-page');
   page.appendChild(pageHead('', '选中的应用走模块内软件 KeyMint；排除的应用强制走真 TEE'));
@@ -204,12 +246,13 @@ export async function render(ctx) {
       ? denied.size
       : f.id === 'system'
         ? systemSet.size
-        : ((appsThird.data && appsThird.data.packages) || []).length;
+        : thirdList.length;
     b.appendChild(el('span', null, f.label));
     b.appendChild(el('span', 'kl-tab-count', String(n)));
     /* 切页签只换本地列表：数据早就在内存里，没必要再回 core 取一遍。 */
     b.addEventListener('click', () => {
       view.tab = f.id;
+      shown = 12;
       for (const [id, btn] of tabBtns) btn.classList.toggle('active', id === f.id);
       renderList();
     });
@@ -223,6 +266,7 @@ export async function render(ctx) {
     value: view.q,
     onInput: debounce((e) => {
       view.q = e.target.value;
+      shown = 12;
       renderList();
     }, 120),
   });
@@ -231,11 +275,14 @@ export async function render(ctx) {
   const listHost = el('div', 'kl-pkg-list');
   page.appendChild(listHost);
 
+  /* 首屏只铺 12 行，滚到底（或点「再看」）再加 10 行：133 个应用一次全铺出来
+     DOM 太重，滑动手感也钝。切页签、换搜索词时回到 12。 */
+  let shown = 12;
+
   function currentPackages() {
     if (view.tab === 'deny') return [...denied];
-    const src = view.tab === 'system' ? appsSystem.data : appsThird.data;
-    if (!src) return [];
-    return src.packages || [];
+    if (view.tab === 'system') return [...systemSet];
+    return thirdList;
   }
 
   /* 已选在最上，其次普通应用，被排除的沉到最底（仍留在列表里，方便取消）。 */
@@ -284,7 +331,8 @@ export async function render(ctx) {
     /* 每个包是一块独立的窄缝板块（2px 缝、首末块外角 28、中间块 8），
        不再塞进一张大卡再用 1px 分隔线切开。 */
     const cardBox = el('div', 'kl-pkg-list');
-    for (const pkg of list) {
+    const total = list.length;
+    for (const pkg of list.slice(0, shown)) {
       const row = pkgRow(pkg, {
         selected: selected.has(pkg),
         denied: denied.has(pkg),
@@ -296,14 +344,28 @@ export async function render(ctx) {
       cardBox.appendChild(row);
     }
     listHost.appendChild(cardBox);
+
+    /* 还有更多：滚到接近底部自动再放 10 个；点按钮也一样。 */
+    if (shown < total) {
+      const next = () => { shown += 10; renderList(); };
+      const more = btn('再看 ' + Math.min(10, total - shown) + ' 个（还剩 ' + (total - shown) + '）', {
+        variant: 'text', onClick: next,
+      });
+      more.classList.add('kl-more');
+      listHost.appendChild(more);
+      if (typeof IntersectionObserver === 'function') {
+        const io = new IntersectionObserver((es) => {
+          if (!es.some((e) => e.isIntersecting)) return;
+          io.disconnect();
+          next();
+        }, { rootMargin: '240px' });
+        io.observe(more);
+      }
+    }
   }
 
   renderList();
-  /* 一次问全量（三档去重，最多 400 个），只问一次；回来以后分帧贴。 */
-  ensureMeta([...new Set([
-    ...((appsThird.data && appsThird.data.packages) || []),
-    ...systemSet,
-    ...denied,
-  ])]);
+  /* 一次问全量（三档去重、最多 400 个）：名字 + 144px 图标一起回来，只花一次 app_process。 */
+  ensureMeta([...new Set([...thirdList, ...systemSet, ...denied])]);
   return page;
 }

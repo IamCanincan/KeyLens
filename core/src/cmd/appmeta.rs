@@ -46,10 +46,14 @@ fn app_meta(args: &Args, paths: &Paths) -> Result<J> {
     }
 
     // 设备上 app_process 的常规用法：CLASSPATH 指到 dex，第二个参数是进程名。
-    let out = std::process::Command::new("/system/bin/app_process")
-        .env("CLASSPATH", &dex)
-        .arg("/system")
-        .arg("com.keylens.KlApps")
+    // icons=0 只取显示名：首屏先要名字，图标按可视区再分批补（见 targets.js）。
+    let labels_only = matches!(args.get("icons").as_deref(), Some("0") | Some("false"));
+    let mut cmd = std::process::Command::new("/system/bin/app_process");
+    cmd.env("CLASSPATH", &dex).arg("/system").arg("com.keylens.KlApps");
+    if labels_only {
+        cmd.arg("--labels");
+    }
+    let out = cmd
         .args(&pkgs)
         .output()
         .map_err(|e| Error::io("调 app_process 取应用信息", e))?;

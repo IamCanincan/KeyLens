@@ -76,6 +76,11 @@ pub fn installed_mode(mode: &str) -> Option<Vec<(String, i32)>> {
     }
 }
 
+/// 系统应用判定：packages.list 里系统应用的 uid 落在 10000 以下。
+pub fn is_system_uid(uid: i32) -> bool {
+    uid < 10000
+}
+
 /// 某个包当前安装的 uid（没装返回 None）。给 `pi` 这类自检判断「名单里有没有 GMS」用。
 /// 先读 `/data/system/packages.list`（一次读全表），读不到才回落 `pm list packages -U`。
 pub fn uid_of(pkg: &str) -> Option<i32> {
@@ -223,7 +228,10 @@ pub fn resolve_uids(paths: &Paths) -> Result<&'static str> {
 /// 已安装包 → uid 的全表。优先 `/data/system/packages.list`（一次读文件，0 fork）；
 /// 读不到才回落 `pm list packages -U`（~75ms/次）。一次刷新里要解析多轮，别重复 fork。
 pub(crate) fn installed_index() -> Option<Vec<(String, i32)>> {
-    crate::sys::packages_index().map(|m| m.iter().map(|(k, v)| (k.clone(), *v)).collect())
+    let mut list: Vec<(String, i32)> =
+        crate::sys::packages_index()?.iter().map(|(k, v)| (k.clone(), *v)).collect();
+    list.sort_by(|a, b| a.0.cmp(&b.0));
+    Some(list)
 }
 
 /// 工作资料 / 副用户的 uid：主用户的 uid 在 packages.list 里，副用户只能问 `pm`。

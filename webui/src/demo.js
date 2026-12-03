@@ -73,6 +73,17 @@ const APPS_SYSTEM = {
   packages: ['com.android.settings', 'com.android.shell', 'com.android.bluetooth', 'com.android.providers.telephony', 'com.android.nfc', 'com.google.android.webview'],
 };
 
+/* mode=all：界面只要这一次调用，自己按 rows[].system 分「第三方 / 系统」。 */
+const APPS_ALL = {
+  mode: 'all',
+  count: APPS.packages.length + APPS_SYSTEM.packages.length,
+  packages: [...APPS.packages, ...APPS_SYSTEM.packages],
+  rows: [
+    ...APPS.packages.map((pkg, i) => ({ pkg, uid: 10200 + i, system: false })),
+    ...APPS_SYSTEM.packages.map((pkg, i) => ({ pkg, uid: 1000 + i, system: true })),
+  ],
+};
+
 const IDENTITY = {
   fingerprint: 'google/frankel_beta/frankel:CANARY/ZP11.261016.008/16754936:user/release-keys',
   brand: 'google', product: 'frankel_beta', device: 'frankel',
@@ -192,6 +203,7 @@ const MAP = {
 export function demo(cmd, args) {
   if (cmd === 'apps') {
     const mode = (args && (args.mode || args.filter)) || 'user';
+    if (mode === 'all') return APPS_ALL;
     return mode === 'system' ? APPS_SYSTEM : APPS;
   }
   if (WRITES[cmd]) return WRITES[cmd];

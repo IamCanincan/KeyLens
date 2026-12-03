@@ -130,7 +130,19 @@ fn apps(args: &Args) -> Result<J> {
         )));
     }
     let q = args.get("q");
-    let mut pairs: Vec<(String, i32)> = targets::installed_mode(mode).unwrap_or_default();
+    /* mode=all 走 packages.list（进程内缓存）拿全表，再补一次 pm list packages -s 定「系统」
+       那一档 —— uid 数不出来（systemui / launcher3 这类系统应用 uid 也在 1 万以上）。
+       两条加起来比界面分别问 user + system 少一次进程。 */
+    let system_set: std::collections::HashSet<String> = if mode == "all" {
+        targets::installed_mode("system").unwrap_or_default().into_iter().map(|(p, _)| p).collect()
+    } else {
+        std::collections::HashSet::new()
+    };
+    let mut pairs: Vec<(String, i32)> = if mode == "all" {
+        targets::installed_index().unwrap_or_else(|| targets::installed_mode(mode).unwrap_or_default())
+    } else {
+        targets::installed_mode(mode).unwrap_or_default()
+    };
     if let Some(q) = q {
         let q = q.to_lowercase();
         pairs.retain(|(p, _)| p.to_lowercase().contains(&q));
@@ -145,7 +157,8 @@ fn apps(args: &Args) -> Result<J> {
     d.arr_with("rows", |arr| {
         for (pkg, uid) in &pairs {
             let mut o = J::obj();
-            o.str("pkg", pkg).int("uid", *uid as i64);
+            let sys = if mode == "all" { system_set.contains(pkg) } else { targets::is_system_uid(*uid) };
+            o.str("pkg", pkg).int("uid", *uid as i64).boolean("system", sys);
             arr.push_raw(&o.finish());
         }
     });
