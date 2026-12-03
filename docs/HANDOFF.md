@@ -1708,6 +1708,17 @@ omk-restart teesim-overrides teesim-save-overrides teesim-profile-new teesim-pro
   会红（CI 是 Linux，见 §8）。
 - 产物：`module/webroot/index.html` 774 KB（JS 625 KB）。
 
+**真机复核（2026-12-03 11:46，Sony XQ-DQ72 / KernelSU）**：`sh rust/build-release.sh` +
+`node tools/build-zip.mjs`（497.6 KB / 30 条目）→ `ksud module install` → 重启。开机后：
+- `webui.sh status` 19 行、不含 `props_masking`；`backends` → `count=1` + OMK 一行；
+  `webui.sh props` → `未知命令：props`（rc=1）；
+- 同机 shell↔Rust 逐字节对拍 14 条（status/backends/help/contract/targets/targets backend=omk/
+  apps/excluded/target-meta/teesim-profiles/tricky-patches/keybox-save/restore-apps/remove-apps）
+  **SAME=14 DIFF=0**；
+- WebUI 三个面都在真机上打开看过（`shots/dev-backend-new.png`、`dev-targets-new.png`、
+  `dev-keybox-new.png`）：后端卡是 OMK 真实版本/路径/能力位，名单 5 条真图标，keybox 显示
+  5573 字节与真 sha256 `41666778…`。
+
 **改这几处时最容易踩的**：
 1. `module/webui.sh` 的 `KL_COMMANDS`、`cmd_help` 的文案、dispatch 的 case 臂、Rust `COMMANDS` 与
    `USAGE` 五处必须同序同集合（`tests/contract-pair.sh` 与 `module-bin.sh` 盯着）；
