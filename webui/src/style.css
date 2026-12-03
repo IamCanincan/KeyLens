@@ -357,9 +357,23 @@ a {
 }
 
 /* 顶栏返回箭头：Opticon navigationIcon 贴左边距（图标按钮自带 8 内边距，所以左移 8） */
-.kl-topbar-back {
-  margin-left: -8px;
+.kl-icon-btn.kl-topbar-back {
+  margin-left: -4px;
   flex: none;
+  /* 垫一层底色，让它和「一节一节的行」区分开：顶栏本身是纯 surface，透明按钮在
+     深色下几乎看不见边界，只在悬停时才有圆盘。 */
+  background: var(--md-sys-color-surface-container-high);
+  color: var(--md-sys-color-on-surface);
+  margin-right: 2px;
+}
+
+.kl-icon-btn.kl-topbar-back:hover {
+  background: var(--md-sys-color-surface-container-highest);
+}
+
+.kl-back-icon {
+  width: 22px;
+  height: 22px;
 }
 
 .kl-topbar-lead {

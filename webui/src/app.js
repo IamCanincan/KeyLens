@@ -170,13 +170,44 @@ export const themeMode = theme.read;
 
 /* ---------- 外壳 ---------- */
 
+/* 顶栏返回箭头自己画：图标字体里那枚 Material chevron 笔画太细，
+   24px 下像一条划痕。这里用两段圆头描边（杆 + 箭头）拼一支完整的箭头。 */
+function backGlyph() {
+  const NS = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(NS, 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('class', 'kl-icon kl-back-icon');
+  svg.setAttribute('aria-hidden', 'true');
+  const line = (d) => {
+    const el = document.createElementNS(NS, 'path');
+    el.setAttribute('d', d);
+    el.setAttribute('fill', 'none');
+    el.setAttribute('stroke', 'currentColor');
+    el.setAttribute('stroke-width', '2.2');
+    el.setAttribute('stroke-linecap', 'round');
+    el.setAttribute('stroke-linejoin', 'round');
+    svg.appendChild(el);
+  };
+  line('M19.5 12h-15');
+  line('M11.2 5.3 4.5 12l6.7 6.7');
+  return svg;
+}
+
+function backButton() {
+  const b = el('button', 'kl-icon-btn kl-topbar-back');
+  b.type = 'button';
+  b.setAttribute('aria-label', '返回');
+  b.appendChild(backGlyph());
+  b.addEventListener('click', () => back());
+  return b;
+}
+
 function createScreen() {
   const screen = el('div', 'kl-screen');
   const bar = el('header', 'kl-topbar');
   /* 顶栏左侧返回箭头：凡「退得回去」的页面都画（二级页 → 它的一级页）。
    * 页内不再各画一个，免得同一个动作出现两个入口。 */
-  const barBack = iconBtn('back', { label: '返回', onClick: () => back() });
-  barBack.classList.add('kl-topbar-back');
+  const barBack = backButton();
   barBack.style.display = 'none';
   bar.appendChild(barBack);
   const lead = el('div', 'kl-topbar-lead');
