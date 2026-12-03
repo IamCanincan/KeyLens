@@ -276,7 +276,11 @@ export async function render(ctx) {
     b.addEventListener('click', () => {
       view.tab = f.id;
       for (const [id, btn] of tabBtns) btn.classList.toggle('active', id === f.id);
-            if (f.id === 'system') loadMeta([...systemSet], false);
+            /* 系统档先只拿名字（231 张图标要再多一次 app_process 冷启动），
+         等这一屏画出来再补图标：看到的只是头像一个个出现，不是整页发呆。 */
+      if (f.id === 'system') {
+        setTimeout(() => loadMeta([...systemSet], true), 350);
+      }
       renderList();
     });
     tabBtns.push([f.id, b]);
