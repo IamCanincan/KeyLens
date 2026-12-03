@@ -172,7 +172,34 @@ wsl -d Debian --cd '/mnt/d/Github Repositories/KeyLens/rust' -- sh -c './parity.
 - 文档：`README` / `docs/REFACTOR-THREE-BACKENDS.md` 的 P4 段落改成"已落地"。
 - 三家各自真机冒烟：宿主接 Tricky / TEE Simulator / OhMyKeymint 各跑一遍主页矩阵 +
   名单 + keybox 写入（真机才看得到 `config-only` 与互斥横幅的真实样子）。
+  已做 OMK 一家，结果见 §7.1；Tricky / TEE Simulator 两家仍缺。
 - 可选：把 caps 用在配置页的二级卡上（见 §6 里为什么还没做）。
+
+### 7.1 真机冒烟记录（2026-12-03，OhMyKeymint）
+
+- 设备：Sony XQ-DQ72 / Xperia 1 IV，Android 17（LineageOS 24 nightly，`userdebug`，
+  `adb root` 可用），arm64-v8a，KernelSU + OhMyKeymint `1.3.0-934cb7c`。
+- 安装：`node tools/build-zip.mjs` → `ksud module install` 成功；装机遇后端探测选 OMK，
+  并把 `injector.toml` 的 5 条 scoop 初始化好（`com.android.vending`、
+  `com.eltavine.duckdetector`、`com.google.android.gms`、`com.google.android.gsf`、
+  `io.github.vvb2060.keyattestation`）。重启后 `modules_update/keylens` 正常搬到
+  `modules/keylens`，`webroot/index.html` 与本地产物 sha256 一致（`cfce1175…`，838708 字节）。
+- 开机后 `status`：`daemon_alive=1`，日志 9 行（`👀 监听方式：inotifyd`、
+  `🚀 开机完成（等了 22 秒）`、`✅ 守护进程就绪`、`ℹ️ 列表内容一致，本次未落盘`）。
+  守护进程监听的是 `/data/system/packages.list`（`service.sh` 的 `WATCH_DIR`），
+  不是 `injector.toml` —— 所以 `touch` 名单文件不会产生日志，属预期。
+- `backends`：`count=1`、`omk	active	1.3.0-934cb7c	targets,keybox,patches,identity,per_app,hot_apply,intercept`。
+- 同机逐字节对拍 `sh webui.sh <cmd>` vs `bin/keylens <cmd>`（同数据、同 rc、空输出也比）：
+  `backends` / `status` / `targets` / `targets backend=omk` / `backend-info` 全一致；
+  `targets backend=teesim` 两边都 rc=1 且 stderr 都是「目标文件不存在：/data/adb/teesim/config.json」；
+  `targets backend=zzz` 两边都 rc=1 且都是「未知后端：zzz（可用：tricky / teesim / omk）」；
+  写路径只试了无副作用的两条：`restore-apps com.eltavine.duckdetector`（已在名单，两边 rc=0、
+  输出 `restored=0`）、`remove-apps com.nonexistent.keylens`（两边 rc=1）。
+- 未验（要装对应后端模块或动真 keybox）：Tricky / TEE Simulator 的矩阵行与 `config-only`、
+  两家互斥横幅、`keybox-save` 真机写入。
+- 冒烟期的环境坑：**`module/webroot/index.html` 里的中文被 esbuild 转成 `\uXXXX`**，
+  直接 `grep 只有配置文件残留` 会得 0，别误判成没打进去；要查就 `grep -c '\\u53ea\\u6709'`
+  或干脆比 sha256。
 
 ## 8. 环境与坑（都是踩过的）
 
