@@ -29,10 +29,13 @@ let paintPending = false;
    下次进列表（或重开 WebUI）先按缓存把行贴满，后台再补一次最新的。
    app-meta 的冷启动要 1 秒上下（app_process + PackageManager），缓存能吃掉这段。 */
 const META_STORE = 'kl.appmeta.v1';
-const META_TTL = 6 * 3600 * 1000;
+const META_TTL = 30 * 24 * 3600 * 1000;
 
 function metaSig(pkgs) {
-  return pkgs.length + ':' + (pkgs[0] || '') + ':' + (pkgs[pkgs.length - 1] || '');
+  /* 用整张清单的哈希当签名：只取首尾包名的话，中间装/卸应用不会让缓存失效。 */
+  let h = 2166136261;
+  for (const p of pkgs) for (let i = 0; i < p.length; i++) h = ((h ^ p.charCodeAt(i)) * 16777619) >>> 0;
+  return pkgs.length + ':' + h.toString(36);
 }
 
 function readMetaStore(sig) {
@@ -82,8 +85,7 @@ function loadMeta(pkgs, withIcons) {
   if (!want.length) return Promise.resolve();
   const sig = metaSig(want) + (withIcons ? ':i' : ':l');
   if (metaBusy.has(sig)) return Promise.resolve();
-  /* ?????????????????? icons ????????
-     ????????????????????????? */
+  /* 内存里已经有这一批就先用着，剩下交给下面那次 app-meta。 */
   const base = metaSig(want);
   const box = readMetaStore(base);
   if (box) {
@@ -105,8 +107,7 @@ function loadMeta(pkgs, withIcons) {
       schedulePaint();
     })
     .catch(() => {
-      /* ????????????????? */
-    })
+          })
     .then(() => {
       metaBusy.delete(sig);
     });
@@ -275,8 +276,7 @@ export async function render(ctx) {
     b.addEventListener('click', () => {
       view.tab = f.id;
       for (const [id, btn] of tabBtns) btn.classList.toggle('active', id === f.id);
-      /* ??????????????????????????? */
-      if (f.id === 'system') loadMeta([...systemSet], false);
+            if (f.id === 'system') loadMeta([...systemSet], false);
       renderList();
     });
     tabBtns.push([f.id, b]);
@@ -372,8 +372,6 @@ export async function render(ctx) {
   }
 
   renderList();
-  /* 一次问全量（三档去重、最多 400 个）：名字 + 144px 图标一起回来，只花一次 app_process。 */
-  /* ?????????? + ???????????????????? */
   /* 当前页签一次问全（名字 + 图标）：两次调用要多付一次 app_process 冷启动（约 2s）， */
   /* 实测「名字 1.9s + 图标 4.1s」比「一次全要 4.1s」更慢；系统页签等切过去再要名字。 */
   loadMeta([...new Set([...thirdList, ...denied])], true);
