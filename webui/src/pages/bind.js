@@ -25,10 +25,17 @@ export async function render(ctx) {
 
   const entries = pool.data.entries || [];
   const names = entries.map((e) => e.name).filter(Boolean);
+  /* 两条绑定通道：pkg 精确到应用、uid 覆盖整组（老绑定）。查的时候包名优先。 */
   const bindOf = new Map();
-  /* uid 是绑定粒度：同一 uid 的多个包共用一份 keybox。 */
+  const uidBound = new Map();
   const uidPkgs = new Map();
-  for (const b of (binds.data && binds.data.binds) || []) bindOf.set(String(b.uid), b.name);
+  function boundOf(item) {
+    return bindOf.get(item.pkg) || uidBound.get(String(item.uid)) || '';
+  }
+  for (const b of (binds.data && binds.data.binds) || []) {
+    if (b.pkg) bindOf.set(b.pkg, b.name);
+    else uidBound.set(String(b.uid), b.name);
+  }
 
   const allRows = (allApps.data && allApps.data.rows) || [];
   const thirdRows = allRows.filter((r) => !r.system);
@@ -103,7 +110,7 @@ export async function render(ctx) {
 
   /* 一句话说清粒度，省得「我只点了一个」变成本轮这种困惑。 */
   page.appendChild(el('div', 'kl-hint',
-    '绑定按 uid 生效：同一 uid 下的几个应用会一起换箱子（系统应用常见，第三方一般一个包一个 uid）。'));
+    '绑定精确到这个应用；同一个 uid 下别的应用不受影响（老的按 uid 绑定仍兼容，会显示为整组生效）。'));
 
   /* 批量条：和「目标名单」同一套语义——全选/全不选/反选都直接落到绑定表上，
      只作用于「当前页签 + 当前搜索词」看得到的这批应用。 */
@@ -128,14 +135,17 @@ export async function render(ctx) {
     let ok = 0;
     let bad = 0;
     for (const it of jobs) {
-      const nowBound = bindOf.has(String(it.uid));
+      const nowBound = !!boundOf(it);
       const bind = mode === 'bind' ? true : mode === 'unbind' ? false : !nowBound;
-      const arg = bind ? { uid: String(it.uid), name: state.box } : { uid: String(it.uid) };
+      const arg = bind ? { pkg: it.pkg, name: state.box } : { pkg: it.pkg };
       const r = await write('keybox-bind', arg);
       if (r.ok) {
         ok += 1;
-        if (bind) bindOf.set(String(it.uid), state.box);
-        else bindOf.delete(String(it.uid));
+        if (bind) bindOf.set(it.pkg, state.box);
+        else {
+          bindOf.delete(it.pkg);
+          uidBound.delete(String(it.uid));
+        }
       } else {
         bad += 1;
       }
@@ -170,12 +180,13 @@ export async function render(ctx) {
       acts.appendChild(btn('解除', {
         variant: 'text',
         onClick: async () => {
-          const r = await write('keybox-bind', { uid: String(item.uid) });
+          const r = await write('keybox-bind', { pkg: item.pkg });
           if (!r.ok) {
             toast('解除失败：' + r.error, 'bad');
             return;
           }
-          bindOf.delete(String(item.uid));
+          bindOf.delete(item.pkg);
+          uidBound.delete(String(item.uid));
           toast('已解除 ' + item.pkg, 'ok');
           paint();
         },
@@ -188,12 +199,12 @@ export async function render(ctx) {
             toast('先选一份 keybox', 'bad');
             return;
           }
-          const r = await write('keybox-bind', { uid: String(item.uid), name: state.box });
+          const r = await write('keybox-bind', { pkg: item.pkg, name: state.box });
           if (!r.ok) {
             toast('绑定失败：' + r.error, 'bad');
             return;
           }
-          bindOf.set(String(item.uid), state.box);
+          bindOf.set(item.pkg, state.box);
           toast('已把 ' + item.pkg + ' 绑到 ' + state.box, 'ok');
           paint();
         },
@@ -207,13 +218,14 @@ export async function render(ctx) {
      也多一次 300 行的重排）。 */
   /* 名字/包名/图标走共享的那套（与目标名单同款），附加「已绑定 X」小字。 */
   function fillRow(row, item) {
-    const bound = bindOf.get(String(item.uid));
+    const bound = boundOf(item);
     const mates = (uidPkgs.get(String(item.uid)) || []).length;
     /* 按 uid 绑定是 Android keystore 的粒度：同一 uid 下的包（系统里很常见，
        比如 core 系共享 1000、电话系共享 1001）会一起换箱子。这里明说，别让人以为点错。 */
+    const byUid = !bindOf.get(item.pkg) && !!uidBound.get(String(item.uid));
     const note = bound
-      ? '已绑定 ' + bound + (mates > 1 ? ' · 同 uid 共 ' + mates + ' 个应用一起生效' : '')
-      : mates > 1 ? '与另外 ' + (mates - 1) + ' 个应用共享 uid ' + item.uid : '';
+      ? '已绑定 ' + bound + (byUid && mates > 1 ? ' · 按 uid 生效，同组共 ' + mates + ' 个应用' : '')
+      : '';
     fillAppRow(row, item.pkg, note);
   }
 
@@ -245,8 +257,8 @@ export async function render(ctx) {
     }
     /* 批量条只统计当前看到的这批：未绑定的可以一次绑上，已绑定的可以一次解除。 */
     bulkBar.textContent = '';
-    const toBind = list.filter((it) => !bindOf.has(String(it.uid)));
-    const toUnbind = list.filter((it) => bindOf.has(String(it.uid)));
+    const toBind = list.filter((it) => !boundOf(it));
+    const toUnbind = list.filter((it) => !!boundOf(it));
     /* 三个动作一直在，没活可做时置灰——否则一片全是未绑定时只剩「全选」，
        看起来像少了两个按钮。 */
     const spec = [

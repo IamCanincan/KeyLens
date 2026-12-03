@@ -510,22 +510,32 @@ bool AuthRelaxed() {
 
 std::mutex g_map_mu;
 time_t g_map_mtime = 0;
+/* 键有两种：uid（整数，整组生效）与包名（精确到应用）。包名那张表优先。 */
 std::map<int32_t, std::string> g_map;
+std::map<std::string, std::string> g_pkg_map;
 
 std::map<int32_t, std::string> KeyboxMap() {
   std::lock_guard<std::mutex> lock(g_map_mu);
   struct stat st {};
   if (stat(kKeyboxMap, &st) != 0 || st.st_mtime == g_map_mtime) return g_map;
   g_map.clear();
+  g_pkg_map.clear();
   std::ifstream in(kKeyboxMap);
   std::string line;
   while (std::getline(in, line)) {
     const size_t tab = line.find('\t');
     if (tab == std::string::npos) continue;
-    const int32_t uid = atoi(line.substr(0, tab).c_str());
+    std::string key = line.substr(0, tab);
     std::string name = line.substr(tab + 1);
     while (!name.empty() && (name.back() == '\r' || name.back() == ' ')) name.pop_back();
-    if (uid >= 0 && !name.empty()) g_map[uid] = name;
+    while (!key.empty() && (key.back() == '\r' || key.back() == ' ')) key.pop_back();
+    if (key.empty() || name.empty()) continue;
+    const bool numeric = key.find_first_not_of("0123456789") == std::string::npos;
+    if (numeric) {
+      g_map[atoi(key.c_str())] = name;
+    } else {
+      g_pkg_map[key] = name;
+    }
   }
   g_map_mtime = st.st_mtime;
   return g_map;
@@ -669,13 +679,35 @@ class KlDevice : public BnKeyMintDevice {
     }
   }
 
-  /// 按调用 uid 的绑定切 TA；没有绑定就回默认（当前生效 keybox）。
+  /// 调用者进程名 = 包名（Android 上应用进程的 cmdline 就是包名；:remote 之类带后缀的
+  /// 进程归属同一个包，截到第一个冒号）。不能用 uid 区分：系统里大量包共用 uid。
+  static std::string CallerPackage() {
+    const int32_t pid = AIBinder_getCallingPid();
+    if (pid <= 0) return std::string();
+    char path[64];
+    snprintf(path, sizeof(path), "/proc/%d/cmdline", pid);
+    std::ifstream in(path, std::ios::binary);
+    std::string name;
+    std::getline(in, name, '\0');
+    const size_t colon = name.find(':');
+    if (colon != std::string::npos) name.resize(colon);
+    return name;
+  }
+
+  /// 按调用者切 TA：先认包名绑定，再退回 uid 绑定；都没有就回默认（当前生效 keybox）。
   void* ta_for_call() {
     std::lock_guard<std::mutex> lock(ta_mu_);
     const auto map = KeyboxMap();
     const int32_t uid = AIBinder_getCallingUid();
-    auto it = map.find(uid);
-    const std::string want = it == map.end() ? std::string() : it->second;
+    const std::string pkg = CallerPackage();
+    std::string want;
+    const auto pit = pkg.empty() ? g_pkg_map.end() : g_pkg_map.find(pkg);
+    if (pit != g_pkg_map.end()) {
+      want = pit->second;
+    } else {
+      const auto it = map.find(uid);
+      if (it != map.end()) want = it->second;
+    }
     if (want == bound_) return ta_;
     void* next = default_ta_;
     if (!want.empty()) {
@@ -688,7 +720,7 @@ class KlDevice : public BnKeyMintDevice {
           if (alt_) kl_km_free(alt_);
           alt_ = fresh;
           next = fresh;
-          LOGI("keybox: uid=%d -> %s", uid, want.c_str());
+          LOGI("keybox: %s (uid=%d) -> %s", pkg.empty() ? "?" : pkg.c_str(), uid, want.c_str());
         }
       }
     }

@@ -757,25 +757,34 @@ pub fn delete(paths: &Paths, name: &str) -> Result<J> {
     Ok(d)
 }
 
-/// 按应用绑定 keybox：`keybox-map` 每行 `<uid>\t<池内文件名>`。
-/// 身份层/TA 不读这个文件，只有 hook 读；这里只负责维护。
-pub fn bind(paths: &Paths, uid: i64, name: Option<&str>) -> Result<J> {
-    if uid < 0 {
-        return Err(Error::Usage("uid 不能是负数".into()));
+/// 按应用绑定 keybox：`keybox-map` 每行 `<键>\t<池内文件名>`，键是 uid 或包名。
+/// 包名那几行只有 hook 里的「按调用进程」查表会用；身份层/TA 不读这个文件。
+/// 同一个包名和它的 uid 可以同时存在，hook 先查包名、查不到再退回 uid。
+pub fn bind(paths: &Paths, key: &str, name: Option<&str>) -> Result<J> {
+    let key = key.trim();
+    if key.is_empty() {
+        return Err(Error::Usage("绑定的键不能为空".into()));
+    }
+    if key.chars().all(|c| c.is_ascii_digit()) {
+        let uid: i64 = key.parse().map_err(|_| Error::Usage("uid 必须是数字".into()))?;
+        if uid <= 0 {
+            return Err(Error::Usage("uid 必须是应用 uid（大于 0）".into()));
+        }
+    } else if !crate::profiles::valid_pkg(key) {
+        return Err(Error::Usage(format!("不是合法的包名：{key}")));
     }
     let path = paths.ks.join(".kl-keybox-map");
     let old = state::read_text(&path).unwrap_or_default();
-    let mut kept: Vec<(i64, String)> = Vec::new();
+    let mut kept: Vec<(String, String)> = Vec::new();
     for line in old.lines() {
         let Some((u, n)) = line.split_once('\t') else {
             continue;
         };
-        let Ok(u) = u.trim().parse::<i64>() else {
+        let u = u.trim();
+        if u.is_empty() || u == key {
             continue;
-        };
-        if u != uid {
-            kept.push((u, n.trim().to_string()));
         }
+        kept.push((u.to_string(), n.trim().to_string()));
     }
     if let Some(name) = name {
         if name.is_empty() {
@@ -785,14 +794,20 @@ pub fn bind(paths: &Paths, uid: i64, name: Option<&str>) -> Result<J> {
             return Err(Error::NotFound(format!("池里没有 {name}")));
         }
         stage_keybox(paths, name)?;
-        kept.push((uid, name.to_string()));
+        kept.push((key.to_string(), name.to_string()));
     }
-    kept.sort_by_key(|(u, _)| *u);
+    /* uid 行按数字排、包名行按字典序，两边互不干扰（保持文件可读、diff 稳定）。 */
+    kept.sort_by(|a, b| match (a.0.parse::<i64>(), b.0.parse::<i64>()) {
+        (Ok(x), Ok(y)) => x.cmp(&y),
+        (Ok(_), Err(_)) => std::cmp::Ordering::Less,
+        (Err(_), Ok(_)) => std::cmp::Ordering::Greater,
+        (Err(_), Err(_)) => a.0.cmp(&b.0),
+    });
     let body: String = kept.iter().map(|(u, n)| format!("{u}\t{n}\n")).collect();
     state::write_atomic(&path, body.as_bytes(), "keystore:keystore", 0o600, Some("keystore_data_file"))
         .map_err(|e| Error::io("写 keybox-map", e))?;
     let mut out = J::obj();
-    out.boolean("saved", true).int("uid", uid);
+    out.boolean("saved", true).str("key", key);
     if let Some(name) = name {
         out.str("name", name);
     }
@@ -823,8 +838,14 @@ pub fn bind_list(paths: &Paths) -> Result<J> {
                 continue;
             };
             let mut o = J::obj();
-            o.int("uid", u.trim().parse::<i64>().unwrap_or(0))
-                .str("name", n.trim());
+            let u = u.trim();
+            /* 老行是纯数字的 uid，新行是包名：两种都回，界面自己认。 */
+            if let Ok(uid) = u.parse::<i64>() {
+                o.int("uid", uid);
+            } else {
+                o.str("pkg", u);
+            }
+            o.str("name", n.trim());
             arr.push_raw(&o.finish());
         }
     });

@@ -25,23 +25,22 @@ pub fn run(name: &str, args: &Args, paths: &Paths) -> Result<J> {
         "keybox-delete" => keybox::delete(paths, args.req("name")?),
         "keybox-prune" => Ok(keybox::prune_json(paths)),
         "keybox-bind" => {
-            // uid 必填：以前缺省会退化成 0，绑定/解绑都作用在 root 上还回 saved:true。
-            let uid = match args.get("uid") {
-                Some(v) => v
+            // 键二选一：pkg= 精确到应用，uid= 覆盖整个 uid（同 uid 的包一起生效）。
+            let key = match (args.get("pkg"), args.get("uid")) {
+                (Some(pkg), _) => pkg.trim().to_string(),
+                (None, Some(uid)) => uid
                     .trim()
                     .parse::<i64>()
-                    .map_err(|_| Error::Usage("uid 必须是数字".into()))?,
-                None => {
+                    .map_err(|_| Error::Usage("uid 必须是数字".into()))?
+                    .to_string(),
+                (None, None) => {
                     return Err(Error::Usage(
-                        "用法：keybox-bind uid=<应用 uid> [name=<池内文件名>]；省略 name 即解除该应用的绑定"
+                        "用法：keybox-bind pkg=<包名>|uid=<应用 uid> [name=<池内文件名>]；省略 name 即解除绑定"
                             .into(),
                     ))
                 }
             };
-            if uid <= 0 {
-                return Err(Error::Usage("uid 必须是应用 uid（大于 0）".into()));
-            }
-            keybox::bind(paths, uid, args.get("name"))
+            keybox::bind(paths, &key, args.get("name"))
         }
         "keybox-bind-list" => keybox::bind_list(paths),
         "keybox-revoke-check" => crate::revoke::run(paths, args.flag("force")),

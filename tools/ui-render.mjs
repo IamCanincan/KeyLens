@@ -242,8 +242,8 @@ await tick(60);
     bindBtn.click();
     const ok = await until(() => bodyText().includes('已绑定'), 2000);
     const wrote = EXEC_LOG.filter((l) => l.startsWith('keybox-bind')).pop() || '';
-    /* 夹具的 uid 是合成的（mode=all 按包序编号），断言只钉「带了 uid、带了箱子名」。 */
-    check('bind · 绑定写入 uid 与 keybox 名', ok && /uid=\d+/.test(wrote) && /name=\S+/.test(wrote), wrote);
+    /* 绑定粒度从 uid 改成包名：断言钉「带了包名、带了箱子名」。 */
+    check('bind · 绑定写入包名与 keybox 名', ok && /pkg=\S+/.test(wrote) && /name=\S+/.test(wrote), wrote);
   }
 }
 
