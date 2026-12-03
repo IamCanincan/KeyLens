@@ -157,7 +157,7 @@ export async function render(ctx) {
   /* 行结构与目标名单完全一致：图标 + 名字/包名双行（.kl-pkg-main 撑开）+ 右侧动作。
      动作落在最右是因为中间那段 flex:1 —— 少了这层，按钮会贴着文字停在中途。 */
   function rowFor(item) {
-    const bound = bindOf.get(String(item.uid));
+    const bound = boundOf(item);
     const row = el('div', 'kl-pkg' + (bound ? ' kl-pkg-on' : ''));
     row.dataset.pkg = item.pkg;
 

@@ -244,6 +244,13 @@ await tick(60);
     const wrote = EXEC_LOG.filter((l) => l.startsWith('keybox-bind')).pop() || '';
     /* 绑定粒度从 uid 改成包名：断言钉「带了包名、带了箱子名」。 */
     check('bind · 绑定写入包名与 keybox 名', ok && /pkg=\S+/.test(wrote) && /name=\S+/.test(wrote), wrote);
+    /* 绑完必须当场变样：行按钮换成「解除」，行上出现「已绑定」。只写成功不刷新界面是这次踩过的坑。 */
+    const after = globalThis.document.getElementById('kl-view');
+    check(
+      'bind · 绑完行内按钮变解除',
+      !!after && [...after.querySelectorAll('button')].some((b) => b.textContent.trim() === '解除'),
+      after ? after.querySelectorAll('button').length + ' 个按钮' : 'no view',
+    );
   }
 }
 
