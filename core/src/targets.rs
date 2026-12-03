@@ -358,7 +358,10 @@ fn resolve_with(paths: &Paths, installed: Option<&[(String, i32)]>) -> Result<&'
 }
 
 /// 自动纳入新装第三方应用、移出已卸载的；`ever` 只增不减。
+///
 /// 排除名单里的包不会被加回来，已经在名单里的也会被清掉。
+/// 只在确实有变化时落盘（名单/ever），否则装个应用就白写三次文件；
+/// `installed-last` 每轮都写，它是下一轮比对的基线。
 pub fn autosync(paths: &Paths) -> Result<()> {
     if paths.file("autosync_off").exists() {
         return Ok(());
@@ -371,10 +374,13 @@ pub fn autosync(paths: &Paths) -> Result<()> {
     let mut ever = read_list_opt(paths, "ever");
     let last = read_list_opt(paths, "installed_last");
     let now_pkgs: BTreeSet<String> = now.iter().map(|(p, _)| p.clone()).collect();
+    let mut added: Vec<String> = Vec::new();
+    let mut removed: Vec<String> = Vec::new();
     if !last.is_empty() {
         let gone: BTreeSet<String> = last.iter().filter(|p| !now_pkgs.contains(*p)).cloned().collect();
         let new: Vec<String> = now_pkgs.iter().filter(|p| !last.contains(p)).cloned().collect();
         if !gone.is_empty() {
+            removed = list.iter().filter(|p| gone.contains(*p)).cloned().collect();
             list.retain(|p| !gone.contains(p));
         }
         for pkg in new {
@@ -382,6 +388,7 @@ pub fn autosync(paths: &Paths) -> Result<()> {
                 continue;
             }
             if !list.contains(&pkg) {
+                added.push(pkg.clone());
                 list.push(pkg.clone());
             }
             if !ever.contains(&pkg) {
@@ -389,16 +396,57 @@ pub fn autosync(paths: &Paths) -> Result<()> {
             }
         }
     }
+    let before = list.len();
     list.retain(|p| !deny.contains(p));
+    if list.len() != before {
+        // 被排除的包以前在名单里，这一轮顺手清掉了，也算「移出」。
+        for p in read_list(paths) {
+            if deny.contains(&p) && !removed.contains(&p) {
+                removed.push(p);
+            }
+        }
+    }
     list.sort();
     list.dedup();
     ever.sort();
     ever.dedup();
-    let installed_now: Vec<String> = now_pkgs.into_iter().collect();
-    write_list(paths, &list)?;
-    write_ever(paths, &ever)?;
+    let list_changed = read_list(paths) != list;
+    let ever_changed = read_list_opt(paths, "ever") != ever;
+    if list_changed {
+        write_list(paths, &list)?;
+    }
+    if ever_changed {
+        write_ever(paths, &ever)?;
+    }
+    let mut installed_now: Vec<String> = now_pkgs.into_iter().collect();
+    installed_now.sort();
     write_installed_last(paths, &installed_now)?;
+    if !added.is_empty() || !removed.is_empty() {
+        // 自动纳入是改动用户可见行为的动作，留一行可追溯的日志。
+        let mut msg = String::from("自动同步");
+        if !added.is_empty() {
+            msg.push_str(&format!("：纳入 {} 个（{}）", added.len(), names(&added, 4)));
+        }
+        if !removed.is_empty() {
+            if !added.is_empty() {
+                msg.push('，');
+            } else {
+                msg.push('：');
+            }
+            msg.push_str(&format!("移出 {} 个（{}）", removed.len(), names(&removed, 4)));
+        }
+        let _ = crate::boot::log(paths, &msg);
+    }
     Ok(())
+}
+
+/// 日志里列前几个包名，多的用「等」带过，避免一行几百字。
+fn names(list: &[String], max: usize) -> String {
+    let mut s = list.iter().take(max).cloned().collect::<Vec<_>>().join("、");
+    if list.len() > max {
+        s.push_str(" 等");
+    }
+    s
 }
 
 fn read_list_opt(paths: &Paths, id: &str) -> Vec<String> {

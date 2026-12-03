@@ -168,7 +168,9 @@ static void WatchPackages() {
     }
     if (!hit) continue;
     auto now = std::chrono::steady_clock::now();
-    if (now - last < std::chrono::seconds(1)) continue;
+    // 装/更新应用会连着写好几次 packages.list，1 秒去抖太短（一次安装风暴能触发
+    // 四五轮完整 refresh）；3 秒足够吸收突发，又不会让用户等太久看到新应用进名单。
+    if (now - last < std::chrono::seconds(3)) continue;
     last = now;
     LOGI("packages.list changed; refreshing targets");
     RefreshTargets();
