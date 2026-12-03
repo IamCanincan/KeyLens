@@ -602,12 +602,13 @@ cmd_tricky_drop_patch() {
     kv scope "$scope"
 }
 
-# 用法：keybox-save <base64(xml)>；写到当前后端的活动 keybox
+# 用法：keybox-save [backend=<id>] <base64(xml)>；写到该后端的活动 keybox（缺省=探测结果）
 cmd_keybox_save() {
-    local enc="${1:-}" bcmd dir target tmp bytes st ac kbc kbmsg
+    local raw="${1:-}" enc bcmd dir target tmp bytes st ac kbc kbmsg
 
     require_runnable || return 1
-    detect_backend "$MODDIR"
+    kl_bind_backend "$raw" || return 1
+    enc="$KL_ARG_REST"
     [ -n "$enc" ] || { echo "keybox 内容为空" >&2; return 1; }
     [ "${#enc}" -le 180000 ] || { echo "keybox 过大（上限约 128KB）" >&2; return 1; }
     bcmd=$(find_base64) || { echo "缺少 base64 命令" >&2; return 1; }

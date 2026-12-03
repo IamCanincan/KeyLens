@@ -2434,7 +2434,8 @@ pub fn teesim_save_overrides(payload: &str) {
 }
 
 /// 当前后端的 keybox 路径（teesim 以 config 里的 default.keybox 为准）。
-fn keybox_path_for(p: &Paths, id: BackendId) -> std::path::PathBuf {
+/// P3.4 起这也是 `adapters::BackendAdapter::keybox_path` 的实现，别再写第二份。
+pub(crate) fn keybox_path_for(p: &Paths, id: BackendId) -> std::path::PathBuf {
     match id {
         BackendId::Tricky => p.tstore_dir.join("keybox.xml"),
         BackendId::Omk => p.omk_dir.join("keybox.xml"),
@@ -2472,14 +2473,19 @@ fn keybox_path_for(p: &Paths, id: BackendId) -> std::path::PathBuf {
 }
 
 /// cmd_keybox_save：base64 XML → 结构校验 → 备份 → 落盘（600）。
-pub fn keybox_save(payload: &str) {
+/// 参数可带 `backend=<id>` 前缀（P3.4），缺省仍是探测出来的后端。
+pub fn keybox_save(arg: &str) {
     let root = Root::from_env();
     let p = Paths::new(&root);
     if backends_conflict(&p) {
         eprintln_ok!("{}", CONFLICT_MSG);
         std::process::exit(1);
     }
-    let b = backend::detect(&p);
+    let (want, payload) = split_backend_arg(arg);
+    let b = match want {
+        Some(id) => backend::by_id(&p, id),
+        None => backend::detect(&p),
+    };
     if payload.is_empty() {
         eprintln_ok!("keybox 内容为空");
         std::process::exit(1);
@@ -2502,7 +2508,12 @@ pub fn keybox_save(payload: &str) {
         eprintln_ok!("keybox 结构不合格（{}）：{}", bname, msg);
         std::process::exit(1);
     }
-    let target = keybox_path_for(&p, b.id);
+    let adapter = crate::adapters::adapter(&p, b.id)
+        .unwrap_or_else(|| {
+            eprintln_ok!("这个后端不支持写 keybox");
+            std::process::exit(1);
+        });
+    let target = adapter.keybox_path();
     let marks: Vec<String> = vec![std::env::var("KL_LOCK_MARK").unwrap_or_else(|_| {
         p.module_prop.parent().and_then(|m| m.file_name()).map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "keylens".to_string())
     })];
@@ -2512,14 +2523,7 @@ pub fn keybox_save(payload: &str) {
         std::process::exit(1);
     }
     let bak = b.dir.join("keybox.xml.bak");
-    let ok = commit_target(&target, &data, Some(&bak));
-    if ok {
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o600));
-        }
-    }
+    let ok = adapter.write_keybox(&data, Some(&bak));
     crate::lock::release(&lockdir);
     if !ok {
         eprintln_ok!("写入失败：{}", target.display());

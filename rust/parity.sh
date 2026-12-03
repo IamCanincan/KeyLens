@@ -1293,6 +1293,79 @@ BADKB='<Keybox><Key algorithm="ec"/></Keybox>'
 BADPL=$(printf '%s' "$BADKB" | base64 | tr -d '\n')
 chk 'keybox-save：结构不合格拒绝' "$(sh "$T/kb.sh" "$BADPL" 2>&1 | sed 's/kb-root-[sr]/kb-root/g')" "$(KEYLENS_ROOT="$KBR" "$B" keybox-save "$BADPL" 2>&1 | sed 's/kb-root-[sr]/kb-root/g')"
 
+echo "── keybox-save backend=（P3.4：落盘路径跟着 backend= 走）──"
+mk_kb3_harness() { # <root>
+  {
+    echo 'TAB=$(printf "\t")'
+    echo 'NL=$(printf "\nX"); NL=${NL%X}'
+    echo '. module/lib/core.sh'
+    echo '. module/lib/tools.sh'
+    echo '. module/lib/backend.sh'
+    echo '. module/lib/lock.sh'
+    echo 'kv() { printf "%s=%s\n" "$1" "$2"; }'
+    echo 'log_info() { :; }'
+    echo 'commit_backend_file() { [ -f "$1" ] && cp "$1" "$1.bak"; cp "$2" "$1"; }'
+    echo 'backend_name() { case "$KL_BACKEND" in teesim) echo "TEE Simulator";; omk) echo "OhMyKeymint";; *) echo "Tricky Store";; esac; }'
+    echo "MODDIR='$PWD/module'"
+    echo "TSTORE_DIR='$1/data/adb/tricky_store'"
+    echo "TEESIM_DIR='$1/data/adb/teesim'"
+    echo "TEESIM_CONFIG='$1/data/adb/teesim/config.json'"
+    echo "OMK_DIR='$1/data/misc/keystore/omk'"
+    echo "OMK_INJECTOR='$1/data/misc/keystore/omk/injector.toml'"
+    echo "OMK_STATE_DIR='$1/data/adb/omk'"
+    echo "TRICKY_MODULE='$1/data/adb/modules/tricky_store'"
+    echo "TEESIM_MODULE='$1/data/adb/modules/none-teesim'"
+    echo "OMK_MODULE='$1/data/adb/modules/none-omk'"
+    echo "LOCK_TIMEOUT=2"
+  } > "$T/kb3.sh"
+  sed -n '/^webui_lock() {/,/^}/p' module/webui.sh >> "$T/kb3.sh"
+  sed -n '/^require_runnable() {/,/^}/p' module/webui.sh >> "$T/kb3.sh"
+  sed -n '/^backend_keybox_path() {/,/^}/p' module/webui.sh >> "$T/kb3.sh"
+  sed -n '/^cmd_keybox_save() {/,/^}/p' module/lib/write.sh >> "$T/kb3.sh"
+  echo 'cmd_keybox_save "$1"' >> "$T/kb3.sh"
+}
+# 三家"都在"：tricky 模块启用（探测结果 = tricky），teesim 的 keybox 文件名由
+# config 的 default.keybox 决定，omk 是固定 keybox.xml。
+mk_kb3_fixture() { # <root>
+  mkdir -p "$1/data/adb/modules/tricky_store" "$1/data/adb/tricky_store" \
+           "$1/data/adb/teesim" "$1/data/misc/keystore/omk" "$1/data/adb/omk"
+  printf '<AndroidAttestation><Keybox><Key algorithm="ec"><PrivateKey>p</PrivateKey><CertificateChain><Certificate>c</Certificate></CertificateChain></Key></Keybox></AndroidAttestation>\n' \
+    > "$1/data/adb/tricky_store/keybox.xml"
+  printf '{"profiles":{"default":{"keybox":"kb-teesim.xml","apps":[]}}}\n' \
+    > "$1/data/adb/teesim/config.json"
+}
+KB3S="$T/kb3root-s"; KB3R="$T/kb3root-r"
+mk_kb3_fixture "$KB3S"; mk_kb3_fixture "$KB3R"
+mk_kb3_harness "$KB3S"
+KB3_TS='<AndroidAttestation><Key algorithm="ecdsa"><PrivateKey>p</PrivateKey><Certificate>c1</Certificate><Certificate>c2</Certificate></Key></AndroidAttestation>'
+KB3_TS_PL=$(printf '%s' "$KB3_TS" | base64 | tr -d '\n')
+chk 'keybox-save backend=teesim：输出' \
+    "$(sh "$T/kb3.sh" "backend=teesim $KB3_TS_PL" 2>&1 | sed 's/kb3root-[sr]/kb3root/g')" \
+    "$(KEYLENS_ROOT="$KB3R" "$B" keybox-save "backend=teesim $KB3_TS_PL" 2>&1 | sed 's/kb3root-[sr]/kb3root/g')"
+chk 'keybox-save backend=teesim：写到 config 里的文件名' \
+    "$(cat "$KB3S/data/adb/teesim/kb-teesim.xml" 2>/dev/null)" "$(cat "$KB3R/data/adb/teesim/kb-teesim.xml" 2>/dev/null)"
+chk 'keybox-save backend=teesim：tricky keybox 没被动' \
+    "$(cat "$KB3S/data/adb/tricky_store/keybox.xml")" "$(cat "$KB3R/data/adb/tricky_store/keybox.xml")"
+KB3_OMK='<Key algorithm="ec"><NumberOfCertificates>1</NumberOfCertificates><PrivateKey>-----BEGIN PRIVATE KEY-----
+x
+-----END PRIVATE KEY-----</PrivateKey><Certificate>c</Certificate></Key>'
+KB3_OMK_PL=$(printf '%s' "$KB3_OMK" | base64 | tr -d '\n')
+chk 'keybox-save backend=omk：输出' \
+    "$(sh "$T/kb3.sh" "backend=omk $KB3_OMK_PL" 2>&1 | sed 's/kb3root-[sr]/kb3root/g')" \
+    "$(KEYLENS_ROOT="$KB3R" "$B" keybox-save "backend=omk $KB3_OMK_PL" 2>&1 | sed 's/kb3root-[sr]/kb3root/g')"
+chk 'keybox-save backend=omk：写到 keybox.xml' \
+    "$(cat "$KB3S/data/misc/keystore/omk/keybox.xml" 2>/dev/null)" "$(cat "$KB3R/data/misc/keystore/omk/keybox.xml" 2>/dev/null)"
+# 校验也按 backend= 分叉：tricky 能过的单证书 XML，teesim 那边必须拒（要求 ≥2 张证书）
+chk 'keybox-save backend=teesim：结构不合格的报错一致' \
+    "$(sh "$T/kb3.sh" "backend=teesim $KBPL" 2>&1 | sed 's/kb3root-[sr]/kb3root/g')" \
+    "$(KEYLENS_ROOT="$KB3R" "$B" keybox-save "backend=teesim $KBPL" 2>&1 | sed 's/kb3root-[sr]/kb3root/g')"
+sh "$T/kb3.sh" "backend=zzz $KB3_TS_PL" >/dev/null 2>"$T/kb3-e1"; kb3_rc1=$?
+KEYLENS_ROOT="$KB3R" "$B" keybox-save "backend=zzz $KB3_TS_PL" >/dev/null 2>"$T/kb3-e2"; kb3_rc2=$?
+chk 'keybox-save backend=：未知后端退出码一致' "$kb3_rc1" "$kb3_rc2"
+chk 'keybox-save backend=：未知后端报错一致' "$(cat "$T/kb3-e1")" "$(cat "$T/kb3-e2")"
+chk 'keybox-save backend=：只有前缀没内容' \
+    "$(sh "$T/kb3.sh" 'backend=omk' 2>&1)" "$(KEYLENS_ROOT="$KB3R" "$B" keybox-save 'backend=omk' 2>&1)"
+
 echo "── backup-restore（还原 + 保留权限）──"
 mk_br_harness() { # <root>
   {

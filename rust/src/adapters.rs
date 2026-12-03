@@ -13,9 +13,11 @@
 use std::path::{Path, PathBuf};
 
 use crate::backend::{BackendId, Paths};
-use crate::read_cmds::{omk_scoop, omk_scoop_rewrite, teesim_apps, teesim_apps_rewrite};
+use crate::read_cmds::{
+    commit_target, keybox_path_for, omk_scoop, omk_scoop_rewrite, teesim_apps, teesim_apps_rewrite,
+};
 
-/// 一个后端的最小读写面。P3 只要求名单；keybox 与补丁留给 P3.4。
+/// 一个后端的最小读写面。P3.1/P3.2 是名单，P3.4 补 keybox；补丁与身份留给后面。
 pub trait BackendAdapter {
     fn id(&self) -> BackendId;
     /// 名单文件路径（界面展示用）。
@@ -24,6 +26,32 @@ pub trait BackendAdapter {
     fn read_targets(&self) -> std::io::Result<Vec<String>>;
     /// 覆盖写名单；内容没变返回 `Ok(false)`。
     fn write_targets(&self, entries: &[String]) -> std::io::Result<bool>;
+    /// 这个后端实际会读的 keybox 路径（TEESim 要看 config 里的 default.keybox）。
+    fn keybox_path(&self) -> PathBuf;
+    /// 原样读 keybox；文件不存在返回 `Ok(None)`（不是错误：迁移残留、还没换过）。
+    fn read_keybox(&self) -> std::io::Result<Option<Vec<u8>>> {
+        match std::fs::read(self.keybox_path()) {
+            Ok(v) => Ok(Some(v)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+    /// 备份后原子替换 keybox，成功时钉 0600；返回是否写入（`false` = 失败）。
+    ///
+    /// 三家只有路径不同，落盘语义共用：与命令层的 `commit_target` 完全一致
+    /// （先 copy 旧文件到 `.bak`，再同目录临时文件 rename），校验/加锁/日志留在命令层。
+    fn write_keybox(&self, xml: &[u8], backup: Option<&Path>) -> bool {
+        let path = self.keybox_path();
+        let ok = commit_target(&path, xml, backup);
+        if ok {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
+            }
+        }
+        ok
+    }
 }
 
 /// 按 id 取适配器。三家名单都走同一套接口；`None` 留给以后可能不支持写适配的后端。
@@ -57,6 +85,10 @@ impl BackendAdapter for TrickyAdapter<'_> {
 
     fn target_path(&self) -> PathBuf {
         self.path()
+    }
+
+    fn keybox_path(&self) -> PathBuf {
+        self.p.tstore_dir.join("keybox.xml")
     }
 
     fn read_targets(&self) -> std::io::Result<Vec<String>> {
@@ -108,6 +140,12 @@ impl BackendAdapter for TeesimAdapter<'_> {
         self.p.teesim_config.clone()
     }
 
+    /// 与 `read_cmds::keybox_path_for` 同一份解析：config 的 `default.keybox` 是文件名时
+    /// 相对 teesim 目录，绝对路径原样用，没有这个键就退回 `keybox.xml`。
+    fn keybox_path(&self) -> PathBuf {
+        keybox_path_for(self.p, BackendId::Teesim)
+    }
+
     fn read_targets(&self) -> std::io::Result<Vec<String>> {
         match std::fs::read(self.target_path()) {
             Ok(buf) => teesim_apps(&buf).ok_or_else(|| unrecognized("config.json")),
@@ -151,6 +189,10 @@ impl BackendAdapter for OmkAdapter<'_> {
 
     fn target_path(&self) -> PathBuf {
         self.p.omk_injector.clone()
+    }
+
+    fn keybox_path(&self) -> PathBuf {
+        self.p.omk_dir.join("keybox.xml")
     }
 
     fn read_targets(&self) -> std::io::Result<Vec<String>> {
@@ -348,6 +390,49 @@ mod tests {
         );
         assert_eq!(adapter(&p, BackendId::Teesim).unwrap().target_path(), p.teesim_config);
         assert_eq!(adapter(&p, BackendId::Omk).unwrap().target_path(), p.omk_injector);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn teesim_keybox_path_follows_config_default() {
+        let root = tmp("teesim-kb");
+        let p = paths(&root);
+        fs::create_dir_all(p.teesim_config.parent().unwrap()).unwrap();
+        fs::write(
+            &p.teesim_config,
+            r#"{"profiles":{"default":{"keybox":"kb-teesim.xml","apps":[]}}}"#,
+        )
+        .unwrap();
+        let a = adapter(&p, BackendId::Teesim).unwrap();
+        assert_eq!(a.keybox_path(), p.teesim_dir.join("kb-teesim.xml"));
+
+        // 没有 default.keybox 时退回 keybox.xml（与 shell 的 backend_keybox_path 一致）。
+        fs::write(&p.teesim_config, r#"{"profiles":{"default":{"apps":[]}}}"#).unwrap();
+        assert_eq!(adapter(&p, BackendId::Teesim).unwrap().keybox_path(), p.teesim_dir.join("keybox.xml"));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn keybox_roundtrip_uses_backend_path_and_writes_backup() {
+        let root = tmp("kb-write");
+        let p = paths(&root);
+        fs::create_dir_all(&p.tstore_dir).unwrap();
+        let a = adapter(&p, BackendId::Tricky).unwrap();
+        // 文件不存在 = 还没换过，不是错误。
+        assert_eq!(a.read_keybox().unwrap(), None);
+
+        let bak = p.tstore_dir.join("keybox.xml.bak");
+        // 替换前就存在的文件才会进备份：先放一份旧的，确认备份拿的是旧内容。
+        fs::write(a.keybox_path(), b"OLD").unwrap();
+        assert!(a.write_keybox(b"<kb>new</kb>", Some(&bak)));
+        assert_eq!(a.read_keybox().unwrap().unwrap(), b"<kb>new</kb>");
+        assert_eq!(fs::read(&bak).unwrap(), b"OLD");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(a.keybox_path()).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600, "keybox 必须钉 0600");
+        }
         let _ = fs::remove_dir_all(&root);
     }
 }
