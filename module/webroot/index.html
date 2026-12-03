@@ -202,8 +202,11 @@ md-card.card.panel > .sec > .sec-h{padding-inline:0;margin-bottom:8px}
    行是一块面：首行上角 28、末行下角 28、中间行 8，行距 2 —— 整组看起来是
    一个大圆角容器被行切开，缝里露出页面底色。 */
 #view md-list{display:block}
-#view md-list.entry-group{display:flex;flex-direction:column;gap:2px;padding:0}
-#view md-list.entry-group md-list-item{margin-bottom:0}
+/* 主页的三个入口是三块各自独立的板块（主人 12:17：「板块不应是分离的吗」）：
+   每行自己一张 28px 整圆的卡、之间留 12px —— 不是一组被切开的连续容器。 */
+#view md-list.entry-group{display:block;padding:0}
+#view md-list.entry-group md-list-item{margin-bottom:12px;border-radius:var(--kl-r-xl)!important}
+#view md-list.entry-group md-list-item:last-child{margin-bottom:0}
 #view md-list md-list-item{border-radius:var(--kl-r-xs);margin-bottom:2px}
 #view md-list md-list-item:first-child{border-top-left-radius:var(--kl-r-xl);border-top-right-radius:var(--kl-r-xl)}
 #view md-list md-list-item:last-child{border-bottom-left-radius:var(--kl-r-xl);border-bottom-right-radius:var(--kl-r-xl);margin-bottom:0}
