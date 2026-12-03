@@ -75,7 +75,9 @@ function rowSkin() {
       + ':host([data-tone="ok"]) .trailing{color:var(--kl-ok)!important}'
       + ':host([data-tone="warn"]) .trailing{color:var(--kl-warn)!important}'
       + ':host([data-tone="bad"]) .trailing{color:var(--kl-bad)!important}'
-      + '.item{background:var(--md-sys-color-surface-container)!important;border-radius:inherit!important}'
+      /* 行底色取 --kl-row-bg：默认与卡片同档，卡内（.panel）再亮一档 ——
+         外层只改自定义属性，shadow 里的规则不用重写。 */
+      + '.item{background:var(--kl-row-bg,var(--md-sys-color-surface-container-high))!important;border-radius:inherit!important}'
       + '.leading-slot{top:50%!important;transform:translateY(-50%)!important}'
       /* 组件把正文块按 top:14px 定死：单行行只剩上半截字，双行也偏上。
          和图标/行尾一样在 50% 处居中，行高变化时文字仍在视觉中轴。 */
@@ -101,6 +103,24 @@ export function list(items) {
 export function avatar(iconName) {
   const s = h('span', 'ic-avatar', iconName);
   s.setAttribute('slot', 'start');
+  s.setAttribute('aria-hidden', 'true');
+  return s;
+}
+
+/* 行首图标方块（Opticon 的 IconTile）：40px 见方、小圆角、图标 22px。
+   与 .ic-avatar 的区别是有底色 —— 一个区块里几行并排时，色块让左缘对齐
+   看得见，而图标本身的颜色退到 on-surface-variant，不跟内容抢。 */
+export function tile(iconName, cls) {
+  const s = h('span', 'tile' + (cls ? ' ' + cls : ''), iconName);
+  s.setAttribute('slot', 'start');
+  s.setAttribute('aria-hidden', 'true');
+  return s;
+}
+
+/* 英雄卡右上的水印图标：132px、10% 不透明、探出卡角 —— Opticon 用它给整张
+   卡一个"这里是讲什么"的底纹，装饰性的，读屏跳过。 */
+export function watermark(iconName) {
+  const s = h('span', 'hero-watermark', iconName);
   s.setAttribute('aria-hidden', 'true');
   return s;
 }
@@ -197,7 +217,9 @@ function selfCheck() {
       supporting: '命令 ' + S.contract.commands.split(' ').filter(Boolean).length + ' 条 · 界面要 api=' + EXPECT_API }),
     item({ headline: '执行身份', trailing: S.env.root_user === '0' ? 'root' : 'uid ' + (S.env.root_user || '?') }),
     item({ headline: '设备与系统', supporting: (S.env.device || '?') + ' · Android ' + (S.env.android || '?') + ' (sdk ' + (S.env.sdk || '?') + ', ' + (S.env.build_type || '?') + ')' }),
-    item({ headline: '主题', trailing: S.theme, supporting: '视口 ' + Math.round(document.documentElement.clientWidth) + ' CSS px · 系统深色 ' + (S.env.sys_dark === '1' ? '是' : '否') + ' · ' + insetNote() }),
+    item({ headline: '主题', trailing: S.theme,
+      supporting: '视口 ' + Math.round(document.documentElement.clientWidth) + 'px · 系统'
+        + (S.env.sys_dark === '1' ? '深色' : '浅色') + ' · ' + insetNote() }),
   ]));
   c.appendChild(s);
   return c;
@@ -767,7 +789,7 @@ export function renderFunc() {
   const l = h('md-list');
   entries.forEach(function (e) {
     const it = item({ headline: e[2], supporting: e[3], interactive: true });
-    it.appendChild(avatar(e[1]));
+    it.appendChild(tile(e[1]));
     const ic = h('span', 'nav-ic', ICON.next);
     ic.setAttribute('slot', 'end');
     it.appendChild(ic);
@@ -1047,8 +1069,8 @@ const BACKENDS = [
    不给它一档的话，这种后端会被画成"未安装"，用户按提示去装模块反而把配置文件盖掉。 */
 const BSTATE = {
   active: ['ok', '启用'],
-  disabled: ['warn', '已禁用（模块目录里有 disable）'],
-  'config-only': ['warn', '只有配置文件残留（模块没装）'],
+  disabled: ['warn', '已禁用'],
+  'config-only': ['warn', '只剩配置'],
   absent: ['none', '未安装'],
 };
 /* 能力位由命令层给（caps 逗号串，见 rust/src/backends.rs 的 caps_csv）。
@@ -1084,18 +1106,20 @@ function backendMatrix() {
     const cur = st.backend === b[0];
     const state = stateOf(b[0]);
     const rep = BSTATE[state] || ['none', '读不到状态'];
-    /* 支持行：有 backends 时讲"版本 + 这一版能做什么"，没有时退回"它管哪几个文件"。
-       版本读不到（'-'）就整个不出现，别写成 "v-"。 */
+    /* 副行只报版本：能力位一长就折行，把行尾状态挤到文字中间（截图里
+       「● 启用」就这么卡在「热生效 · 拦截」旁边）。能力位挪到列表下面一行说。 */
     const ver = r && r.version && r.version !== '-' ? 'v' + r.version : '';
     const caps = r ? capsLabel(r.caps) : '';
-    const sup = [ver, caps].filter(Boolean).join(' · ') || b[3];
+    const why = state === 'disabled' ? '模块目录里有 disable'
+      : state === 'config-only' ? '配置文件还在，模块没装' : '';
+    const sup = [ver, cur ? '' : why].filter(Boolean).join(' · ') || b[3];
     const it = item({
       headline: b[1],
-      supporting: cur ? '当前生效的就是这一家 · ' + sup : sup,
+      supporting: sup,
       trailing: (cur ? '● ' : '') + (state ? rep[1] : '读不到'),
       tone: cur ? 'ok' : rep[0],
     });
-    it.appendChild(avatar(b[4]));
+    it.appendChild(tile(b[4]));
     return it;
   })));
   if (st.conflict === '1') {
@@ -1106,7 +1130,10 @@ function backendMatrix() {
     s.appendChild(h('p', 'hint', '版本与能力这次没读到（backends 命令失败），右列只是状态。'
       + '回到本页点一下重新读取可以再试。'));
   } else if (rows.length) {
-    s.appendChild(h('p', 'hint', '右列是模块状态，"v版本 · 能力"那一行是这一版能做什么。'
+    const curRow = by[st.backend];
+    const curCaps = curRow ? capsLabel(curRow.caps) : '';
+    s.appendChild(h('p', 'hint', '右列是模块状态；标着 ● 的那一行就是「当前生效的就是这一家」。'
+      + (curCaps ? '这一版能做的事：' + curCaps + '。' : '')
       + '三家抢同一个 keymint HAL，同一时间只能有一家生效 —— 换一家先禁用现在这家，再启用目标那家，然后回到本页重新读取。'));
   } else {
     s.appendChild(h('p', 'hint', '只想换一家：先在 Manager 里把现在这家禁用（或卸载），再启用目标那家，然后回到本页重新读取。'));
@@ -1156,8 +1183,9 @@ function doctorBlock(statEl) {
     statEl.className = 'hero-v' + (ds[1] ? ' is-' + ds[1] : '');
   }
   const acts = h('div', 'acts');
-  acts.appendChild(button(S.doctor ? '重新体检' : '运行体检', { variant: 'tonal', icon: ICON.ok, on: run }));
-  wrap.appendChild(acts);
+  /* 英雄卡底色就是 primary-container：tonal 按钮在这上面和底色几乎同色（浅色
+     主题里几乎看不见），换成 filled —— 落在卡上是深色的一颗，对比明确。 */
+  acts.appendChild(button(S.doctor ? '重新体检' : '运行体检', { variant: 'filled', icon: ICON.ok, on: run }));  wrap.appendChild(acts);
   const box = h('div');
   wrap.appendChild(box);
   function run() {
@@ -1762,8 +1790,8 @@ function autoSyncCard() {
     item({ headline: '日志', trailing: bytesLabel(st.log_bytes),
       supporting: (st.log_lines || '?') + ' 行 · ' + (st.log_file || '') }),
   ]);
-  rows.children[0].appendChild(avatar('refresh'));
-  rows.children[1].appendChild(avatar('article'));
+  rows.children[0].appendChild(tile('refresh'));
+  rows.children[1].appendChild(tile('article'));
   s.appendChild(rows);
   const acts = h('div', 'acts');
   /* 命令层回来的就是同步**之后**的条数（shell 与 Rust 同口径：`count` = 目标文件行数）——

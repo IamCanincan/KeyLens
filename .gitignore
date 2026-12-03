@@ -42,3 +42,7 @@ rust/target/
 # 发布包里临时放二进制/打包目录，不入库（CI 的 keylens-module-aarch64 才带）
 module/bin/
 stage/
+
+# local UI screenshot output (tools/md3e-build/shots.mjs)
+shots/
+

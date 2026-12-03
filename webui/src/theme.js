@@ -16,10 +16,27 @@
  *===========================================================================*/
 
 /* 只重着色"accent 染出来的"那几个角色：主行动按钮（primary ×4）与选中态
-   （secondary-container ×2）。tertiary/error/surface 系不动 —— 状态着色与
-   表面层次跟色相无关。 */
+   （secondary-container ×2）。tertiary/error 不动 —— 状态着色与色相无关。 */
 const ROLES = ['primary', 'on-primary', 'primary-container', 'on-primary-container',
   'secondary-container', 'on-secondary-container'];
+
+/* 表面层也带一点种子色的色相：安卓的动态配色里 surface 系是"中性色带一点主色"，
+   卡片深一层浅一层都看得出生在同一个色系里。只染色相、明度照抄库里的，
+   彩度压在很低的档位上（太高会变成粉红大底，正文的对比度也会开始抖）。 */
+const SURF_ROLES = ['surface', 'surface-container-lowest', 'surface-container-low',
+  'surface-container', 'surface-container-high', 'surface-container-highest',
+  'outline-variant'];
+
+/* 每个表面角色染多少彩度：容器类最多，outline-variant（描边）几乎不染。 */
+const SURF_TINT = {
+  'surface': 1.8,
+  'surface-container-lowest': 2.2,
+  'surface-container-low': 2.4,
+  'surface-container': 2.6,
+  'surface-container-high': 2.8,
+  'surface-container-highest': 3.0,
+  'outline-variant': 1.2,
+};
 
 /* 取不到系统种子时的兜底：不是"我喜欢的紫"（MD3E 的默认就是那支紫），
    而是这台机器框架自己的默认强调色 —— framework-res.apk 的
@@ -134,10 +151,11 @@ let note = '';
 
 function readRoleDefaults(theme){
   const st = document.documentElement.style;
-  ROLES.forEach(function (r){ st.removeProperty('--md-sys-color-' + r); });
+  const all = ROLES.concat(SURF_ROLES);
+  all.forEach(function (r){ st.removeProperty('--md-sys-color-' + r); });
   const cs = getComputedStyle(document.documentElement);
   const out = {};
-  ROLES.forEach(function (r){
+  all.forEach(function (r){
     const v = (cs.getPropertyValue('--md-sys-color-' + r) || '').trim();
     const m = /^#([0-9a-fA-F]{6})$/.exec(v);
     out[r] = m ? srgbToOklch(parseInt(m[1].slice(0, 2), 16), parseInt(m[1].slice(2, 4), 16), parseInt(m[1].slice(4, 6), 16)) : null;
@@ -177,6 +195,14 @@ export function applyAccent(env){
     if (!d[r]) return;
     st.setProperty('--md-sys-color-' + r,
       'oklch(' + (d[r].L * 100).toFixed(1) + '% ' + Math.min(0.37, d[r].C * ratio).toFixed(4) + ' ' + hue.toFixed(1) + ')');
+  });
+  /* 表面层：明度照抄、色相跟着种子、彩度只加一点点（见 SURF_TINT 的注释）。 */
+  SURF_ROLES.forEach(function (r){
+    if (!d[r]) return;
+    const tint = SURF_TINT[r] || 2;
+    const c = Math.min(0.055, d[r].C * tint + 0.004);
+    st.setProperty('--md-sys-color-' + r,
+      'oklch(' + (d[r].L * 100).toFixed(1) + '% ' + c.toFixed(4) + ' ' + hue.toFixed(1) + ')');
   });
   note = '强调色 ' + hex + '（' + src + '）· 色相 ' + Math.round(hue) + '°';
 }
