@@ -5,8 +5,9 @@
 
 ## 0. 一句话现状
 
-P1（多后端模型）、P2（`backends` 命令）、P3.1（Tricky 名单适配器）已完成并推送；
-**下一步是 P3.2：把 TEESim / OMK 的名单适配器补进 `rust/src/adapters.rs`**。
+P1（多后端模型）、P2（`backends` 命令）、P3.1（Tricky 名单适配器）、P3.2（TEESim / OMK
+名单适配器）已完成并推送；**下一步是 P3.3：命令层 `targets` / `restore-apps` /
+`remove-apps` 加 `backend=<id>`，内部改走适配器**。
 
 ## 1. 仓库与分支
 
@@ -22,6 +23,7 @@ P1（多后端模型）、P2（`backends` 命令）、P3.1（Tricky 名单适配
   | `8877d9d` | P2：`backends` 命令（Rust + shell 双侧） |
   | `8726d10` | P3.1：`rust/src/adapters.rs` 骨架 + `TrickyAdapter` + 4 条单测 |
   | （chore） | `teesim_apps` / `omk_scoop` 从私有改为 `pub(crate)`，供 P3.2 复用 |
+  | `31f2cbb` | P3.2：`TeesimAdapter` / `OmkAdapter` + 4 条单测；工厂三家都返回 `Some` |
 
 - 远端已推送同名分支。`git log --oneline main..refactor/three-backends` 可看全部。
 
@@ -59,70 +61,55 @@ P1（多后端模型）、P2（`backends` 命令）、P3.1（Tricky 名单适配
   字段之间是 TAB；版本取不到写 `-`。shell 侧实现在 `module/webui.sh` 的 `cmd_backends()`，
   已与 Rust 对齐并跑过 `rust/parity.sh`。
 
-### 3.2 `rust/src/adapters.rs`（当前文件，约 170 行）
+### 3.2 `rust/src/adapters.rs`（当前文件，约 360 行）
 
 - `trait BackendAdapter`：`id()` / `target_path()` / `read_targets()` / `write_targets()`；
 - `TrickyAdapter`：`target.txt` 行式，读时保留 `pkg?` / `pkg!` 修饰、跳过 `#` 与空行；
-  写时 trim → 排序 → 去重 → 整份覆盖，**内容相同返回 `Ok(false)` 不落盘**；
-  落盘走同目录 `.tmp` + rename + `chmod 600`；文件不存在＝空名单。
-- `adapter(&Paths, BackendId) -> Option<Box<dyn BackendAdapter + '_>>`：目前只有 Tricky 返回 `Some`，
-  TEESim / OMK 返回 `None`（**这就是 P3.2 要改的地方**）。
-- 单测 4 条，覆盖原样 token、缺文件、排序去重幂等、清空。
+  写时 trim → 排序 → 去重 → 整份覆盖，内容相同返回 `Ok(false)` 不落盘；文件不存在＝空名单。
+- `TeesimAdapter`：`target_path()` = `p.teesim_config`；读走 `read_cmds::teesim_apps`
+  （缺文件＝空名单），写走 `teesim_apps_rewrite`，**保序**、不重排 JSON、不动其它键；
+  读旧字节 → 比较新字节，相同返回 `Ok(false)`；结构认不出返回
+  `InvalidData`「config.json 结构不认识，拒绝改写」且不落盘；配置文件不存在时写报
+  `NotFound`「配置不存在：<path>」。
+- `OmkAdapter`：`target_path()` = `p.omk_injector`；读 `omk_scoop`、写 `omk_scoop_rewrite`，
+  保留注释与其它键，错误文案「injector.toml 结构不认识，拒绝改写」。
+- `adapter(&Paths, BackendId) -> Option<Box<dyn BackendAdapter + '_>>`：三家都返回 `Some`。
+- 落盘统一走 `write_atomic(&Path, &[u8])`：同目录 `.tmp` + rename + `chmod 600`。
+- 单测 8 条：Tricky 4 条（原样 token、缺文件、排序去重幂等、清空）+ P3.2 新增 4 条
+  （TEESim 往返且保留其它键、OMK 往返且保留注释、结构不认识时拒写且原文不变、工厂
+  `target_path` 指向正确文件）。
 
-## 4. 下一步：P3.2（TEESim / OMK 名单适配器）
+## 4. 下一步：P3.3（命令层 `backend=`）
 
-### 4.1 直接可复用的现成函数
+范围：`targets` / `restore-apps` / `remove-apps` 加 `backend=<id>`（缺省 `primary()`），
+老的 `tricky-*` / `teesim-*` / `omk-*` 保留为薄别名，内部改成「解析 backend → 调适配器」。
 
-在 `rust/src/read_cmds.rs` 里（都已 `pub(crate)`）：
+### 4.1 现状入口
 
-- `teesim_apps(buf: &[u8]) -> Option<Vec<String>>` —— 解析 `config.json` 的 `default.apps`；
-- `teesim_apps_rewrite(text: &[u8], items: &[String]) -> Option<Vec<u8>>` —— 只替换
-  `default.apps` 数组，保序、保其它键，失败返回 `None`；
-- `omk_scoop(buf: &[u8]) -> Option<Vec<String>>` —— 解析 `injector.toml` 的 `scoop = [...]`；
-- `omk_scoop_rewrite(text: &[u8], items: &[String]) -> Option<Vec<u8>>` —— 只替换 `scoop` 数组的
-  元素，保留注释与其它键。
+- `read_cmds.rs` 里 `add_target_apps(b: &Backend, req)` / `remove_target_apps(b, req)` 已经按
+  `&Backend` 分派（`BackendId::Teesim => teesim_apps...` 等），可以改成走 `adapter()`。
+- 写名单的现有实现还有 `.bak` 备份、预览、root 属主处理（`eprintln_ok!` 与 `chmod`），
+  这些逻辑在命令层，不在适配器里；改适配器时别把备份/预览语义丢了。
+- shell 侧对应实现在 `module/lib/applist.sh` 与 `module/webui.sh`，改一边不改另一边
+  `parity.sh` 必红。
 
-### 4.2 要写的东西
+### 4.2 注意
 
-在 `adapters.rs` 里加两个实现，并把工厂改成三家都返回 `Some`：
+- `targets` 的输出格式是逐字节契约，加可选 `backend=` 参数时缺省输出必须与现在完全一致。
+- P3.3 只动名单，不碰 keybox / 补丁 / 身份。
 
-- `TeesimAdapter`：`target_path()` = `p.teesim_config`；读走 `teesim_apps`，写走
-  `teesim_apps_rewrite`；`None` 时返回 `io::ErrorKind::InvalidData` 的错误文案
-  「config.json 结构不认识，拒绝改写」（不要整份重排 JSON）。
-- `OmkAdapter`：`target_path()` = `p.omk_injector`；读走 `omk_scoop`，写走 `omk_scoop_rewrite`；
-  错误文案「injector.toml 结构不认识，拒绝改写」。
-- 两者写前都要「读旧字节 → 生成新字节 → 相同就返回 `Ok(false)`」，落盘用同一套
-  `write_atomic`（建议把现有的 `write_atomic(&Path, &str)` 泛化成 `write_atomic_bytes(&Path, &[u8])`，
-  Tricky 那把字符串包一层 `as_bytes()` 即可）。
-
-### 4.3 测试（放 `adapters.rs` 的 `mod tests`）
-
-1. TEESim 往返：构造
-   `{"version":1,"default":{"apps":["com.a","com.b@10"]},"profiles":{}}` → 读回原样 → 写
-   `["com.b@10","com.c"]` → 读回一致 → 再写同样内容得到 `Ok(false)`；并断言其它键（`profiles`）没被动。
-2. OMK 往返：`injector.toml` 带注释与 `block_android_package = true`，
-   `scoop = [\n  "com.a",\n]` → 写 `["com.a","com.b"]` → 读回一致、注释保留、再写幂等。
-3. 结构不认识：给 TEESim 一个 `{"default":{}}`、给 OMK 一个 `scoop = "x"`，断言返回 `Err` 且
-   **原文没被改写**。
-4. 工厂：`adapter(&p, BackendId::Teesim)` / `Omk` 返回 `Some`，`target_path()` 指向正确文件。
-
-### 4.4 验收
+### 4.3 验收
 
 ```sh
-# 全部单测（Windows 上编不过，必须 WSL）
-wsl -d Debian --cd '/mnt/d/Github Repositories/KeyLens/rust' -- sh -c 'cargo test --release'
-# 命令面对拍（改过 webui.sh 或命令表时必跑）
-wsl -d Debian --cd '/mnt/d/Github Repositories/KeyLens/rust' -- sh -c './parity.sh'
+wsl -d Debian --cd '/mnt/d/Github Repositories/KeyLens/rust' -- sh -c 'cargo test --release 2>&1 | tail -2'
+wsl -d Debian --cd '/mnt/d/Github Repositories/KeyLens/rust' -- sh -c 'cargo build --release'   # parity 前必须先构建
+wsl -d Debian --cd '/mnt/d/Github Repositories/KeyLens/rust' -- sh -c './parity.sh 2>&1 | tail -1'
 ```
 
-期望：`cargo test` 90 → 约 95 项全过；`parity.sh` 仍是「全部通过（chk 用例 281 项）」。
+当前基线：`94 passed`、`全部通过（chk 用例 281 项）`。
 
-## 5. P3.3 及以后（不在本次范围，供规划）
+## 5. P3.4 及以后（不在本次范围，供规划）
 
-- P3.3 命令层：`targets` / `restore-apps` / `remove-apps` 加 `backend=<id>`（缺省 `primary()`），
-  老的 `tricky-*` / `teesim-*` / `omk-*` 保留为薄别名，内部改成「解析 backend → 调适配器」。
-  注意 `read_cmds.rs` 里的 `add_target_apps(b: &Backend, req)` / `remove_target_apps(b, req)`
-  已经按 `&Backend` 分派，可以改成走 `adapter()`，但要保证 shell 侧逐字节一致（`parity.sh`）。
 - P3.4：keybox 写入三家适配（Tricky `keybox.xml`、TEESim `config.json` 的 `default_keybox`
   或箱目录、OMK 的 `keybox.xml`），补 `read_keybox` / `write_keybox` 到 trait。
 - P4 界面：三张后端卡（用 `backends` 的输出渲染）、名单页后端选择器、身份页只在 teesim/omk 出现、
@@ -138,6 +125,8 @@ wsl -d Debian --cd '/mnt/d/Github Repositories/KeyLens/rust' -- sh -c './parity.
 - **`parity.sh` 是逐字节的**：`contract` 的命令表来自 `module/webui.sh` 的 `KL_COMMANDS`，
   和 Rust 的 `COMMANDS` 必须同序同内容；改一边不改另一边必红。同理 `help`、`log`、`backups`、
   `preview` 都有专门的对拍臂。
+- **`parity.sh` 会检查二进制时间戳**：`rust/src` 比 `rust/target/release/keylens` 新时会直接
+  拒跑，先 `cargo build --release` 再对拍。
 - **`module/webui.sh` / `module/lib/*.sh` 是 UTF-8 带中文注释**：PowerShell 的
   `Set-Content`/`Out-File` 按 ANSI 写会毁文件（踩过两次，`SyntaxError: Invalid or unexpected token`）。
   只用 `edit` / `write` 工具改，或 node 写 UTF-8 无 BOM。
@@ -147,15 +136,7 @@ wsl -d Debian --cd '/mnt/d/Github Repositories/KeyLens/rust' -- sh -c './parity.
   `rust/parity.sh`、`rust/src/read_cmds.rs`）。不要直接 apply：它会删掉当前仍在用的
   `backend_state` / `tricky_patches_rows` / `value_span`，把构建打断。需要时只从里面挑片段。
 - `rust/src/backend_config.rs` 曾经「被引用但未入库」，已补提交；它依赖 `read_cmds::value_span`
-  是 `pub(crate)`（现在是）。
+  是 `pub(crate)`（现在是）。`cargo build` 里 8 条 `never used` 警告都来自这个文件，属既有噪音。
+- `cargo fmt --check` 在基线就不是干净的（`adapters.rs` 里也有既有的长行），不要整份
+  `cargo fmt`，会把无关行一起动。
 - 构建产物在 `rust/target/`，不跟踪。
-
-## 7. 验证基线（接手时先跑一遍，确认起点没坏）
-
-```sh
-wsl -d Debian --cd '/mnt/d/Github Repositories/KeyLens/rust' -- sh -c 'cargo test --release 2>&1 | tail -2'
-wsl -d Debian --cd '/mnt/d/Github Repositories/KeyLens/rust' -- sh -c './parity.sh 2>&1 | tail -1'
-git -C /mnt/d/Github\ Repositories/KeyLens log --oneline -5
-```
-
-当前应为：`90 passed`、`全部通过（chk 用例 281 项）`。
