@@ -21,7 +21,9 @@ const MODDIR = (() => {
 export const API_EXPECTED = 5;
 
 const WRITE_TIMEOUT = 60000;
-const SLOW_WRITE = { 'keybox-save': 90000, 'keybox-use': 90000, 'identity-refresh': 90000 };
+/* keys 要遍历整份名单（真机上 135 个应用 × 每个带证书的密钥一次 show/mint/set），
+   实测 15s 起、密钥多的机器更久，别用默认 60s 把它掐断。 */
+const SLOW_WRITE = { 'keybox-save': 90000, 'keybox-use': 90000, 'identity-refresh': 90000, keys: 240000 };
 
 const SLOW_READ = { 'keybox-verify': 30000, 'keybox-revoke-check': 60000 };
 

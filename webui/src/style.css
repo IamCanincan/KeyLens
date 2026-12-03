@@ -2304,3 +2304,19 @@ button.kl-kb-row {
   justify-content: flex-end;
   flex-wrap: wrap;
 }
+
+/* 长动作进行中：按钮变淡 + 不再抬指反馈，和「重签中…」文案一起说明它在跑。 */
+.kl-btn:disabled {
+  opacity: 0.55;
+  pointer-events: none;
+}
+
+.kl-btn.is-busy .kl-icon {
+  animation: kl-busy-spin 1.1s linear infinite;
+}
+
+@keyframes kl-busy-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}

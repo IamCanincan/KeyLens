@@ -6,6 +6,8 @@
 //! keybox.
 
 use std::process::Command;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Mutex;
 
 use crate::error::Error;
 use crate::json::J;
@@ -207,27 +209,59 @@ pub fn resign_targets(paths: &Paths, dry_run: bool, restore: bool) -> Result<J, 
     uids.sort_unstable();
     uids.dedup();
 
-    let mut rows: Vec<String> = Vec::new();
+    /* 名单在真机上有 135 个应用：串行跑一遍要 40 秒以上（每个 uid 至少一次
+       `keys list`，带证书的密钥还要各 `show` 一次），WebUI 那边就一直是「转圈没
+       反应」。各 uid 之间互不相干（临时目录按 uid 分开），所以开几个 worker 并发，
+       结果仍按名单顺序排回去，输出形状不变。 */
+    let n = uids.len();
+    /* 4 个 worker 在 135 个应用的名单上已经把 dry-run 从 43s 压到 15s；
+       再加到核数的一半左右收益递减，但还有一点——上限 8，别把 keystore 打满。 */
+    let workers = n.min(
+        std::thread::available_parallelism()
+            .map(|p| p.get().clamp(4, 8))
+            .unwrap_or(4),
+    );
+    let slots: Vec<Mutex<Option<(usize, usize, String)>>> =
+        (0..n).map(|_| Mutex::new(None)).collect();
+    let next = AtomicUsize::new(0);
+    if workers > 0 {
+        std::thread::scope(|scope| {
+            for _ in 0..workers {
+                scope.spawn(|| loop {
+                    let i = next.fetch_add(1, Ordering::Relaxed);
+                    if i >= n {
+                        break;
+                    }
+                    let uid = uids[i];
+                    let (ok, bad, row) = match resign_counts(paths, uid, None, dry_run, restore) {
+                        Ok((body, ok, bad)) => {
+                            let mut row = J::obj();
+                            row.uint("uid", uid as u64)
+                                .uint("resigned", ok as u64)
+                                .uint("failed", bad as u64)
+                                .raw("detail", &body.finish());
+                            (ok, bad, row.finish())
+                        }
+                        Err(e) => {
+                            let mut row = J::obj();
+                            row.uint("uid", uid as u64).str("error", &e.to_string());
+                            (0, 1, row.finish())
+                        }
+                    };
+                    *slots[i].lock().unwrap() = Some((ok, bad, row));
+                });
+            }
+        });
+    }
+
+    let mut rows: Vec<String> = Vec::with_capacity(n);
     let mut rewritten = 0usize;
     let mut failed = 0usize;
-    for uid in &uids {
-        match resign_counts(paths, *uid, None, dry_run, restore) {
-            Ok((body, ok, bad)) => {
-                rewritten += ok;
-                failed += bad;
-                let mut row = J::obj();
-                row.uint("uid", *uid as u64)
-                    .uint("resigned", ok as u64)
-                    .uint("failed", bad as u64)
-                    .raw("detail", &body.finish());
-                rows.push(row.finish());
-            }
-            Err(e) => {
-                failed += 1;
-                let mut row = J::obj();
-                row.uint("uid", *uid as u64).str("error", &e.to_string());
-                rows.push(row.finish());
-            }
+    for slot in slots {
+        if let Some((ok, bad, row)) = slot.into_inner().unwrap() {
+            rewritten += ok;
+            failed += bad;
+            rows.push(row);
         }
     }
 

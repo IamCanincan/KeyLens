@@ -342,17 +342,30 @@ export async function render(ctx) {
       else toast((r.data.revoked || []).length ? '命中吊销：' + r.data.revoked.join(', ') : '没有命中吊销名单（' + (r.data.checked || 0) + ' 张）', (r.data.revoked || []).length ? 'bad' : 'ok');
     },
   }));
-  moreActs.appendChild(btn('重签旧链', {
-    icon: 'key',
-    variant: 'text',
-    onClick: async () => {
+  /* 重签要跑完整份名单（实测十几秒起），按钮得当场变成「在跑」的样子，
+     否则点下去没反应很像卡死。 */
+  const resignBtn = btn('重签旧链', { icon: 'key', variant: 'text' });
+  resignBtn.addEventListener('click', async () => {
+    if (resignBtn.disabled) return;
+    const label = resignBtn.querySelector('span');
+    const keep = label ? label.textContent : '重签旧链';
+    resignBtn.disabled = true;
+    resignBtn.classList.add('is-busy');
+    if (label) label.textContent = '重签中…';
+    toast('正在遍历名单重签，列表里的应用越多越久', 'info');
+    try {
       const r = await write('keys', { all: '1' });
       if (!r.ok) toast('重签失败：' + r.error, 'bad');
       else if (!r.data.rewritten) toast('名单里没有带证书的旧链（' + (r.data.uids || 0) + ' 个应用都是对称密钥）', 'ok');
       else toast('已重签 ' + r.data.rewritten + ' 条旧链' + (r.data.failed ? '，失败 ' + r.data.failed : ''), r.data.failed ? 'warn' : 'ok');
       ctx.refresh();
-    },
-  }));
+    } finally {
+      resignBtn.disabled = false;
+      resignBtn.classList.remove('is-busy');
+      if (label) label.textContent = keep;
+    }
+  });
+  moreActs.appendChild(resignBtn);
   page.appendChild(disclosure('高级维护', () => [bindEntry, moreActs], { hint: '按应用绑定、吊销检查与旧链维护' }));
 
   return page;
