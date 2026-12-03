@@ -345,56 +345,66 @@ export async function render(ctx) {
   /* 重签要跑完整份名单（实测十几秒起），按钮得当场变成「在跑」的样子，
      否则点下去没反应很像卡死。 */
   const resignBtn = btn('重签旧链', { icon: 'key', variant: 'text' });
-  resignBtn.addEventListener('click', async () => {
-    if (resignBtn.disabled) return;
+  /* 重签是后台进程：页面切走再回来它还在跑，得接着把进度贴出来，
+     否则只剩一个一动不动的钥匙图标，看起来像没在做事。 */
+  const watchResign = () => {
     const label = resignBtn.querySelector('span');
-    const keep = label ? label.textContent : '重签旧链';
+    const keep = label ? label.dataset.idle || label.textContent : '重签旧链';
+    if (label) label.dataset.idle = keep;
     resignBtn.disabled = true;
     resignBtn.classList.add('is-busy');
     if (label) label.textContent = '重签中…';
+    (async () => {
+      try {
+        for (;;) {
+          if (!resignBtn.isConnected) return;
+          await new Promise((done) => setTimeout(done, 700));
+          const r = await call('keys', { progress: '1' }, { noCache: true });
+          if (!r.ok) {
+            toast('重签进度读不到：' + r.error, 'bad');
+            break;
+          }
+          const d = r.data || {};
+          if (label) {
+            label.textContent = d.uids
+              ? '重签中 ' + Math.min(d.cursor || 0, d.uids) + '/' + d.uids
+              : '重签中…';
+          }
+          if (d.error) {
+            toast('重签失败：' + d.error, 'bad');
+            break;
+          }
+          if (d.done) {
+            const n = d.rewritten || 0;
+            const bad = d.failed || 0;
+            if (!n) toast('名单里没有带证书的旧链（' + (d.uids || 0) + ' 个应用都是对称密钥）', 'ok');
+            else toast('已重签 ' + n + ' 条旧链' + (bad ? '，失败 ' + bad : ''), bad ? 'warn' : 'ok');
+            break;
+          }
+        }
+      } finally {
+        resignBtn.disabled = false;
+        resignBtn.classList.remove('is-busy');
+        if (label) label.textContent = keep;
+        if (resignBtn.isConnected) ctx.refresh();
+      }
+    })();
+  };
+  resignBtn.addEventListener('click', async () => {
+    if (resignBtn.disabled) return;
     /* 整份名单一次跑完要几十秒，而管理器的 exec 是同步的——等它就是在冻界面。
        所以只让核心起一个后台进程，这里每 700ms 问一次进度。 */
     const started = await write('keys', { start: '1' });
     if (!started.ok) {
-      resignBtn.disabled = false;
-      resignBtn.classList.remove('is-busy');
-      if (label) label.textContent = keep;
       toast('重签失败：' + started.error, 'bad');
       return;
     }
-    try {
-      for (;;) {
-        await new Promise((done) => setTimeout(done, 700));
-        const r = await call('keys', { progress: '1' }, { noCache: true });
-        if (!r.ok) {
-          toast('重签进度读不到：' + r.error, 'bad');
-          break;
-        }
-        const d = r.data || {};
-        if (label) {
-          label.textContent = d.uids
-            ? '重签中 ' + Math.min(d.cursor || 0, d.uids) + '/' + d.uids
-            : '重签中…';
-        }
-        if (d.error) {
-          toast('重签失败：' + d.error, 'bad');
-          break;
-        }
-        if (d.done) {
-          const n = d.rewritten || 0;
-          const bad = d.failed || 0;
-          if (!n) toast('名单里没有带证书的旧链（' + (d.uids || 0) + ' 个应用都是对称密钥）', 'ok');
-          else toast('已重签 ' + n + ' 条旧链' + (bad ? '，失败 ' + bad : ''), bad ? 'warn' : 'ok');
-          break;
-        }
-      }
-    } finally {
-      resignBtn.disabled = false;
-      resignBtn.classList.remove('is-busy');
-      if (label) label.textContent = keep;
-    }
-    ctx.refresh();
+    watchResign();
   });
+  /* 进页时先问一次：上次没跑完就接着贴进度。 */
+  call('keys', { progress: '1' }, { noCache: true }).then((r) => {
+    if (r.ok && r.data && r.data.running && resignBtn.isConnected) watchResign();
+  }).catch(() => {});
   moreActs.appendChild(resignBtn);
   page.appendChild(disclosure('高级维护', () => [bindEntry, moreActs], {
     hint: '按应用绑定、吊销检查与旧链维护',

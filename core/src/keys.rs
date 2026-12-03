@@ -409,7 +409,7 @@ pub fn resign_progress(paths: &Paths) -> Result<J, Error> {
         .uint("rewritten", rewritten)
         .uint("failed", failed)
         .boolean("done", done)
-        .boolean("running", !done && (cursor > 0 || uids > 0))
+        .boolean("running", !done && !text.is_empty())
         .str("error", &error);
     Ok(out)
 }
