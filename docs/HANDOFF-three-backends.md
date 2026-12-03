@@ -6,7 +6,8 @@
 ## 0. 一句话现状
 
 P1（多后端模型）、P2（`backends` 命令）、P3.1（Tricky 名单适配器）、P3.2（TEESim / OMK
-名单适配器）、P3.3（命令层 `backend=`）已完成并推送；**下一步是 P3.4：keybox 写入三家适配**。
+名单适配器）、P3.3（命令层 `backend=`）、P3.4（keybox 三家适配 + `keybox-save backend=`）
+已完成并推送；**下一步是 P4：界面三张后端卡 / 后端选择器**，动手前先把 §6 里的取舍定下来。
 
 ## 1. 仓库与分支
 
@@ -24,6 +25,7 @@ P1（多后端模型）、P2（`backends` 命令）、P3.1（Tricky 名单适配
   | （chore） | `teesim_apps` / `omk_scoop` 从私有改为 `pub(crate)`，供 P3.2 复用 |
   | `31f2cbb` | P3.2：`TeesimAdapter` / `OmkAdapter` + 4 条单测；工厂三家都返回 `Some` |
   | `f8e3f21` | P3.3：命令层 `backend=<id>`（Rust + shell）+ 16 条 parity 臂；`lock::acquire` 补父目录 |
+  | `14a9481` | P3.4：`BackendAdapter` 补 keybox 面（`keybox_path`/`read_keybox`/`write_keybox`）+ `keybox-save backend=` + 9 条 parity 臂 |
 
 - 远端已推送同名分支。`git log --oneline main..refactor/three-backends` 可看全部。
 
@@ -61,23 +63,30 @@ P1（多后端模型）、P2（`backends` 命令）、P3.1（Tricky 名单适配
   字段之间是 TAB；版本取不到写 `-`。shell 侧实现在 `module/webui.sh` 的 `cmd_backends()`，
   已与 Rust 对齐并跑过 `rust/parity.sh`。
 
-### 3.2 `rust/src/adapters.rs`（当前文件，约 360 行）
+### 3.2 `rust/src/adapters.rs`（当前文件，约 440 行）
 
-- `trait BackendAdapter`：`id()` / `target_path()` / `read_targets()` / `write_targets()`；
+- `trait BackendAdapter`：`id()` / `target_path()` / `read_targets()` / `write_targets()` /
+  `keybox_path()` / `read_keybox()` / `write_keybox()`；后三个在 P3.4 才加，前两个有默认实现：
+  读 `keybox_path()`，缺文件＝`Ok(None)`；写走命令层的 `commit_target`（旧文件进 `.bak` →
+  同目录临时文件 rename）再钉 0600，备份路径由调用方给。
 - `TrickyAdapter`：`target.txt` 行式，读时保留 `pkg?` / `pkg!` 修饰、跳过 `#` 与空行；
   写时 trim → 排序 → 去重 → 整份覆盖，内容相同返回 `Ok(false)` 不落盘；文件不存在＝空名单。
+  keybox = `<tstore_dir>/keybox.xml`。
 - `TeesimAdapter`：`target_path()` = `p.teesim_config`；读走 `read_cmds::teesim_apps`
   （缺文件＝空名单），写走 `teesim_apps_rewrite`，**保序**、不重排 JSON、不动其它键；
   读旧字节 → 比较新字节，相同返回 `Ok(false)`；结构认不出返回
   `InvalidData`「config.json 结构不认识，拒绝改写」且不落盘；配置文件不存在时写报
-  `NotFound`「配置不存在：<path>」。
+  `NotFound`「配置不存在：<path>」。`keybox_path()` 直接复用 `read_cmds::keybox_path_for`
+  （config 的 `default.keybox`：相对名拼到 `teesim_dir`、绝对路径原样、缺键退回 `keybox.xml`）。
 - `OmkAdapter`：`target_path()` = `p.omk_injector`；读 `omk_scoop`、写 `omk_scoop_rewrite`，
   保留注释与其它键，错误文案「injector.toml 结构不认识，拒绝改写」。
+  keybox = `<omk_dir>/keybox.xml`。
 - `adapter(&Paths, BackendId) -> Option<Box<dyn BackendAdapter + '_>>`：三家都返回 `Some`。
-- 落盘统一走 `write_atomic(&Path, &[u8])`：同目录 `.tmp` + rename + `chmod 600`。
-- 单测 8 条：Tricky 4 条（原样 token、缺文件、排序去重幂等、清空）+ P3.2 新增 4 条
+- 名单落盘走 `write_atomic(&Path, &[u8])`：同目录 `.tmp` + rename + `chmod 600`。
+- 单测 10 条：Tricky 4 条（原样 token、缺文件、排序去重幂等、清空）+ P3.2 4 条
   （TEESim 往返且保留其它键、OMK 往返且保留注释、结构不认识时拒写且原文不变、工厂
-  `target_path` 指向正确文件）。
+  `target_path` 指向正确文件）+ P3.4 2 条（TEESim keybox 路径跟随 config 的 `default.keybox`
+  且缺键退回 `keybox.xml`；Tricky keybox 往返、备份拿的是替换前的旧内容、权限 0600）。
 
 ## 4. 已完成：P3.3（命令层 `backend=`）
 
@@ -101,7 +110,7 @@ P1（多后端模型）、P2（`backends` 命令）、P3.1（Tricky 名单适配
   teesim/omk 只有配置文件），覆盖缺省、三家 `targets`、未知 id、三个写命令的输出与目标文件
   逐字节、别家文件没被动、只有前缀没包名报「参数为空」。
 
-### 4.1 验收（当前基线：`97 passed`、`全部通过（chk 用例 297 项）`）
+### 4.1 验收（当前基线：`99 passed`、`全部通过（chk 用例 306 项）`）
 
 ```sh
 wsl -d Debian --cd '/mnt/d/Github Repositories/KeyLens/rust' -- sh -c 'cargo test --release 2>&1 | tail -2'
@@ -111,21 +120,34 @@ wsl -d Debian --cd '/mnt/d/Github Repositories/KeyLens/rust' -- sh -c './parity.
 
 ### 4.2 注意
 
-- 写名单的 `.bak` 备份、预览、root 属主处理仍在命令层，没有搬进适配器 —— 别在 P3.4 顺手搬。
+- 写名单的 `.bak` 备份、预览、root 属主处理仍在命令层，没有搬进适配器 —— 别顺手搬。
 - 前端 `webui/src/bridge.js` 的 `WRITE_CMDS` 结果键（`restore-apps→restored`、
   `remove-apps→removed`）没动；P4 加选择器时再传 `backend=`。
 
-## 5. P3.4 及以后（不在本次范围，供规划）
+## 5. 已完成：P3.4（keybox 三家适配）
 
-- P3.4：keybox 写入三家适配（Tricky `keybox.xml`、TEESim `config.json` 的 `default_keybox`
-  或箱目录、OMK 的 `keybox.xml`），补 `read_keybox` / `write_keybox` 到 trait。
+- 适配器补 keybox 面：`keybox_path()` / `read_keybox()` / `write_keybox()`。三家只有路径不同
+  （Tricky、OMK 固定 `keybox.xml`；TEESim 复用 `read_cmds::keybox_path_for` 读 config 的
+  `default.keybox`，**没有第二份解析**），落盘语义直接复用命令层的 `commit_target`（旧文件 →
+  `.bak` → 同目录临时文件 rename）再钉 0600。校验 / 加锁 / 日志仍留在命令层。
+- `keybox-save` 支持 `backend=<id>` 前缀：走 P3.3 的 `split_backend_arg` + `backend::by_id`，
+  结构校验按解析出的后端走（tricky 能过的单证书 XML，`backend=teesim` 必须拒）。
+  shell 侧 `cmd_keybox_save` 改 `kl_bind_backend`，`enc="$KL_ARG_REST"`。
+- 帮助三处同步加了 `keybox-save`（`webui.sh` / `main.rs` USAGE / `golden/help.txt`）。
+- parity 新增「keybox-save backend=」9 条臂：夹具三家都在（tricky 模块启用→探测 tricky；
+  teesim config 指定 `kb-teesim.xml`；omk 状态目录存在），覆盖 teesim 写 config 指定的文件名、
+  omk 写 `keybox.xml`、别家 keybox 没被动、跨后端结构被拒、未知 id、只有前缀没内容。
+- 验收：`99 passed`、`全部通过（chk 用例 306 项）`。
+
+## 6. 下一步（P4 / P5，供规划）
+
 - P4 界面：三张后端卡（用 `backends` 的输出渲染）、名单页后端选择器、身份页只在 teesim/omk 出现、
   `[intercept]` 开关只在 omk 出现。**未决取舍**：同时列三张卡 vs 只显示 `primary()` 那张，
   这决定 P4 工作量，动手前先定。
 - P5：`rust/golden/*` 补 `backends.txt`（目前没有脚本消费 golden，补之前先确认谁读）、
   文档、三家各自真机冒烟。
 
-## 6. 环境与坑（都是踩过的）
+## 7. 环境与坑（都是踩过的）
 
 - **Rust 只能在 WSL 编**：`read_cmds.rs` 用了 `std::os::unix`，Windows 本机 `cargo test` 直接报
   `E0433: cannot find unix in os`。一律用上面的 `wsl -d Debian --cd ...`。
