@@ -250,9 +250,14 @@ function buildShell() {
 
 const NAV_SCROLL_SLOP = 16;
 const NAV_NEAR_TOP = 72;
+/* 顶栏收起用双阈值：往下过 40 才收，回到 6 以内才展开。
+   单阈值会在 18px 附近来回抖，标题看起来像在抽搐。 */
+const COMPACT_ON = 40;
+const COMPACT_OFF = 6;
 let lastScroll = 0;
 let scrollDelta = 0;
 let scrolledAway = false;
+let navHidden = null;
 
 function scrollPosition() {
   return Math.max(0, shell.screen.scrollTop || 0);
@@ -261,6 +266,8 @@ function scrollPosition() {
 function syncNavVisibility() {
   const secondary = TAB_BY_ID[current.tab].nav === false;
   const hidden = secondary || scrolledAway;
+  if (hidden === navHidden) return;
+  navHidden = hidden;
   shell.nav.classList.toggle('hidden', hidden);
   shell.nav.setAttribute('aria-hidden', String(hidden));
   shell.nav.inert = hidden;
@@ -271,17 +278,21 @@ function resetNavScroll() {
   lastScroll = scrollPosition();
   scrollDelta = 0;
   scrolledAway = false;
-  shell.bar.classList.toggle('compact', lastScroll > 18);
+  navHidden = null;
+  shell.bar.classList.toggle('compact', lastScroll > COMPACT_ON);
   syncNavVisibility();
 }
 
 function attachScroll() {
-  shell.screen.addEventListener('scroll', () => {
+  let queued = false;
+  const step = () => {
+    queued = false;
     if (!current.tab) return;
     const position = scrollPosition();
     const delta = position - lastScroll;
     lastScroll = position;
-    shell.bar.classList.toggle('compact', position > 18);
+    if (position > COMPACT_ON) shell.bar.classList.add('compact');
+    else if (position < COMPACT_OFF) shell.bar.classList.remove('compact');
     if (TAB_BY_ID[current.tab].nav === false) return;
     const remaining = shell.screen.scrollHeight - shell.screen.clientHeight - position;
     if (delta && Math.sign(delta) !== Math.sign(scrollDelta)) scrollDelta = 0;
@@ -292,6 +303,12 @@ function attachScroll() {
       scrolledAway = true;
     }
     syncNavVisibility();
+  };
+  /* 滚动事件按帧合并：每帧最多读一次 scrollTop、改一次类名。 */
+  shell.screen.addEventListener('scroll', () => {
+    if (queued) return;
+    queued = true;
+    requestAnimationFrame(step);
   }, { passive: true });
 }
 

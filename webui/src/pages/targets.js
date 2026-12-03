@@ -291,6 +291,21 @@ export async function render(ctx) {
     return denied.has(pkg) ? 2 : 1;
   }
 
+  /* 把 list[from..to) 画成行追加到 box：首屏与「再看 N 个」共用这一段。 */
+  function paintRange(box, list, from, to) {
+    for (const pkg of list.slice(from, to)) {
+      const row = pkgRow(pkg, {
+        selected: selected.has(pkg),
+        denied: denied.has(pkg),
+        onToggle: (p, on) => toggle(p, on, ctx),
+        onDeny: (p, on) => setDeny(p, on, ctx),
+      });
+      metaRows.set(pkg, row);
+      if (metaCache.has(pkg)) fillRow(row, pkg);
+      box.appendChild(row);
+    }
+  }
+
   function renderList() {
     listHost.textContent = '';
     metaRows = new Map();
@@ -332,33 +347,32 @@ export async function render(ctx) {
        不再塞进一张大卡再用 1px 分隔线切开。 */
     const cardBox = el('div', 'kl-pkg-list');
     const total = list.length;
-    for (const pkg of list.slice(0, shown)) {
-      const row = pkgRow(pkg, {
-        selected: selected.has(pkg),
-        denied: denied.has(pkg),
-        onToggle: (p, on) => toggle(p, on, ctx),
-        onDeny: (p, on) => setDeny(p, on, ctx),
-      });
-      metaRows.set(pkg, row);
-      if (metaCache.has(pkg)) fillRow(row, pkg);
-      cardBox.appendChild(row);
-    }
+    paintRange(cardBox, list, 0, shown);
     listHost.appendChild(cardBox);
 
-    /* 还有更多：滚到接近底部自动再放 10 个；点按钮也一样。 */
+    /* 还有更多：滚到接近底部自动再放 10 个；点按钮也一样。
+       只往后追加行，不重画整张列表 —— 重画会让滚动位置跳一下，滑动手感发顿。 */
     if (shown < total) {
-      const next = () => { shown += 10; renderList(); };
+      const next = () => {
+        const from = shown;
+        shown = Math.min(total, shown + 10);
+        if (shown === from) return;
+        paintRange(cardBox, list, from, shown);
+        if (shown >= total) {
+          more.remove();
+          return;
+        }
+        more.textContent = '再看 ' + Math.min(10, total - shown) + ' 个（还剩 ' + (total - shown) + '）';
+      };
       const more = btn('再看 ' + Math.min(10, total - shown) + ' 个（还剩 ' + (total - shown) + '）', {
         variant: 'text', onClick: next,
       });
       more.classList.add('kl-more');
       listHost.appendChild(more);
       if (typeof IntersectionObserver === 'function') {
-        const io = new IntersectionObserver((es) => {
-          if (!es.some((e) => e.isIntersecting)) return;
-          io.disconnect();
-          next();
-        }, { rootMargin: '240px' });
+        const io = new IntersectionObserver((entries) => {
+          if (entries.some((e) => e.isIntersecting)) next();
+        }, { rootMargin: '360px' });
         io.observe(more);
       }
     }

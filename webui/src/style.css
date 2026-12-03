@@ -375,7 +375,9 @@ a {
 }
 
 .kl-topbar-title {
-  /* headlineMedium 28sp → 滚动折叠后 titleLarge 22sp */
+  /* headlineMedium 28sp → 滚动折叠后 titleLarge 22sp。
+     用 transform 缩，不动 font-size：改字号会让粘性顶栏每帧重排，
+     滚到阈值附近来回抖，看起来像抽搐。 */
   font-size: 28px;
   line-height: 1.2;
   font-weight: 600;
@@ -383,11 +385,12 @@ a {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  transition: font-size var(--kl-dur) var(--kl-ease);
+  transform-origin: left center;
+  transition: transform var(--kl-dur) var(--kl-ease);
 }
 
 .kl-topbar.compact .kl-topbar-title {
-  font-size: 22px;
+  transform: scale(0.79);
 }
 
 .kl-topbar-tools {
