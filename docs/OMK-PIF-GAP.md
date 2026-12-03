@@ -13,7 +13,7 @@ IKeystoreService 层逐方法拦截），照抄没有意义。本表只回答「
 
 | 能力 | PIFork | TrickyStore | OMK | KeyLens |
 |---|---|---|---|---|
-| 按应用指定「要拦」 | 不适用（进程级开关） | `target.txt`，支持 `?`/`!` 双模式 | `[packages]` + 每应用 `?`/`!` | `targets` + 名单页；固定目标（GMS/Vending/GSF/supervision/DuckDetector）每轮补回 |
+| 按应用指定「要拦」 | 不适用（进程级开关） | `target.txt`，支持 `?`/`!` 双模式 | `[packages]` + 每应用 `?`/`!` | `targets` + 名单页；固定目标（GMS/Vending/GSF 三件套）每轮补回 |
 | 按应用指定「不拦」（排除） | 不适用 | `!` 前缀 | `!` 前缀 | `deny-apps`（`home/deny`），层级 **排除 > 固定目标 > 自动同步**；全部排除时快照只留 root |
 | 新装应用自动纳入 | 不适用 | 需手工 | 有 | `autosync`，可关（`autosync mode=off`） |
 | 按应用独立 keybox | 不适用 | 不适用 | 不适用 | `keybox-bind`（每 uid 一行） |

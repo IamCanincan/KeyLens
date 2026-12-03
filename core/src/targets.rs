@@ -11,13 +11,15 @@ use crate::error::{Error, Result};
 use crate::paths::Paths;
 use crate::state;
 
-/// 永远纳入的目标（Play Integrity 三件套 + 两个检测器）。
+/// 永远纳入的目标：Play Integrity 三件套。
+///
+/// 只用三方共识的那三个包（GMS 已覆盖 DroidGuard 的 `gms.unstable` 进程，按 uid 生效）。
+/// 家长控制（`com.google.android.gms.supervision`）、检测器之类不是必需品：
+/// 装了就在名单里、卸了就走，用户也能随时移出。
 pub const FIXED: &[&str] = &[
     "com.google.android.gms",
     "com.android.vending",
     "com.google.android.gsf",
-    "com.google.android.gms.supervision",
-    "com.eltavine.duckdetector",
 ];
 
 /// `pm list packages -U` 的一行 → (包名, uid)。解析失败返回 None。
