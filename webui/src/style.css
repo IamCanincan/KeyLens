@@ -2079,7 +2079,8 @@ button.kl-kb-row {
   min-height: 40px;
   justify-content: center;
   padding-inline: 8px;
-  border-radius: 6px;
+  /* 相邻边小圆角：6px 在 40px 高的块上几乎看不出来，10px 才读得出「圆了一点」。 */
+  border-radius: 10px;
   background: var(--md-sys-color-surface-container-low);
 }
 
@@ -2087,15 +2088,20 @@ button.kl-kb-row {
   background: var(--md-sys-color-primary-container);
 }
 
-/* 主题三档是一组，外侧两端收成半圆，中间两块保持小圆角。 */
+/* 主题三档是一组：外侧两端是半圆，相邻边留 10px 小圆角。
+ *
+ * 外侧原本写成 --md-sys-shape-full（999px），但块只有 40px 高，
+ * 左右同一侧两个角相加远超高度，浏览器按 CSS 规则把所有圆角等比压扁
+ * （约 ×0.02），结果「半圆」和「相邻小圆角」一起变成直角。
+ * 直接写 20px（= 40px 高的一半），一条边刚好 40px，不再触发压扁。 */
 .kl-theme-panel .kl-seg:first-child {
-  border-start-start-radius: var(--md-sys-shape-full);
-  border-end-start-radius: var(--md-sys-shape-full);
+  border-start-start-radius: 20px;
+  border-end-start-radius: 20px;
 }
 
 .kl-theme-panel .kl-seg:last-child {
-  border-start-end-radius: var(--md-sys-shape-full);
-  border-end-end-radius: var(--md-sys-shape-full);
+  border-start-end-radius: 20px;
+  border-end-end-radius: 20px;
 }
 
 .kl-tab-count {
