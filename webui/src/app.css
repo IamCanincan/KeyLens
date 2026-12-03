@@ -359,12 +359,8 @@ md-list + .form{margin-top:20px}
   align-items:center;justify-content:center;gap:26px;background:var(--md-sys-color-surface);
   opacity:1;transition:opacity var(--kl-dur) ease}
 .boot-splash.out{opacity:0}
-.boot-brand{display:flex;flex-direction:column;align-items:center;gap:10px;
+.boot-brand{display:flex;flex-direction:column;align-items:center;gap:6px;
   animation:boot-brand-in .42s var(--kl-spring) both}
-/* 图标底用 primary-container、图标本体 56 见方 —— 与界面里的 .tile 同一套语言，
-   不再是一枚裸 logo 加投影。 */
-.boot-mark{width:76px;height:76px;margin-bottom:2px}
-.boot-logo{width:76px;height:76px;border-radius:var(--kl-r-xl);display:block}
 .boot-name{font-size:22px;font-weight:600;line-height:1.25;letter-spacing:-.2px;
   color:var(--md-sys-color-on-surface)}
 .boot-sub{font-size:12.5px;line-height:1.5;color:var(--md-sys-color-on-surface-variant)}

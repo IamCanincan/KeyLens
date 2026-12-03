@@ -405,12 +405,8 @@ export function bootSplash() {
   s.setAttribute('role', 'status');
   s.setAttribute('aria-label', 'KeyLens 正在启动');
   const brand = h('div', 'boot-brand');
-  const mark = h('div', 'boot-mark');
-  const logo = h('img', 'boot-logo');
-  logo.src = logoUrl;
-  logo.alt = '';
-  mark.appendChild(logo);
-  brand.appendChild(mark);
+  /* 不带任何图标/徽标：启动页只留品牌名、状态短语和一条进度条
+     （主人 2026-12-03 12:43：「不要这个图标了」）。 */
   brand.appendChild(h('b', 'boot-name', 'KeyLens'));
   brand.appendChild(h('span', 'boot-sub', '正在读取设备状态…'));
   s.appendChild(brand);
