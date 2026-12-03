@@ -6,8 +6,7 @@
 ## 0. 一句话现状
 
 P1（多后端模型）、P2（`backends` 命令）、P3.1（Tricky 名单适配器）、P3.2（TEESim / OMK
-名单适配器）已完成并推送；**下一步是 P3.3：命令层 `targets` / `restore-apps` /
-`remove-apps` 加 `backend=<id>`，内部改走适配器**。
+名单适配器）、P3.3（命令层 `backend=`）已完成并推送；**下一步是 P3.4：keybox 写入三家适配**。
 
 ## 1. 仓库与分支
 
@@ -24,6 +23,7 @@ P1（多后端模型）、P2（`backends` 命令）、P3.1（Tricky 名单适配
   | `8726d10` | P3.1：`rust/src/adapters.rs` 骨架 + `TrickyAdapter` + 4 条单测 |
   | （chore） | `teesim_apps` / `omk_scoop` 从私有改为 `pub(crate)`，供 P3.2 复用 |
   | `31f2cbb` | P3.2：`TeesimAdapter` / `OmkAdapter` + 4 条单测；工厂三家都返回 `Some` |
+  | `f8e3f21` | P3.3：命令层 `backend=<id>`（Rust + shell）+ 16 条 parity 臂；`lock::acquire` 补父目录 |
 
 - 远端已推送同名分支。`git log --oneline main..refactor/three-backends` 可看全部。
 
@@ -79,26 +79,29 @@ P1（多后端模型）、P2（`backends` 命令）、P3.1（Tricky 名单适配
   （TEESim 往返且保留其它键、OMK 往返且保留注释、结构不认识时拒写且原文不变、工厂
   `target_path` 指向正确文件）。
 
-## 4. 下一步：P3.3（命令层 `backend=`）
+## 4. 已完成：P3.3（命令层 `backend=`）
 
-范围：`targets` / `restore-apps` / `remove-apps` 加 `backend=<id>`（缺省 `primary()`），
-老的 `tricky-*` / `teesim-*` / `omk-*` 保留为薄别名，内部改成「解析 backend → 调适配器」。
+参数语法：`<cmd> backend=<id> [载荷]` —— 前缀只认「`backend=` + 首段 + 一个空格」，其余原样
+交给载荷校验（多个空格、`backendx=omk` 都不会被误吃）。缺省不带前缀时行为与旧版逐字节一致
+（仍是 `detect()` / `detect_backend` 的探测结果）。
 
-### 4.1 现状入口
+- 生效命令：`targets`、`restore-app`、`restore-apps`、`remove-apps`（`restore-app` 不在
+  §2.2 的最小三件里，但为一致性一并支持；前端不传该前缀，缺省路径不变）。
+- 未知 id：`未知后端：<id>（可用：tricky / teesim / omk）`，退出码 1，Rust 与 shell 同文案。
+- Rust：`backend::by_id(&Paths, BackendId) -> Backend` 不看模块是否启用（`backend=` 的语义
+  就是「按名字找路径」）；`read_cmds::split_backend_arg` 统一解析，四个命令签名改成接收整段参数。
+- shell：`lib/backend.sh` 新增 `kl_split_backend`（设 `KL_ARG_BACKEND` / `KL_ARG_REST`）与
+  `kl_bind_backend`（有前缀 `use_backend`，否则 `detect_backend`）；`cmd_targets` 也改走它，
+  派发把 `$ARG` 传进去；`cmd_restore_app(s)` / `cmd_remove_apps` 去掉自己那句 `detect_backend`。
+- 帮助：`webui.sh` 的 `cmd_help`、Rust `main.rs` 的 `USAGE`、`rust/golden/help.txt` 三处同步。
+- 顺手修的 bug：`lock::acquire` 在父目录不存在时 `create_dir` 永远失败、6 秒后误报
+  「守护进程正在写入」。现在先 `create_dir_all(parent)`（与 shell `use_backend` 对 omk 的
+  `mkdir -p` 对齐）。`backend=omk` 在没有 omk 状态目录的机器上就靠这个。
+- parity 新增「backend= 选后端」臂 16 条：夹具三家并存（tricky 模块启用→探测 tricky；
+  teesim/omk 只有配置文件），覆盖缺省、三家 `targets`、未知 id、三个写命令的输出与目标文件
+  逐字节、别家文件没被动、只有前缀没包名报「参数为空」。
 
-- `read_cmds.rs` 里 `add_target_apps(b: &Backend, req)` / `remove_target_apps(b, req)` 已经按
-  `&Backend` 分派（`BackendId::Teesim => teesim_apps...` 等），可以改成走 `adapter()`。
-- 写名单的现有实现还有 `.bak` 备份、预览、root 属主处理（`eprintln_ok!` 与 `chmod`），
-  这些逻辑在命令层，不在适配器里；改适配器时别把备份/预览语义丢了。
-- shell 侧对应实现在 `module/lib/applist.sh` 与 `module/webui.sh`，改一边不改另一边
-  `parity.sh` 必红。
-
-### 4.2 注意
-
-- `targets` 的输出格式是逐字节契约，加可选 `backend=` 参数时缺省输出必须与现在完全一致。
-- P3.3 只动名单，不碰 keybox / 补丁 / 身份。
-
-### 4.3 验收
+### 4.1 验收（当前基线：`97 passed`、`全部通过（chk 用例 297 项）`）
 
 ```sh
 wsl -d Debian --cd '/mnt/d/Github Repositories/KeyLens/rust' -- sh -c 'cargo test --release 2>&1 | tail -2'
@@ -106,7 +109,11 @@ wsl -d Debian --cd '/mnt/d/Github Repositories/KeyLens/rust' -- sh -c 'cargo bui
 wsl -d Debian --cd '/mnt/d/Github Repositories/KeyLens/rust' -- sh -c './parity.sh 2>&1 | tail -1'
 ```
 
-当前基线：`94 passed`、`全部通过（chk 用例 281 项）`。
+### 4.2 注意
+
+- 写名单的 `.bak` 备份、预览、root 属主处理仍在命令层，没有搬进适配器 —— 别在 P3.4 顺手搬。
+- 前端 `webui/src/bridge.js` 的 `WRITE_CMDS` 结果键（`restore-apps→restored`、
+  `remove-apps→removed`）没动；P4 加选择器时再传 `backend=`。
 
 ## 5. P3.4 及以后（不在本次范围，供规划）
 
