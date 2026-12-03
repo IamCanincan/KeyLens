@@ -197,6 +197,12 @@ wsl -d Debian --cd '/mnt/d/Github Repositories/KeyLens/rust' -- sh -c './parity.
   输出 `restored=0`）、`remove-apps com.nonexistent.keylens`（两边 rc=1）。
 - 未验（要装对应后端模块或动真 keybox）：Tricky / TEE Simulator 的矩阵行与 `config-only`、
   两家互斥横幅、`keybox-save` 真机写入。
+- **WebUI 真机已验**：KernelSU 管理器里模块是启用态、描述行就是 `status` 的一句话；
+  点「<>」进页面，主页矩阵三行正确 —— Tricky / TEE Simulator 显示「未安装」，OhMyKeymint 那行是
+  「当前生效的就是这一家 · v1.3.0-934cb7c · 名单 · keybox · 补丁表 · 身份 · 按应用 · 热生效 · 拦截」，
+  证明 `backends` 的版本与七个 caps 在真机上真的喂到了界面。冒烟时看到两个小瑕疵（不阻塞）：
+  ① 能力行在窄屏会把版本号从中间折行（`v1.3.0-` / `934cb7c`）② 「三家后端」旁的图标在这个
+  字体子集下像个小圆圈，需要确认是不是 `label` 连字的字形。两条都记进 §7 的待办。
 - 冒烟期的环境坑：**`module/webroot/index.html` 里的中文被 esbuild 转成 `\uXXXX`**，
   直接 `grep 只有配置文件残留` 会得 0，别误判成没打进去；要查就 `grep -c '\\u53ea\\u6709'`
   或干脆比 sha256。
