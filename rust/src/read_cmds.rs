@@ -2163,6 +2163,59 @@ pub fn tee_status() {
     }
 }
 
+/// 命令层可选的 `backend=<id>` 前缀（P3.3）。
+///
+/// 语法：`backend=<id>` 必须是参数的第一段，与载荷之间隔一个空格：
+///   `targets backend=teesim`、`restore-apps backend=omk com.a,com.b`。
+/// 不带前缀时原样返回 —— 旧调用的参数一个字都不切（缺省行为的逐字节兼容靠这一条）。
+/// 未知 id 直接退 1：静默回落到探测结果，会让人以为写进了别家的名单。
+fn split_backend_arg(arg: &str) -> (Option<BackendId>, &str) {
+    let Some(rest) = arg.strip_prefix("backend=") else {
+        return (None, arg);
+    };
+    let (id, payload) = match rest.split_once(' ') {
+        Some((id, payload)) => (id, payload),
+        None => (rest, ""),
+    };
+    let id = match id {
+        "tricky" => BackendId::Tricky,
+        "teesim" => BackendId::Teesim,
+        "omk" => BackendId::Omk,
+        _ => {
+            eprintln!("未知后端：{}（可用：tricky / teesim / omk）", id);
+            std::process::exit(1);
+        }
+    };
+    (Some(id), payload)
+}
+
+/// backend=<id> 前缀的解析只认「整段」：别的命令名（如 backendx=omk）原样留给载荷。
+#[cfg(test)]
+mod backend_arg_tests {
+    use super::*;
+
+    #[test]
+    fn no_prefix_keeps_argument() {
+        assert_eq!(split_backend_arg(""), (None, ""));
+        assert_eq!(split_backend_arg("com.a"), (None, "com.a"));
+        assert_eq!(split_backend_arg("backendx=omk"), (None, "backendx=omk"));
+    }
+
+    #[test]
+    fn prefix_selects_backend() {
+        assert_eq!(split_backend_arg("backend=omk"), (Some(BackendId::Omk), ""));
+        assert_eq!(
+            split_backend_arg("backend=teesim com.a,com.b"),
+            (Some(BackendId::Teesim), "com.a,com.b")
+        );
+        // 多个空格原样留在载荷里，由 is_target_entry 去拒绝 —— 不在这一层悄悄规范
+        assert_eq!(
+            split_backend_arg("backend=tricky  com.a"),
+            (Some(BackendId::Tricky), " com.a")
+        );
+    }
+}
+
 /// cmd_target_meta：tok<TAB>base<TAB>kind<TAB>detail（三家的语义在 cmd 里分叉）。
 pub fn target_meta() {
     let root = Root::from_env();
@@ -2208,10 +2261,14 @@ pub fn target_meta() {
         println_ok!("{}\t{}\t{}\t{}", tok, base, kind, detail);
     }
 }
-pub fn targets() {
+pub fn targets(arg: &str) {
     let root = Root::from_env();
     let p = Paths::new(&root);
-    let b = backend::detect(&p);
+    let (want, _) = split_backend_arg(arg);
+    let b = match want {
+        Some(id) => backend::by_id(&p, id),
+        None => backend::detect(&p),
+    };
     if !b.target.is_file() {
         eprintln_ok!("目标文件不存在：{}", b.target.display());
         std::process::exit(1);
@@ -3422,14 +3479,18 @@ pub fn add_target_apps(b: &Backend, req: &[String]) -> i32 {
 }
 
 /// cmd_restore_app：把一个应用加回目标名单（含 ever 与描述刷新）。
-pub fn restore_app(pkg: &str) {
+pub fn restore_app(arg: &str) {
     let root = Root::from_env();
     let p = Paths::new(&root);
     if backends_conflict(&p) {
         eprintln!("{}", CONFLICT_MSG);
         std::process::exit(1);
     }
-    let b = backend::detect(&p);
+    let (want, pkg) = split_backend_arg(arg);
+    let b = match want {
+        Some(id) => backend::by_id(&p, id),
+        None => backend::detect(&p),
+    };
     if !is_target_entry(pkg, b.id) {
         eprintln!("不是合法的目标条目：{}", pkg);
         std::process::exit(1);
@@ -3517,18 +3578,27 @@ fn set_module_desc(prop: &std::path::Path, desc: &str) {
 }
 
 /// cmd_restore_apps：逗号分隔的批量加入（全部校验后只写一次）。
-pub fn restore_apps(raw: &str) {
+pub fn restore_apps(arg: &str) {
     let root = Root::from_env();
     let p = Paths::new(&root);
     if backends_conflict(&p) {
         eprintln!("{}", CONFLICT_MSG);
         std::process::exit(1);
     }
-    if raw.is_empty() {
+    if arg.is_empty() {
         eprintln!("参数为空");
         std::process::exit(1);
     }
-    let b = backend::detect(&p);
+    let (want, raw) = split_backend_arg(arg);
+    if raw.is_empty() {
+        // `restore-apps backend=omk`：只给了后端、没给包名 —— 与空参数同一个错
+        eprintln!("参数为空");
+        std::process::exit(1);
+    }
+    let b = match want {
+        Some(id) => backend::by_id(&p, id),
+        None => backend::detect(&p),
+    };
     let mut req: Vec<String> = Vec::new();
     for pkg in raw.split(',') {
         if pkg.is_empty() { continue; }
@@ -3764,18 +3834,27 @@ pub fn update_install() {
 }
 
 /// cmd_remove_apps：逗号分隔的批量移出（名单至少保留一条）。
-pub fn remove_apps(raw: &str) {
+pub fn remove_apps(arg: &str) {
     let root = Root::from_env();
     let p = Paths::new(&root);
     if backends_conflict(&p) {
         eprintln!("{}", CONFLICT_MSG);
         std::process::exit(1);
     }
-    if raw.is_empty() {
+    if arg.is_empty() {
         eprintln!("参数为空");
         std::process::exit(1);
     }
-    let b = backend::detect(&p);
+    let (want, raw) = split_backend_arg(arg);
+    if raw.is_empty() {
+        // `remove-apps backend=teesim`：只给了后端、没给包名 —— 与空参数同一个错
+        eprintln!("参数为空");
+        std::process::exit(1);
+    }
+    let b = match want {
+        Some(id) => backend::by_id(&p, id),
+        None => backend::detect(&p),
+    };
     let mut req: Vec<String> = Vec::new();
     for pkg in raw.split(',') {
         if pkg.is_empty() { continue; }

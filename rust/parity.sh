@@ -1601,7 +1601,7 @@ mk_ra_harness() { # <root>
   sed -n '/^webui_lock() {/,/^}/p' module/webui.sh >> "$T/ra.sh"
   sed -n '/^require_runnable() {/,/^}/p' module/webui.sh >> "$T/ra.sh"
   sed -n '/^cmd_restore_app() {/,/^}/p' module/lib/write.sh >> "$T/ra.sh"
-  echo 'detect_backend "$MODDIR"; cmd_restore_app "$1"' >> "$T/ra.sh"
+  echo 'cmd_restore_app "$1"' >> "$T/ra.sh"
 }
 RA="$T/ra-root"
 mk_ra_fixture() {
@@ -1648,7 +1648,7 @@ mk_ras_harness() { # <root>
   sed -n '/^webui_lock() {/,/^}/p' module/webui.sh >> "$T/ras.sh"
   sed -n '/^require_runnable() {/,/^}/p' module/webui.sh >> "$T/ras.sh"
   sed -n '/^cmd_restore_apps() {/,/^}/p' module/lib/write.sh >> "$T/ras.sh"
-  echo 'detect_backend "$MODDIR"; cmd_restore_apps "$1"' >> "$T/ras.sh"
+  echo 'cmd_restore_apps "$1"' >> "$T/ras.sh"
 }
 RASS="$T/ras-root-s"; RASR="$T/ras-root-r"
 mk_ras_fixture() {
@@ -1693,7 +1693,7 @@ mk_rm_harness() { # <root>
   sed -n '/^webui_lock() {/,/^}/p' module/webui.sh >> "$T/rm.sh"
   sed -n '/^require_runnable() {/,/^}/p' module/webui.sh >> "$T/rm.sh"
   sed -n '/^cmd_remove_apps() {/,/^}/p' module/lib/write.sh >> "$T/rm.sh"
-  echo 'detect_backend "$MODDIR"; cmd_remove_apps "$1"' >> "$T/rm.sh"
+  echo 'cmd_remove_apps "$1"' >> "$T/rm.sh"
 }
 RMS="$T/rm-root-s"; RMR="$T/rm-root-r"
 mk_rm_fixture() {
@@ -1712,6 +1712,99 @@ chk 'remove-apps：不能移出全部' "$(sh "$T/rm.sh" 'com.a,com.c' 2>&1)" "$(
 # 这一条只比 stdout：shell 版在"本来就不在"分支会漏一句 stderr（wc: 文件不存在），
 # 那是它的瑕疵，Rust 版不复制，所以两边 stderr 不做逐字节比较。
 chk 'remove-apps：本来就不在（removed=0）' "$(sh "$T/rm.sh" 'com.zzz' 2>/dev/null)" "$(KEYLENS_ROOT="$RMR" "$B" remove-apps 'com.zzz' 2>/dev/null)"
+
+echo "── backend= 选后端（P3.3：命令层不再只认探测结果）──"
+mk_bk_harness() { # <root>
+  {
+    echo 'TAB=$(printf "\t")'
+    echo 'CR=$(printf "\r")'
+    echo 'NL=$(printf "\nX"); NL=${NL%X}'
+    echo '. module/lib/core.sh'
+    echo '. module/lib/tools.sh'
+    echo '. module/lib/backend.sh'
+    echo '. module/lib/applist.sh'
+    echo '. module/lib/lock.sh'
+    echo 'kv() { printf "%s=%s\n" "$1" "$2"; }'
+    echo 'log_info() { :; }'
+    echo "MODDIR='$PWD/module'"
+    echo "KL_PATCH='$PWD/tests/fixtures/backends/tricky.awk'"
+    echo "TSTORE_DIR='$1/data/adb/tricky_store'"
+    echo "TEESIM_DIR='$1/data/adb/teesim'"
+    echo "TEESIM_CONFIG='$1/data/adb/teesim/config.json'"
+    echo "OMK_DIR='$1/data/misc/keystore/omk'"
+    echo "OMK_INJECTOR='$1/data/misc/keystore/omk/injector.toml'"
+    echo "OMK_STATE_DIR='$1/data/adb/omk'"
+    echo "PROP_FILE='$1/data/adb/modules/keylens/module.prop'"
+    echo "TRICKY_MODULE='$1/data/adb/modules/tricky_store'"
+    echo "TEESIM_MODULE='$1/data/adb/modules/teesim'"
+    echo "OMK_MODULE='$1/data/adb/modules/oh_my_keymint'"
+    echo "LOCK_TIMEOUT=2"
+  } > "$T/bk.sh"
+  sed -n '/^webui_lock() {/,/^}/p' module/webui.sh >> "$T/bk.sh"
+  sed -n '/^require_runnable() {/,/^}/p' module/webui.sh >> "$T/bk.sh"
+  sed -n '/^cmd_targets() {/,/^}/p' module/webui.sh >> "$T/bk.sh"
+  sed -n '/^cmd_restore_app() {/,/^}/p' module/lib/write.sh >> "$T/bk.sh"
+  sed -n '/^cmd_restore_apps() {/,/^}/p' module/lib/write.sh >> "$T/bk.sh"
+  sed -n '/^cmd_remove_apps() {/,/^}/p' module/lib/write.sh >> "$T/bk.sh"
+  cat >> "$T/bk.sh" <<'EOF'
+case "$1" in
+    targets) cmd_targets "$2" ;;
+    restore-app) cmd_restore_app "$2" ;;
+    restore-apps) cmd_restore_apps "$2" ;;
+    remove-apps) cmd_remove_apps "$2" ;;
+esac
+EOF
+}
+# 三家都"在"：tricky 模块启用，teesim / omk 只有配置文件（探测结果 = tricky）。
+# 于是缺省与显式 backend= 的差别才看得出来。
+mk_bk_fixture() { # <root>
+  mkdir -p "$1/data/adb/modules/tricky_store" "$1/data/adb/tricky_store" \
+           "$1/data/adb/teesim" "$1/data/misc/keystore/omk" "$1/data/adb/modules/keylens"
+  printf '# tricky\ncom.k1\n' > "$1/data/adb/tricky_store/target.txt"
+  printf '{\n    "profiles": {\n        "default": {"apps": ["com.t1", "com.t2@10"]}\n    }\n}\n' \
+    > "$1/data/adb/teesim/config.json"
+  printf '[main]\nlog_level = "info"\n\nscoop = [\n  "com.o1",\n  "com.o2",\n]\n' \
+    > "$1/data/misc/keystore/omk/injector.toml"
+  printf 'id=keylens\nversion=v3.0.1\ndescription=ok\n' > "$1/data/adb/modules/keylens/module.prop"
+}
+BKS="$T/bkroot-s"; BKR="$T/bkroot-r"
+mk_bk_fixture "$BKS"; mk_bk_fixture "$BKR"
+mk_bk_harness "$BKS"
+chk 'backend=：不写前缀＝探测结果' "$(sh "$T/bk.sh" targets '')" "$(KEYLENS_ROOT="$BKR" "$B" targets '')"
+chk 'backend=：探测结果仍是 tricky' "$(sh "$T/bk.sh" targets '' | tr '\n' ',')" 'com.k1,'
+chk 'backend=：targets backend=teesim' "$(sh "$T/bk.sh" targets backend=teesim)" "$(KEYLENS_ROOT="$BKR" "$B" targets backend=teesim)"
+chk 'backend=：teesim 名单是它自己那份' "$(sh "$T/bk.sh" targets backend=teesim | tr '\n' ',')" 'com.t1,com.t2@10,'
+chk 'backend=：targets backend=omk' "$(sh "$T/bk.sh" targets backend=omk)" "$(KEYLENS_ROOT="$BKR" "$B" targets backend=omk)"
+chk 'backend=：omk 名单是它自己那份' "$(sh "$T/bk.sh" targets backend=omk | tr '\n' ',')" 'com.o1,com.o2,'
+sh "$T/bk.sh" targets backend=zzz >/dev/null 2>"$T/bk-e1"; bk_rc1=$?
+KEYLENS_ROOT="$BKR" "$B" targets backend=zzz >/dev/null 2>"$T/bk-e2"; bk_rc2=$?
+chk 'backend=：未知后端退出码一致' "$bk_rc1" "$bk_rc2"
+chk 'backend=：未知后端报错一致' "$(cat "$T/bk-e1")" "$(cat "$T/bk-e2")"
+
+# 写命令：显式 backend= 必须写到那一家，别家原样
+BWS="$T/bkwroot-s"; BWR="$T/bkwroot-r"
+mk_bk_fixture "$BWS"; mk_bk_fixture "$BWR"
+mk_bk_harness "$BWS"
+chk 'backend=：restore-apps backend=teesim 输出' \
+    "$(sh "$T/bk.sh" restore-apps 'backend=teesim com.t3' 2>&1)" \
+    "$(KEYLENS_ROOT="$BWR" "$B" restore-apps 'backend=teesim com.t3' 2>&1)"
+chk 'backend=：teesim config 逐字节一致' \
+    "$(cat "$BWS/data/adb/teesim/config.json")" "$(cat "$BWR/data/adb/teesim/config.json")"
+chk 'backend=：tricky target.txt 没被动' \
+    "$(cat "$BWS/data/adb/tricky_store/target.txt")" "$(cat "$BWR/data/adb/tricky_store/target.txt")"
+chk 'backend=：remove-apps backend=omk 输出' \
+    "$(sh "$T/bk.sh" remove-apps 'backend=omk com.o1' 2>&1)" \
+    "$(KEYLENS_ROOT="$BWR" "$B" remove-apps 'backend=omk com.o1' 2>&1)"
+chk 'backend=：omk injector.toml 逐字节一致' \
+    "$(cat "$BWS/data/misc/keystore/omk/injector.toml")" "$(cat "$BWR/data/misc/keystore/omk/injector.toml")"
+chk 'backend=：restore-app backend=tricky 输出' \
+    "$(sh "$T/bk.sh" restore-app 'backend=tricky com.k2' 2>&1)" \
+    "$(KEYLENS_ROOT="$BWR" "$B" restore-app 'backend=tricky com.k2' 2>&1)"
+chk 'backend=：tricky target.txt 逐字节一致' \
+    "$(cat "$BWS/data/adb/tricky_store/target.txt")" "$(cat "$BWR/data/adb/tricky_store/target.txt")"
+chk 'backend=：只有前缀没包名' \
+    "$(sh "$T/bk.sh" restore-apps 'backend=omk' 2>&1)" \
+    "$(KEYLENS_ROOT="$BWR" "$B" restore-apps 'backend=omk' 2>&1)"
 
 echo "── teesim-save（嵌套 profiles.<name> 写入）──"
 mk_ts_harness() { # <root>

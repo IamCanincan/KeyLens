@@ -1062,8 +1062,9 @@ cmd_env() {
 }
 
 # ---------- 当前生效列表 ----------
+# 参数：可选的前缀 `backend=<id>`（P3.3；缺省按探测结果）
 cmd_targets() {
-    detect_backend "$MODDIR"
+    kl_bind_backend "${1:-}" || return 1
     [ -f "$TARGET_FILE" ] || { echo "目标文件不存在：$TARGET_FILE" >&2; return 1; }
     # 读取逻辑集中在 current_target_apps：三个后端的格式各自处理，注释在
     # Tricky 的逐行文件里剥掉；这里不再各写一份（以前 OMK 会整份 TOML 吐出来）。
@@ -1369,6 +1370,7 @@ cmd_help() {
   restore-app <包名>     把未纳入或已排除的应用加入目标名单
   restore-apps <包名,...> 批量加入（逗号分隔；只写一次目标文件）
   remove-apps <包名,...> 批量移出（逗号分隔；只写一次；至少保留一条）
+  backend=<id>           可选参数前缀：targets / restore-app(s) / remove-apps 指定后端（tricky|teesim|omk）
   set-mode <包名> <模式>  Tricky 专用：auto / leaf / generate
   backend-info           当前后端的配置摘要
   teesim-profiles        TEE Simulator：列出所有 profile（名字/关键/模式/条目数/是否默认）
@@ -1667,7 +1669,7 @@ case "$CMD" in
     excluded)    cmd_excluded ;;
     status)      cmd_status ;;
     env)         cmd_env ;;
-    targets)     cmd_targets ;;
+    targets)     cmd_targets "$ARG" ;;
     target-meta) cmd_target_meta ;;
     # 命令层只收到一个经过单引号转义的参数：`包名 模式`。包名不含空格，
     # 所以在这里按第一个空格拆开，界面不需要第二套参数编码。

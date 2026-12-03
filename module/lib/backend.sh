@@ -179,6 +179,45 @@ detect_backend() {
     fi
 }
 
+# ---------- 命令层显式后端（P3.3） ----------
+# 说明：`backend=<id>` 是参数最前面的可选整段，与载荷之间隔一个空格：
+#         targets backend=teesim
+#         restore-apps backend=omk com.a,com.b
+#       不给就保持旧行为（按 detect_backend 的探测结果）。未知 id 直接报错 ——
+#       静默回落到探测结果，会让人以为写进了别家的名单。
+# 用法：kl_split_backend <原始参数>
+#   成功：KL_ARG_BACKEND=选中的 id（没给时为空）、KL_ARG_REST=去掉前缀后的参数，返回 0
+#   失败：已打印原因，返回 1
+kl_split_backend() {
+    KL_ARG_BACKEND=""
+    KL_ARG_REST="$1"
+    case "$1" in
+        backend=*) ;;
+        *) return 0 ;;
+    esac
+    local rest id
+    rest="${1#backend=}"
+    case "$rest" in
+        *" "*) id="${rest%% *}"; KL_ARG_REST="${rest#* }" ;;
+        *)     id="$rest"; KL_ARG_REST="" ;;
+    esac
+    case "$id" in
+        tricky|teesim|omk) KL_ARG_BACKEND="$id" ;;
+        *) echo "未知后端：$id（可用：tricky / teesim / omk）" >&2; return 1 ;;
+    esac
+}
+
+# 说明：按参数里的 backend= 选后端；没给就走 detect_backend（旧行为）。
+# 用法：kl_bind_backend <原始参数>；返回 1=参数里的后端名不认识（已报错）
+kl_bind_backend() {
+    kl_split_backend "$1" || return 1
+    if [ -n "$KL_ARG_BACKEND" ]; then
+        use_backend "$KL_ARG_BACKEND" "$MODDIR"
+    else
+        detect_backend "$MODDIR"
+    fi
+}
+
 # 说明：把一批包名并入 ever；由「加入/恢复」在持锁时调用，保证下一轮 excluded
 #       仍认得出它们。只影响界面标签，失败静默，不影响名单本身。
 # 用法：ever_add_list <每行一个包名的文件>

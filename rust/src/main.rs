@@ -62,6 +62,7 @@ const USAGE: &str = "\
   restore-app <包名>     把未纳入或已排除的应用加入目标名单
   restore-apps <包名,...> 批量加入（逗号分隔；只写一次目标文件）
   remove-apps <包名,...> 批量移出（逗号分隔；只写一次；至少保留一条）
+  backend=<id>           可选参数前缀：targets / restore-app(s) / remove-apps 指定后端（tricky|teesim|omk）
   set-mode <包名> <模式>  Tricky 专用：auto / leaf / generate
   backend-info           当前后端的配置摘要
   teesim-profiles        TEE Simulator：列出所有 profile（名字/关键/模式/条目数/是否默认）
@@ -299,7 +300,7 @@ fn main() {
         }
         "log" => read_cmds::log(arg),
         "status" => read_cmds::status(),
-        "targets" => read_cmds::targets(),
+        "targets" => read_cmds::targets(arg),
         "target-meta" => read_cmds::target_meta(),
         "apps" => read_cmds::apps(arg),
         "excluded" => read_cmds::excluded(),

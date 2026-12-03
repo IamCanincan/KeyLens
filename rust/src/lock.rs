@@ -23,6 +23,12 @@ fn holder_alive(pid: &str, marks: &[String]) -> bool {
 /// 取锁：成功后 `dir/pid` 里是当前进程号。返回 false 表示这轮不要写。
 pub fn acquire(dir: &Path, timeout_secs: u64, marks: &[String]) -> bool {
     let me = std::process::id().to_string();
+    // 父目录不存在时 create_dir 会一直失败，最后报成「守护进程正在写入」—— 错得离谱。
+    // shell 侧的 use_backend 对 omk 会 mkdir -p 状态目录；这里补齐同一件事
+    // （`backend=omk` 在没装 OMK 的机器上也会走到这个锁）。
+    if let Some(parent) = dir.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
     for _ in 0..timeout_secs {
         if std::fs::create_dir(dir).is_ok() {
             let _ = std::fs::write(dir.join("pid"), me.as_bytes());
@@ -103,5 +109,15 @@ mod tests {
         std::fs::write(d.join("pid"), b"424242").unwrap();
         release(&d);
         assert!(d.exists(), "别人的锁不许被我拆掉");
+    }
+
+    #[test]
+    fn missing_parent_is_created() {
+        // backend=omk 在没装 OMK 的机器上：状态目录还不存在，锁必须照样能取。
+        let d = tmp("noparent").join("data/adb/omk/.kl_lock");
+        let marks = vec!["keylens".to_string()];
+        assert!(acquire(&d, 1, &marks));
+        release(&d);
+        assert!(d.parent().unwrap().is_dir());
     }
 }

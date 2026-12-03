@@ -55,7 +55,9 @@ cmd_restore_app() {
 
   require_runnable || return 1
 
-  detect_backend "$MODDIR"
+  # 可选前缀 backend=<id>（P3.3）；没给就按探测结果，与旧行为一致
+  kl_bind_backend "$pkg" || return 1
+  pkg="$KL_ARG_REST"
   is_target_entry "$pkg" || { echo "不是合法的目标条目：$pkg" >&2; return 1; }
   webui_lock || return 1
   add_target_app "$pkg"
@@ -86,7 +88,10 @@ cmd_restore_apps() {
   require_runnable || return 1
   [ -n "$raw" ] || { echo "参数为空" >&2; return 1; }
 
-  detect_backend "$MODDIR"
+  # 可选前缀 backend=<id>（P3.3）；只给前缀、没给包名时仍报「参数为空」
+  kl_bind_backend "$raw" || return 1
+  raw="$KL_ARG_REST"
+  [ -n "$raw" ] || { echo "参数为空" >&2; return 1; }
   file="${KL_DIR}/.kl_restore.req.$$"
   : > "$file" 2>/dev/null || { echo "无法创建临时文件：$file" >&2; return 1; }
 
@@ -139,7 +144,10 @@ cmd_remove_apps() {
   require_runnable || return 1
   [ -n "$raw" ] || { echo "参数为空" >&2; return 1; }
 
-  detect_backend "$MODDIR"
+  # 可选前缀 backend=<id>（P3.3）；只给前缀、没给包名时仍报「参数为空」
+  kl_bind_backend "$raw" || return 1
+  raw="$KL_ARG_REST"
+  [ -n "$raw" ] || { echo "参数为空" >&2; return 1; }
   file="${KL_DIR}/.kl_remove.req.$$"
   : > "$file" 2>/dev/null || { echo "无法创建临时文件：$file" >&2; return 1; }
 

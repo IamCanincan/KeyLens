@@ -141,6 +141,17 @@ pub fn detect(p: &Paths) -> Backend {
     }
 }
 
+/// 显式指定后端（命令层的 `backend=<id>`）。
+/// 只按 id 构造路径，**不看**模块是否启用 —— 「我要操作 teesim 那份名单」是调用者的
+/// 明确意图，探测只在没有 `backend=` 时兜底（与 shell 的 use_backend 直接调用同一语义）。
+pub fn by_id(p: &Paths, id: BackendId) -> Backend {
+    match id {
+        BackendId::Teesim => teesim(p),
+        BackendId::Tricky => tricky(p),
+        BackendId::Omk => omk(p),
+    }
+}
+
 fn teesim(p: &Paths) -> Backend {
     Backend { id: BackendId::Teesim, dir: p.teesim_dir.clone(), target: p.teesim_config.clone() }
 }
