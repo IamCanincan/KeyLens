@@ -7,6 +7,15 @@
 <title>KeyLens</title>
 <!-- 管理器注入的安全区（--safe-area-inset-top/bottom）。取不到时 app.css 里有兜底。 -->
 <link rel="stylesheet" href="/internal/insets.css">
+<!-- 启动页也要跟随系统深浅：bundle 还没跑起来时先按 prefers-color-scheme 落一次
+     data-theme，app.js 拿到 env.sys_dark 后会再校正一次。 -->
+<script>
+(function () {
+  var q = /[?&]theme=(dark|light)\b/.exec(location.search);
+  var m = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)');
+  document.documentElement.setAttribute('data-theme', q ? q[1] : ((m && m.matches) ? 'dark' : 'light'));
+})();
+</script>
 <style>/*__TOKENS__*/</style>
 <style id="appCss">/*__APP_CSS__*/</style>
 </head>

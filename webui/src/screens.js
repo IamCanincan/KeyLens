@@ -397,19 +397,28 @@ export function prefetchListIcons() {
 }
 /* 打开 WebUI 的启动页：品牌标识先出来，壳和数据在下面就位后整层淡出。
    不用裸 spinner —— 空页面突然换成主页就是用户说的"很生硬"。 */
+/* 启动页：MD3E 语言 —— 一枚圆角方图标（primary-container 底）、品牌名、状态短语，
+   底部一条不确定进度条（MD3 线性指示器的"生长—滑走"两段动画，不是转圈齿轮）。
+   骨架屏留给真正进页后的首屏，这里只交代"正在启动"。 */
 export function bootSplash() {
   const s = h('div', 'boot-splash');
   s.setAttribute('role', 'status');
   s.setAttribute('aria-label', 'KeyLens 正在启动');
   const brand = h('div', 'boot-brand');
-  const logo = h('img', 'kl-logo boot-logo');
+  const mark = h('div', 'boot-mark');
+  const logo = h('img', 'boot-logo');
   logo.src = logoUrl;
   logo.alt = '';
-  brand.appendChild(logo);
+  mark.appendChild(logo);
+  brand.appendChild(mark);
   brand.appendChild(h('b', 'boot-name', 'KeyLens'));
   brand.appendChild(h('span', 'boot-sub', '正在读取设备状态…'));
-  brand.appendChild(h('span', 'boot-spin'));
   s.appendChild(brand);
+  const bar = h('div', 'boot-progress');
+  bar.setAttribute('role', 'progressbar');
+  bar.setAttribute('aria-label', '正在启动');
+  bar.appendChild(h('span', 'boot-ind'));
+  s.appendChild(bar);
   return s;
 }
 

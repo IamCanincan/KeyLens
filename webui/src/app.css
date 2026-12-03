@@ -355,25 +355,36 @@ md-list + .form{margin-top:20px}
 
 /* ── 启动页 ─────────────────────────────────────────────────────────── */
 /* 盖住空壳但不遮住 snackbar（z 55 < 60），启动失败的红条仍能看见。 */
-.boot-splash{position:fixed;inset:0;z-index:55;display:flex;align-items:center;justify-content:center;
-  background:var(--md-sys-color-surface);opacity:1;transition:opacity var(--kl-dur) ease}
+.boot-splash{position:fixed;inset:0;z-index:55;display:flex;flex-direction:column;
+  align-items:center;justify-content:center;gap:26px;background:var(--md-sys-color-surface);
+  opacity:1;transition:opacity var(--kl-dur) ease}
 .boot-splash.out{opacity:0}
-.boot-brand{display:flex;flex-direction:column;align-items:center;gap:8px;
-  animation:boot-brand-in .4s var(--kl-spring) both}
-.boot-logo{width:76px;height:76px;border-radius:var(--kl-r-xl);margin-bottom:6px;
-  box-shadow:0 12px 36px color-mix(in srgb, var(--md-sys-color-shadow, #000) 28%, transparent)}
-.boot-name{font-size:24px;font-weight:600;line-height:1.2;letter-spacing:-.2px;
+.boot-brand{display:flex;flex-direction:column;align-items:center;gap:10px;
+  animation:boot-brand-in .42s var(--kl-spring) both}
+/* 图标底用 primary-container、图标本体 56 见方 —— 与界面里的 .tile 同一套语言，
+   不再是一枚裸 logo 加投影。 */
+.boot-mark{width:76px;height:76px;margin-bottom:2px}
+.boot-logo{width:76px;height:76px;border-radius:var(--kl-r-xl);display:block}
+.boot-name{font-size:22px;font-weight:600;line-height:1.25;letter-spacing:-.2px;
   color:var(--md-sys-color-on-surface)}
-.boot-sub{font-size:13px;line-height:1.5;color:var(--md-sys-color-on-surface-variant)}
-/* 细圆环而不是 MD3E 的变形指示器：启动页里它是一颗蓝色齿轮，抢品牌标识。 */
-.boot-spin{width:22px;height:22px;margin-top:12px;border-radius:50%;
-  border:2px solid color-mix(in srgb, var(--md-sys-color-primary) 20%, transparent);
-  border-top-color:var(--md-sys-color-primary);animation:boot-spin .9s linear infinite}
+.boot-sub{font-size:12.5px;line-height:1.5;color:var(--md-sys-color-on-surface-variant)}
+/* MD3 不确定线性指示器：轨道 primary 16%，活动段"先短→长→收"并滑过轨道。
+   缓动用 expressive 的空间曲线？不 —— 线性指示器是"无空间位移的循环"，用标准。 */
+.boot-progress{position:relative;width:168px;height:4px;border-radius:2px;overflow:hidden;
+  background:color-mix(in srgb, var(--md-sys-color-primary) 16%, transparent)}
+.boot-ind{position:absolute;top:0;bottom:0;left:0;width:30%;border-radius:2px;
+  background:var(--md-sys-color-primary);
+  animation:boot-ind 1.9s cubic-bezier(.4,0,.2,1) infinite}
 @keyframes boot-brand-in{from{opacity:0;transform:translateY(10px) scale(.98)}to{opacity:1;transform:none}}
-@keyframes boot-spin{to{transform:rotate(360deg)}}
+@keyframes boot-ind{
+  0%{left:-35%;width:35%}
+  45%{left:38%;width:45%}
+  75%{left:72%;width:28%}
+  100%{left:105%;width:35%}
+}
 @media (prefers-reduced-motion: reduce){
   .boot-brand{animation:none}
-  .boot-spin{animation:none}
+  .boot-ind{animation:none;left:0;width:100%}
   .boot-splash{transition:none}
 }
 

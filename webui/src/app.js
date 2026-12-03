@@ -35,8 +35,12 @@ const bar = document.getElementById('bar');
 const view = document.getElementById('view');
 
 function applyTheme() {
-  const t = (S.env && S.env.sys_dark === '0') ? 'light' : 'dark';
-  document.documentElement.setAttribute('data-theme', t);
+  /* env 还没到就别抢先定深浅：启动页已经按系统偏好落过一次 data-theme
+     （index.html 的 inline 脚本），这里用 undefined 覆盖成 dark 会让浅色机
+     闪一帧深色启动页 —— 报"主题串档"的那个 case。 */
+  if (S.env && S.env.sys_dark !== undefined && S.env.sys_dark !== '') {
+    document.documentElement.setAttribute('data-theme', S.env.sys_dark === '0' ? 'light' : 'dark');
+  }
   try { applyAccent(S.env); } catch (e) { /* 取色失败就用库默认色 */ }
 }
 

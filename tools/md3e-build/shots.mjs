@@ -50,7 +50,7 @@ const send = (m, p) => new Promise((res, rej) => { const n = ++id; pend.set(n, {
 ws.onmessage = ev => { const m = JSON.parse(ev.data); if (m.id && pend.has(m.id)) { const q = pend.get(m.id); pend.delete(m.id); m.error ? q.rej(new Error(JSON.stringify(m.error))) : q.res(m.result); } };
 await new Promise(r => { ws.onopen = r; });
 await send('Page.enable'); await send('Runtime.enable');
-if (DARK) await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'dark' }] });
+if (DARK || LIGHT) await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: DARK ? 'dark' : 'light' }] });
 const ev = async e => (await send('Runtime.evaluate', { expression: e, returnByValue: true, awaitPromise: true })).result.value;
 const shot = async (name) => {
   const h = Math.min(4200, await ev('document.documentElement.scrollHeight'));
@@ -76,7 +76,21 @@ const hashTo = async (h) => {
 };
 
 await send('Emulation.setDeviceMetricsOverride', { width: W, height: 975, deviceScaleFactor: 2, mobile: true });
+/* --splash：只抓"刚进 WebUI"的那一帧 —— 启动页在数据到齐 + BOOT_MIN_MS 之后才淡出，
+   所以这里改成导航后 ~180ms 直接截，不等待就绪。 */
+const SPLASH = process.argv.includes('--splash');
 await send('Page.navigate', { url: URL0 });
+if (SPLASH) {
+  await sleep(180);
+  console.log('splash theme=' + (await ev("document.documentElement.getAttribute('data-theme')")) + ' dark=' + (await ev("matchMedia('(prefers-color-scheme: dark)').matches")));
+  await send('Emulation.setDeviceMetricsOverride', { width: W, height: 975, deviceScaleFactor: 2, mobile: true });
+  const s1 = await send('Page.captureScreenshot', { format: 'png' });
+  const f1 = path.join(OUT, 'splash' + (MODE ? '-' + MODE : '') + '.png');
+  fs.writeFileSync(f1, Buffer.from(s1.data, 'base64'));
+  console.log('→ ' + f1);
+  ws.close(); chrome.kill();
+  process.exit(0);
+}
 await sleep(3200);
 const evalArg = process.argv.indexOf('--eval');
 if (evalArg >= 0) {
