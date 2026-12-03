@@ -208,7 +208,7 @@ async function main() {
     chk('后端卡是一张卡（不是裸文本）', hero.ok && hero.cls.indexOf('status') >= 0, hero.cls);
     chk('后端卡有状态图标块', hero.tile, 'tile=' + hero.tile);
     chk('后端卡报出名字与版本（demo 的 OMK）',
-      hero.sub.indexOf('OhMyKeymint') >= 0 && /v1\.2\.5/.test(hero.sub), hero.sub);
+      hero.sub.indexOf('OhMyKeymint') >= 0 && /v1\.2\.5/.test(hero.path), hero.sub + ' / ' + hero.path);
     chk('后端卡有状态字', /运行中|互斥停写|未启用/.test(hero.title), hero.title);
     chk('后端卡报出名单条数与目标文件', /\d+ 条/.test(hero.chip) && /injector\.toml/.test(hero.path),
       hero.chip + ' / ' + hero.path);

@@ -322,5 +322,10 @@ function revealBoot(splash, bootAt) {
 boot();
 /* 截图台架用：demo 的 env 把 sys_dark 写死成 1，浅色只能从外面切一档。
    只是给 shots.mjs 用的钩子，界面上没有任何入口（主人要求设置页删掉）。 */
-window.__klTheme = function (t) { document.documentElement.setAttribute('data-theme', t === 'light' ? 'light' : 'dark'); };
+window.__klTheme = function (t) {
+  document.documentElement.setAttribute('data-theme', t === 'light' ? 'light' : 'dark');
+  /* 换档不止换一组静态令牌：applyAccent 会按新档重算强调色与表面色，
+     漏了这一步浅色下会留下深色的行底色（截图台架与真机都踩过）。 */
+  try { applyAccent(Object.assign({}, S.env, { sys_dark: t === 'light' ? '0' : '1' })); } catch (e) { /* 取色失败就用库默认色 */ }
+};
 export { reloadAll, goto, draw, S, DEMO };

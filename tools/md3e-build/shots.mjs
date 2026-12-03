@@ -89,7 +89,7 @@ if (evalArg >= 0) {
    现在只有 --dark 有意义（demo 默认就是深色），--light 用 CDP 覆盖 prefers-color-scheme
    不够 —— 主题来自 S.env.sys_dark。要浅色截图就带 ?theme=light（bridge.js 认）。 */
 const sfx = MODE ? '-' + MODE : '';
-if (MODE === 'light') { await ev((function(){ window.__klTheme && window.__klTheme('light'); })()); await sleep(400); }
+if (MODE === 'light') { await ev("(function(){ window.__klTheme && window.__klTheme('light'); })()"); await sleep(400); }
 await shot('backend' + sfx);
 for (const s of SUBS) {
   await hashTo('/' + s);

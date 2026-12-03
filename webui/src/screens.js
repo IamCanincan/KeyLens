@@ -1723,16 +1723,16 @@ function backendCard() {
   top.appendChild(tile(id ? (bad ? 'warning' : 'check_circle') : 'help', id ? 'inv' : ''));
   const head = h('div', 'st-head');
   head.appendChild(h('h2', 'st-title', id ? (bad ? '互斥停写' : '运行中') : '未启用'));
-  const sub = [];
-  if (meta) sub.push(meta.name);
-  if (ver) sub.push('v' + ver);
-  head.appendChild(h('p', 'st-sub', sub.length ? sub.join(' · ') : '三家都没装/都被禁用'));
+  head.appendChild(h('p', 'st-sub', meta ? meta.name : '三家都没装/都被禁用'));
   top.appendChild(head);
   if (n) top.appendChild(h('span', 'st-chip', n + ' 条'));
   c.appendChild(top);
 
   if (bad) c.appendChild(h('p', 'st-note', '检测到多家后端同时启用 —— 模块的写入已经停掉，先只留一家再回本页重新读取。'));
-  if (bi.target_file) c.appendChild(h('p', 'st-path', bi.target_file));
+  const tail = [];
+  if (ver) tail.push('v' + ver);
+  if (bi.target_file) tail.push(bi.target_file);
+  if (tail.length) c.appendChild(h('p', 'st-path', tail.join('  ·  ')));
   else if (!id) c.appendChild(h('p', 'st-path', '装好并启用 Tricky Store / TEE Simulator / OhMyKeymint 其中一家，再回到本页重新读取。'));
   return c;
 }
