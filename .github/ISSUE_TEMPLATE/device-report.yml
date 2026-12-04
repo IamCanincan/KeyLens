@@ -1,0 +1,50 @@
+name: 设备问题报告
+description: 出证 / 注入 / 界面有问题时，用这份模板带上诊断信息
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        先跑一次体检再开 issue，能省很多来回：
+
+        ```sh
+        adb shell /data/adb/modules/keylens/bin/keylens-core doctor
+        node tools/collect-report.mjs
+        ```
+  - type: input
+    id: device
+    attributes:
+      label: 设备与系统
+      placeholder: Sony XQ-DQ72 / Android 17 / 内核 5.15.211
+    validations:
+      required: true
+  - type: input
+    id: manager
+    attributes:
+      label: 管理器与模块版本
+      placeholder: KernelSU 3.3.1 / KeyLens v5.0.0 / Zygisk 有无
+    validations:
+      required: true
+  - type: textarea
+    id: report
+    attributes:
+      label: collect-report 的输出
+      description: 把 `node tools/collect-report.mjs` 打印的那几行贴进来（含 doctor 汇总与告警）
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: 具体现象
+      description: 哪个应用、什么操作、期望什么、实际什么；能复现就写步骤
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: 相关日志（可选）
+      description: `adb shell tail -n 50 /data/adb/modules/keylens/logs/keylens.log`
+      render: text
+    validations:
+      required: false

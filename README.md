@@ -140,6 +140,8 @@ powershell -File tools/three-green.ps1 -NoUnlock -TapRequest
 - `docs/v5/survey-native.md`：重构前的原生层盘点（其余盘点已归档到 `docs/v5/archive/`）。
 - `docs/HANDOFF.md`：v3/v4 时期的施工记录，单树收口后不再更新（保留备查）。
 - `docs/OMK-PIF-GAP.md`：与 OMK + PIF 的功能差距及后续优先级。
+- `docs/DETECTION-SURFACE.md`：检测方能看见什么、我们挡到哪一步、哪些是故意不挡的。
+- `docs/COMPAT-MATRIX.md`：真机兼容性矩阵与采集方式（`node tools/collect-report.mjs`）。
 - `CHANGELOG.md`：逐版变更。
 - `tests/fixtures/`：真机采下来的 core JSON 夹具，供界面渲染自检与回归对比。
 
