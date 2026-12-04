@@ -119,6 +119,32 @@ export async function render(ctx) {
   meta.appendChild(chip('Android ' + (d.os_version || '—')));
   cur.appendChild(meta);
 
+  /* 系统属性：默认不动。开了之后普通应用看到的机型/厂商与证词一致，
+     但 Play 会拿证词厂商和系统自报厂商对照，不一致就只剩 BASIC。 */
+  const spoofOn = (d.fields || []).some((f) => f.key === 'SPOOF_BUILD_MODEL' && f.value === '1');
+  cur.appendChild(el('div', 'kl-identity-sep'));
+  cur.appendChild(
+    switchRow(
+      'Build.* 也跟着改',
+      spoofOn,
+      async (on) => {
+        const body =
+          payload(d.fingerprint || '', d.security_patch || '', d.model || '', d.manufacturer || '') +
+          '\nSPOOF_BUILD_MODEL=' + (on ? '1' : '0');
+        const r = await write('identity-save', { data: b64(body) });
+        if (!r.ok) {
+          toast('改不动：' + r.error, 'bad');
+          return false;
+        }
+        toast(on ? '已记下：重启后系统属性换成这套身份' : '已记下：重启后恢复真机值', 'ok');
+        ctx.refresh();
+      },
+      '重启后生效 · Play 可能从 3/3 掉到 BASIC',
+      { cls: 'kl-identity-opt' }
+    )
+  );
+
+  cur.appendChild(el('div', 'kl-identity-sep'));
   const swap = el('button', 'kl-identity-act');
   swap.type = 'button';
   swap.appendChild(el('span', 'kl-identity-act-text', '换一份身份'));
@@ -128,30 +154,6 @@ export async function render(ctx) {
   cur.appendChild(swap);
   page.appendChild(section('当前身份', cur));
 
-  /* 系统属性：默认不动。开了之后普通应用看到的机型/厂商与证词一致，
-     但 Play 会拿证词厂商和系统自报厂商对照，不一致就只剩 BASIC。 */
-  const spoofOn = (d.fields || []).some((f) => f.key === 'SPOOF_BUILD_MODEL' && f.value === '1');
-  const propsCard = card('kl-card-pad');
-  propsCard.appendChild(
-    switchRow(
-      '把 Build.* 也换成这套身份',
-      spoofOn,
-      async (on) => {
-        const body =
-          payload(d.fingerprint || '', d.security_patch || '', d.model || '', d.manufacturer || '') +
-          '\nSPOOF_BUILD_MODEL=' + (on ? '1' : '0');
-        const r = await write('identity-save', { data: b64(body) });
-        if (!r.ok) {
-          toast('改不动：' + r.error, 'bad');
-          return;
-        }
-        toast(on ? '已记下：重启后系统属性换成这套身份' : '已记下：重启后恢复真机值', 'ok');
-        ctx.refresh();
-      },
-      '重启后生效：普通应用看不到真机型号与厂商；Play 可能从 3/3 掉到 BASIC。'
-    )
-  );
-  page.appendChild(section('系统属性', propsCard));
 
   /* 推导结果，让人看清这份预设会变成什么。 */
   const derived = card('kl-card-pad');

@@ -853,6 +853,28 @@ a {
 }
 
 /* 换身份是这张卡唯一的动作，用一条上分隔线把它和读数分开。 */
+.kl-identity-sep {
+  height: 1px;
+  background: var(--md-sys-color-outline-variant);
+  opacity: 0.55;
+}
+
+.kl-switch-row.kl-identity-opt {
+  padding: 10px 12px 10px 0;
+  background: transparent;
+  border-radius: 0;
+}
+
+.kl-identity-opt .kl-switch-label {
+  font-size: 13.5px;
+  font-weight: 500;
+}
+
+.kl-identity-opt .kl-switch-hint {
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+
 .kl-identity-act {
   display: flex;
   align-items: center;
