@@ -15,35 +15,24 @@ const VIEWS = [
 const META_LIMIT = 400;
 
 export async function render(ctx) {
-  const [pool, binds, allApps] = await Promise.all([
-    load('keybox-pool', {}, { noCache: true }),
-    load('keybox-bind-list', {}, { noCache: true }),
-    /* 一次拿全量：apps mode=all 只读 packages.list，两档在本地分，省掉一次 app_process。 */
-    load('apps', { mode: 'all' }),
-  ]);
-  if (!pool.data) return el('p', 'kl-hint', '读不到 keybox 池：' + pool.error);
-
-  const entries = pool.data.entries || [];
-  const names = entries.map((e) => e.name).filter(Boolean);
+  /* 先把骨架挂上去，再去要数据。桥里每个命令都要起一次进程，
+     串着等三个回来，用户看到的就是一片空白。 */
+  const names = [];
+  let allRows = [];
+  let thirdRows = [];
+  let systemRows = [];
   /* 两条绑定通道：pkg 精确到应用、uid 覆盖整组（老绑定）。查的时候包名优先。 */
   const bindOf = new Map();
   const uidBound = new Map();
   function boundOf(item) {
     return bindOf.get(item.pkg) || uidBound.get(String(item.uid)) || '';
   }
-  for (const b of (binds.data && binds.data.binds) || []) {
-    if (b.pkg) bindOf.set(b.pkg, b.name);
-    else uidBound.set(String(b.uid), b.name);
-  }
 
-  const allRows = (allApps.data && allApps.data.rows) || [];
-  const thirdRows = allRows.filter((r) => !r.system);
-  const systemRows = allRows.filter((r) => r.system);
 
   const state = {
     view: 'user',
     q: '',
-    box: ((entries.find((e) => e.active) || {}).name) || names[0] || '',
+    box: '',
     meta: new Map(),
   };
 
@@ -277,7 +266,7 @@ export async function render(ctx) {
     }
   }
 
-  paint();
+  listHost.appendChild(empty('正在读取应用与绑定表…'));
 
   const refill = (meta) => {
     state.meta = meta || metaCache;
@@ -289,7 +278,33 @@ export async function render(ctx) {
   };
   /* 两档一起要：核心已经把 app-meta 落盘缓存（清单不变时 0.03s），
      所以系统应用也能有真图标，不用再拿首字顶着。 */
-  loadAppMeta(allRows.map((r) => r.pkg), { icons: true, onMeta: refill }).catch(() => {});
+  /* 数据回来再填：页面已经在屏幕上，用户看得到骨架与「正在读取」。 */
+  (async () => {
+    const [pool, binds, allApps] = await Promise.all([
+      load('keybox-pool', {}, { noCache: true }),
+      load('keybox-bind-list', {}, { noCache: true }),
+      load('apps', { mode: 'all' }),
+    ]);
+    if (!pool.data) {
+      listHost.textContent = '';
+      listHost.appendChild(empty('读不到 keybox 池：' + pool.error));
+      return;
+    }
+    const entries = pool.data.entries || [];
+    names.push(...entries.map((e) => e.name).filter(Boolean));
+    state.box = ((entries.find((e) => e.active) || {}).name) || names[0] || '';
+    for (const b of (binds.data && binds.data.binds) || []) {
+      if (b.pkg) bindOf.set(b.pkg, b.name);
+      else uidBound.set(String(b.uid), b.name);
+    }
+    allRows = (allApps.data && allApps.data.rows) || [];
+    thirdRows = allRows.filter((r) => !r.system);
+    systemRows = allRows.filter((r) => r.system);
+    if (pool.error) toast('keybox 池读取失败：' + pool.error, 'warn');
+    paintChips();
+    paint();
+    loadAppMeta(allRows.map((r) => r.pkg), { icons: true, onMeta: refill }).catch(() => {});
+  })();
 
   return page;
 }
