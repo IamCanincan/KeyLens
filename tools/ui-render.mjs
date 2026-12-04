@@ -362,6 +362,42 @@ await tick(20);
       check('presets · 指派时写按应用覆盖', wrote.some((l) => l.startsWith('profile')), wrote.join(' | '));
     }
   }
+
+  /* 导出/导入：换机器就靠这段 JSON。 */
+  await tick(60);
+  const exp = byText(view.querySelectorAll('button'), '导出');
+  check('presets · 有导出按钮', !!exp);
+  if (exp) {
+    exp.click();
+    await tick(40);
+    const area = doc.querySelector('.kl-sheet .kl-input') || doc.querySelector('.kl-input');
+    check('presets · 导出弹层带 JSON', !!area && /"items"/.test(area.value || ''), area ? (area.value || '').slice(0, 30) : 'none');
+  }
+  /* 关掉导出弹层：点它表头的关闭按钮（夹具 DOM 只认简单选择器）。 */
+  {
+    const scrim = doc.getElementById('kl-scrim');
+    const head = scrim && scrim.querySelector('.kl-sheet-head');
+    const x = head && head.querySelector('.kl-icon-btn');
+    if (x) x.click();
+    await tick(20);
+  }
+  const imp = byText(view.querySelectorAll('button'), '导入');
+  check('presets · 有导入按钮', !!imp);
+  if (imp) {
+    imp.click();
+    await tick(40);
+    const area = doc.querySelector('.kl-input');
+    if (area) {
+      area.value = JSON.stringify({ v: 1, items: [{ id: 'imported-1', name: '别人给的 Pixel 11', keybox: 'k.xml', fingerprint: 'google/x/y:Z/1:user/release-keys', patch: '2026-01-05', model: 'Pixel 11', manufacturer: 'Google' }] });
+      const scrim = doc.getElementById('kl-scrim');
+      const go = scrim ? byText(scrim.querySelectorAll('button'), '导入') : null;
+      if (go) {
+        go.click();
+        const ok = await until(() => viewText().includes('别人给的 Pixel 11'), 2000);
+        check('presets · 导入后出现在列表', ok, viewText().slice(0, 40));
+      }
+    }
+  }
 }
 
 /* 写命令往返：名单页关掉自动同步 → autosync mode=off → toast */

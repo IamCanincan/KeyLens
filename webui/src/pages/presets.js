@@ -10,7 +10,7 @@
  */
 
 import { load } from '../api.js';
-import { list, save, remove, describe, applyGlobal, applyApp } from '../presets.js';
+import { list, save, remove, describe, applyGlobal, applyApp, exportJson, importJson } from '../presets.js';
 import { loadMeta, metaCache, pkgShell, fillRow } from '../appmeta.js';
 import {
   el, card, btn, iconBtn, empty, toast, sheet, closeDialog, field, chip,
@@ -164,6 +164,51 @@ export async function render(ctx) {
   } else {
     for (const p of items) page.appendChild(presetRow(p, ctx));
   }
+
+  const tools = el('div', 'kl-actions');
+  tools.appendChild(btn('导出', {
+    variant: 'text',
+    disabled: !items.length,
+    onClick: () => {
+      const box = el('div', 'kl-form');
+      box.appendChild(el('p', 'kl-hint', '把这段 JSON 抄到别的机器上，用「导入」贴回去即可；模块本身不联网。'));
+      const ta = el('textarea', 'kl-input kl-mono');
+      ta.rows = 12;
+      ta.value = exportJson();
+      ta.readOnly = true;
+      box.appendChild(ta);
+      sheet({ title: '导出档案', content: box });
+    },
+  }));
+  tools.appendChild(btn('导入', {
+    variant: 'text',
+    onClick: () => {
+      const box = el('div', 'kl-form');
+      box.appendChild(el('p', 'kl-hint', '粘贴之前导出的 JSON，同名不同 id 会作为两条合并。'));
+      const ta = el('textarea', 'kl-input kl-mono');
+      ta.rows = 10;
+      ta.setAttribute('placeholder', '{ "v": 1, "items": [ … ] }');
+      box.appendChild(ta);
+      const acts = el('div', 'kl-actions');
+      acts.appendChild(btn('取消', { variant: 'text', onClick: () => closeDialog() }));
+      acts.appendChild(btn('导入', {
+        variant: 'filled',
+        onClick: () => {
+          const r = importJson(ta.value);
+          if (!r.ok) {
+            toast('导入失败：' + r.error, 'bad');
+            return;
+          }
+          closeDialog();
+          toast('已导入 ' + r.count + ' 份', 'ok');
+          ctx.refresh();
+        },
+      }));
+      box.appendChild(acts);
+      sheet({ title: '导入档案', content: box });
+    },
+  }));
+  page.appendChild(tools);
 
   page.appendChild(btn('把当前配置存成档案', {
     variant: 'filled',

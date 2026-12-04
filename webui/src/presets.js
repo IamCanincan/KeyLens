@@ -133,6 +133,43 @@ export function fromCurrent(identityData, poolData, name) {
   });
 }
 
+/** 导出成一段 JSON：用户可以把档案抄到别的机器上（模块不联网，不走云）。 */
+export function exportJson() {
+  return JSON.stringify({ v: 1, items: list() }, null, 2);
+}
+
+/** 导入：接受导出那段 JSON，按 id 合并（同名不同 id 视为两条）。返回并入的条数。 */
+export function importJson(text) {
+  let doc;
+  try {
+    doc = JSON.parse(String(text || '').trim());
+  } catch (e) {
+    return { ok: false, count: 0, error: '不是合法的 JSON' };
+  }
+  const items = Array.isArray(doc) ? doc : (doc && Array.isArray(doc.items) ? doc.items : null);
+  if (!items) return { ok: false, count: 0, error: '缺少 items 数组' };
+  const cur = read();
+  let added = 0;
+  for (const raw of items) {
+    if (!raw || typeof raw !== 'object') continue;
+    const id = String(raw.id || '').trim() || 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+    if (cur.items.some((p) => p.id === id)) continue;
+    cur.items.push({
+      id,
+      at: Number(raw.at) || Date.now(),
+      name: String(raw.name || '导入的档案'),
+      keybox: String(raw.keybox || ''),
+      fingerprint: String(raw.fingerprint || ''),
+      patch: String(raw.patch || ''),
+      model: String(raw.model || ''),
+      manufacturer: String(raw.manufacturer || ''),
+    });
+    added += 1;
+  }
+  writeDoc(cur);
+  return { ok: true, count: added };
+}
+
 export function describe(p) {
   const bits = [p.keybox || '沿用当前 keybox'];
   if (p.model) bits.push(p.model);
