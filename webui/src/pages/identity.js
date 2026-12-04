@@ -93,16 +93,6 @@ export async function render(ctx) {
 
   const page = el('div', 'kl-page');
 
-  /* 按应用覆盖：给单个应用换机型/指纹/补丁，不影响别人。放最上面，别让它藏在推导卡下面。 */
-  page.appendChild(panelGroup('按应用', [
-    menuRow({
-      icon: 'identity',
-      label: '按应用覆盖',
-      desc: '只给一个应用换机型、指纹或补丁级别',
-      onClick: () => ctx.go('identity/profiles'),
-    }),
-  ]));
-
   /* 当前身份：只读，值全部由指纹推导；底部一行就是换身份的唯一入口。 */
   const cur = card('kl-identity');
   const top = el('div', 'kl-identity-head');
@@ -110,7 +100,8 @@ export async function render(ctx) {
   top.appendChild(badge);
   const who = el('div', 'kl-identity-who');
   who.appendChild(el('span', 'kl-identity-name', d.model || draft.label || '未知机型'));
-  who.appendChild(el('span', 'kl-identity-maker', d.manufacturer || '厂商未知'));
+  const maker = el('span', 'kl-identity-maker', d.manufacturer || '厂商未知');
+  who.appendChild(maker);
   top.appendChild(who);
   cur.appendChild(top);
   cur.appendChild(el('p', 'kl-fingerprint mono', d.fingerprint || '—'));
@@ -118,6 +109,13 @@ export async function render(ctx) {
   meta.appendChild(chip('补丁 ' + (d.security_patch || '—')));
   meta.appendChild(chip('Android ' + (d.os_version || '—')));
   cur.appendChild(meta);
+
+  identities().then((entries) => {
+    const hit = entries.find((e) => e.FINGERPRINT === d.fingerprint);
+    const rel = hit && hit.RELEASE;
+    if (!rel) return;
+    maker.textContent = (d.manufacturer || '厂商未知') + ' · ' + String(rel).replace('-', '.') + ' 发售';
+  }).catch(() => {});
 
   /* 系统属性：默认不动。开了之后普通应用看到的机型/厂商与证词一致，
      但 Play 会拿证词厂商和系统自报厂商对照，不一致就只剩 BASIC。 */
@@ -162,6 +160,16 @@ export async function render(ctx) {
   derived.appendChild(row('品牌 / 产品 / 设备', [d.brand, d.product, d.device].filter(Boolean).join(' · ') || '—'));
   derived.appendChild(row('系统版本号', d.os_version || '—'));
   page.appendChild(section('由上面的值推导', derived));
+
+  /* 按应用覆盖是另一个作用域：放在最后一条路，避开“当前身份”与推导结果。 */
+  page.appendChild(panelGroup('按应用', [
+    menuRow({
+      icon: 'identity',
+      label: '按应用覆盖',
+      desc: '只给一个应用换机型、指纹或补丁级别',
+      onClick: () => ctx.go('identity/profiles'),
+    }),
+  ]));
 
   return page;
 }
