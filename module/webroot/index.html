@@ -364,7 +364,9 @@ a {
   max-width: var(--kl-max);
   margin: 0 auto;
   padding: calc(18px + var(--kl-inset-top)) var(--kl-gap-page) 12px;
-  min-height: 66px;
+  /* 71 = 18（上）+ 40（返回按钮）+ 12（下）+ 1（分隔线）。必须让一级页和二级页
+     一样高：顶栏在切页时先换标题与返回键、内容后到，差 5px 就会把旧页面往下推。 */
+  min-height: 71px;
   background: var(--md-sys-color-surface);
   transition: background var(--kl-dur) var(--kl-ease);
   border-bottom: 1px solid transparent;
