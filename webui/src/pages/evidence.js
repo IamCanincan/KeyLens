@@ -250,12 +250,21 @@ function bindRow(b, ctx, pkgOf) {
 export async function render(ctx) {
   /* 三级页：按应用绑定。列表与目标名单共用一套板块行。 */
   if (ctx && ctx.sub === 'bind') return bindPage(ctx);
+
+  /* 骨架先行：keybox 池与链核对要等命令层，先把页面挂上去，数据回来再替换占位。 */
+  const page = el('div', 'kl-page');
+  const shell = card('kl-card-pad', el('p', 'kl-hint', '正在核对当前 keybox…'));
+  page.appendChild(shell);
+  void paint();
+  return page;
+
+  async function paint() {
   const [pool, verify] = await Promise.all([
     load('keybox-pool', {}, { noCache: true }),
     load('keybox-verify', {}, { noCache: true }),
   ]);
-  if (!pool.data) return card('kl-card-pad', el('p', 'kl-hint', '读不到 keybox 池：' + pool.error));
-  const page = el('div', 'kl-page');
+  if (!pool.data) return shell.replaceWith(card('kl-card-pad', el('p', 'kl-hint', '读不到 keybox 池：' + pool.error)));
+  shell.remove();
 
   /* 当前链状态 */
   const st = verify.data;
@@ -412,4 +421,5 @@ export async function render(ctx) {
   }));
 
   return page;
+  }
 }
