@@ -145,10 +145,10 @@ export async function render(ctx) {
           toast('改不动：' + r.error, 'bad');
           return;
         }
-        toast(on ? '已把系统属性换成这套身份' : '系统属性已恢复真机值', 'ok');
+        toast(on ? '已记下：重启后系统属性换成这套身份' : '已记下：重启后恢复真机值', 'ok');
         ctx.refresh();
       },
-      '开了之后普通应用看不到真机型号与厂商；Play 可能从 3/3 掉到 BASIC。'
+      '重启后生效：普通应用看不到真机型号与厂商；Play 可能从 3/3 掉到 BASIC。'
     )
   );
   page.appendChild(section('系统属性', propsCard));
