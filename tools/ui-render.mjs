@@ -588,6 +588,30 @@ const entryLabels = () => globalThis.document.querySelectorAll('.kl-entry-label'
   await app.show('identity');
   await tick(20);
   check('身份页 · 从功能可进', viewText().includes('按应用覆盖') && viewText().includes('当前身份'), viewText().slice(0, 24));
+  check('身份页 · 有证词启动状态卡',
+    viewText().includes('证词启动状态') && viewText().includes('已验证启动') && viewText().includes('vbmeta 摘要'),
+    viewText().slice(0, 60));
+  const rotBtn = globalThis.document.querySelectorAll('.kl-identity-act')
+    .find((b) => (b.textContent || '').includes('改来源'));
+  check('身份页 · 有改来源入口', !!rotBtn);
+  rotBtn?.click();
+  await tick(60);
+  const rotScrim = globalThis.document.getElementById('kl-scrim');
+  const rotText = rotScrim ? (rotScrim.textContent || '') : '';
+  check('证词 · 四个来源都在',
+    ['跟随 keybox', '跟随本机', '安装种子', '手动'].every((k) => rotText.includes(k)), rotText.slice(0, 40));
+  const seedChip = rotScrim ? rotScrim.querySelectorAll('.kl-chip').find((c) => (c.textContent || '').trim() === '安装种子') : null;
+  check('证词 · 有安装种子档', !!seedChip);
+  if (seedChip) {
+    seedChip.click();
+    await tick(20);
+    const saveRot = rotScrim.querySelectorAll('button').find((b) => (b.textContent || '').trim() === '保存');
+    const before = EXEC_LOG.length;
+    saveRot?.click();
+    const okRot = await until(() => bodyText().includes('下一次出证生效'), 2000);
+    const line = EXEC_LOG.slice(before).find((l) => l.startsWith('boot-source ')) || '';
+    check('证词 · 保存写了 boot-source mode=seed', okRot && line.includes('mode=seed'), line);
+  }
 
   await app.show('evidence');
   await tick(20);

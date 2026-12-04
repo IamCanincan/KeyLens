@@ -100,6 +100,55 @@ fn boot_source_cmd(paths: &Paths, args: &Args) -> Result<J> {
     let current = crate::rot::mode(paths);
     let file = paths.file("boot_source");
     if let Some(want) = args.get("mode") {
+        // manual：四项由调用方直接给，写进 .kl-rot 后不再被 sync 覆盖。
+        if want.trim() == crate::rot::MODE_MANUAL {
+            let now = crate::rot::load(paths);
+            let vb_key = match args.get("vb_key") {
+                Some(v) => v.to_string(),
+                None => now.as_ref().map(|v| v.vb_key.clone()).unwrap_or_default(),
+            };
+            let vb_hash = match args.get("vb_hash") {
+                Some(v) => v.to_string(),
+                None => now.as_ref().map(|v| v.vb_hash.clone()).unwrap_or_default(),
+            };
+            let locked = match args.get("device_locked") {
+                Some(v) => v.trim() != "0" && !v.trim().eq_ignore_ascii_case("false"),
+                None => now.as_ref().map(|v| v.device_locked).unwrap_or(true),
+            };
+            let state = match args.get("state") {
+                Some(v) => match v.trim() {
+                    "0" | "green" => 0,
+                    "1" | "yellow" => 1,
+                    "2" | "orange" => 2,
+                    "3" | "red" => 3,
+                    _ => return Err(Error::Usage("state 只能是 0-3 或 green/yellow/orange/red".into())),
+                },
+                None => now.as_ref().map(|v| v.state).unwrap_or(0),
+            };
+            let values = crate::rot::RotValues {
+                vb_key: vb_key.trim().to_ascii_lowercase(),
+                vb_hash: vb_hash.trim().to_ascii_lowercase(),
+                device_locked: locked,
+                state,
+                os_version: None,
+                os_patch: None,
+                vendor_patch: None,
+                boot_patch: None,
+            };
+            crate::rot::save_manual(paths, &values)?;
+            crate::rot::set_mode(paths, want)?;
+            let mut d = J::obj();
+            d.str("mode", crate::rot::mode(paths))
+                .str("previous", current)
+                .str("rot", crate::rot::MODE_MANUAL)
+                .str("vb_key", &values.vb_key)
+                .str("vb_hash", &values.vb_hash)
+                .uint("state", values.state as u64)
+                .boolean("device_locked", values.device_locked)
+                .str("file", &file.to_string_lossy())
+                .str("takes_effect", "重启 keystore2 或下次出证后生效");
+            return Ok(d);
+        }
         crate::rot::set_mode(paths, want)?;
         let synced = crate::rot::sync(paths, now_ms())?;
         let mut d = J::obj();
@@ -121,7 +170,11 @@ fn boot_source_cmd(paths: &Paths, args: &Args) -> Result<J> {
         .str("file", &file.to_string_lossy())
         .str("takes_effect", "改完要重启 keystore2 或重启手机");
     match rot {
-        Some(v) => d.str("vb_hash", &v.vb_hash).str("vb_key", &v.vb_key).uint("state", v.state as u64),
+        Some(v) => d
+            .str("vb_hash", &v.vb_hash)
+            .str("vb_key", &v.vb_key)
+            .uint("state", v.state as u64)
+            .boolean("device_locked", v.device_locked),
         None => d.str("rot", "seed"),
     };
     Ok(d)

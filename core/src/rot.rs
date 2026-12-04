@@ -102,6 +102,8 @@ pub fn from_keybox_xml(xml: &str) -> Option<RotValues> {
 pub const MODE_KEYBOX: &str = "keybox";
 pub const MODE_SYSTEM: &str = "system";
 pub const MODE_SEED: &str = "seed";
+/// 手动：`.kl-rot` 由用户自己写，sync 不再覆盖它。
+pub const MODE_MANUAL: &str = "manual";
 
 /// 读 `.kl-boot-source`；缺失/非法都当默认的 keybox。
 pub fn mode(paths: &Paths) -> &'static str {
@@ -109,6 +111,7 @@ pub fn mode(paths: &Paths) -> &'static str {
         Ok(text) => match text.trim() {
             MODE_SYSTEM => MODE_SYSTEM,
             MODE_SEED => MODE_SEED,
+            MODE_MANUAL => MODE_MANUAL,
             _ => MODE_KEYBOX,
         },
         Err(_) => MODE_KEYBOX,
@@ -118,8 +121,10 @@ pub fn mode(paths: &Paths) -> &'static str {
 /// 写 `.kl-boot-source`；只接受三种模式，其它值报 E_PARAM。
 pub fn set_mode(paths: &Paths, want: &str) -> Result<()> {
     let want = want.trim();
-    if ![MODE_KEYBOX, MODE_SYSTEM, MODE_SEED].contains(&want) {
-        return Err(Error::Usage("boot-source 的 mode 只能是 keybox / system / seed".into()));
+    if ![MODE_KEYBOX, MODE_SYSTEM, MODE_SEED, MODE_MANUAL].contains(&want) {
+        return Err(Error::Usage(
+            "boot-source 的 mode 只能是 keybox / system / seed / manual".into(),
+        ));
     }
     let spec = crate::paths::spec("boot_source")
         .ok_or_else(|| Error::NotFound("schema 缺 boot_source".into()))?;
@@ -168,6 +173,10 @@ pub fn system_values_from(key: &str, hash: &str, state: &str, device_state: &str
 pub fn sync(paths: &Paths, now_ms: i64) -> Result<Option<&'static str>> {
     let target = paths.file("rot");
     let selected = mode(paths);
+    if selected == MODE_MANUAL {
+        // 手动档：文件是用户写的，只确认它还在，不重写。
+        return Ok(if target.exists() { Some(MODE_MANUAL) } else { None });
+    }
     let values = match selected {
         MODE_SEED => None,
         MODE_SYSTEM => system_values(),
@@ -189,6 +198,24 @@ pub fn sync(paths: &Paths, now_ms: i64) -> Result<Option<&'static str>> {
     state::write_atomic(&target, text.as_bytes(), spec.owner, spec.mode, spec.label)
         .map_err(|e| Error::Io(format!("写 rot: {e}")))?;
     Ok(Some(source))
+}
+
+/// 手动档：把用户给的四项写成 `.kl-rot`。hex 必须 64 位，state 已由调用方解成 0..=3。
+pub fn save_manual(paths: &Paths, values: &RotValues) -> Result<()> {
+    if unhex(&values.vb_key).map(|v| v.len()).unwrap_or(0) != 32 {
+        return Err(Error::Usage("vb_key 必须是 64 位十六进制".into()));
+    }
+    if unhex(&values.vb_hash).map(|v| v.len()).unwrap_or(0) != 32 {
+        return Err(Error::Usage("vb_hash 必须是 64 位十六进制".into()));
+    }
+    if values.state > 3 {
+        return Err(Error::Usage("state 只能是 0(绿色) / 1(黄色) / 2(橙色) / 3(红色)".into()));
+    }
+    let text = values.to_text(MODE_MANUAL, crate::revoke::now_ms());
+    let spec = crate::paths::spec("rot").ok_or_else(|| Error::NotFound("schema 缺 rot".into()))?;
+    state::write_atomic(&paths.file("rot"), text.as_bytes(), spec.owner, spec.mode, spec.label)
+        .map_err(|e| Error::Io(format!("写 rot: {e}")))?;
+    Ok(())
 }
 
 /// 读 `.kl-rot`；不存在或字段不全就返回 None。
@@ -217,6 +244,40 @@ pub fn load(paths: &Paths) -> Option<RotValues> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+
+    #[test]
+    fn manual_mode_keeps_what_user_wrote() {
+        let dir = std::env::temp_dir().join(format!("kl-rot-manual-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        fs::create_dir_all(dir.join("keystore")).unwrap();
+        let paths = Paths {
+            moddir: dir.clone(),
+            home: dir.join("home"),
+            ks: dir.join("keystore"),
+        };
+        set_mode(&paths, MODE_MANUAL).unwrap();
+        let values = RotValues {
+            vb_key: "11".repeat(32),
+            vb_hash: "22".repeat(32),
+            device_locked: true,
+            state: 0,
+            os_version: None,
+            os_patch: None,
+            vendor_patch: None,
+            boot_patch: None,
+        };
+        save_manual(&paths, &values).unwrap();
+        assert_eq!(mode(&paths), MODE_MANUAL);
+        // manual 档下 sync 不得覆盖用户写的值
+        assert_eq!(sync(&paths, 1).unwrap(), Some(MODE_MANUAL));
+        let back = load(&paths).unwrap();
+        assert_eq!(back.vb_key, values.vb_key);
+        assert_eq!(back.vb_hash, values.vb_hash);
+        assert!(back.device_locked);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn unhex_roundtrip() {

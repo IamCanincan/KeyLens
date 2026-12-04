@@ -464,6 +464,14 @@ class KlOperation : public BnKeyMintOperation {
 // 池文件的副本都放在 keystore 自己的私有目录里。
 constexpr const char* kKeyboxMap = "/data/misc/keystore/.kl-keybox-map";
 constexpr const char* kKeyboxPool = "/data/misc/keystore";
+/// 证词 RootOfTrust 的取值文件；core 每次换 keybox/身份都会重写它。
+constexpr const char* kRotPath = "/data/misc/keystore/.kl-rot";
+/// 换身份/改补丁会重写这两个文件，TA 创建时读它们。
+constexpr const char* kCfgStamps[] = {
+  "/data/misc/keystore/.kl-hal-info",
+  "/data/misc/keystore/.kl-attest-ids",
+};
+constexpr int kCfgStampCount = 2;
 // authToken 校验策略（strict / relaxed）。core 的 `auth-token` 命令写这个文件；
 // 这里只在进程启动时读一次，改完要重启 keystore2（或重启手机）才生效。
 constexpr const char* kAuthMode = "/data/misc/keystore/.kl-auth-mode";
@@ -697,6 +705,30 @@ class KlDevice : public BnKeyMintDevice {
   /// 按调用者切 TA：先认包名绑定，再退回 uid 绑定；都没有就回默认（当前生效 keybox）。
   void* ta_for_call() {
     std::lock_guard<std::mutex> lock(ta_mu_);
+    // 证词相关配置文件（RootOfTrust / HAL 版本 / 证词标识）一变就重开 TA，
+    // 这样换 keybox、切身份、改补丁级别都不用等 keystore2 重启。
+    bool cfg_changed = false;
+    {
+      struct stat st {};
+      const bool have = stat(kRotPath, &st) == 0;
+      cfg_changed = have != rot_stamp_ok_
+        || (have && (st.st_mtim.tv_sec != rot_stamp_.tv_sec || st.st_mtim.tv_nsec != rot_stamp_.tv_nsec));
+      rot_stamp_ok_ = have;
+      if (have) rot_stamp_ = st.st_mtim;
+      for (int i = 0; i < kCfgStampCount; i++) {
+        struct stat cs {};
+        const bool ch = stat(kCfgStamps[i], &cs) == 0;
+        const bool was = cfg_stamp_ok_[i];
+        if (ch != was
+            || (ch && (cs.st_mtim.tv_sec != cfg_stamp_[i].tv_sec
+                       || cs.st_mtim.tv_nsec != cfg_stamp_[i].tv_nsec))) {
+          cfg_changed = true;
+        }
+        cfg_stamp_ok_[i] = ch;
+        if (ch) cfg_stamp_[i] = cs.st_mtim;
+      }
+    }
+    if (cfg_changed) LOGI("attestation config changed; reopening TA");
     const auto map = KeyboxMap();
     const int32_t uid = AIBinder_getCallingUid();
     const std::string pkg = CallerPackage();
@@ -708,7 +740,7 @@ class KlDevice : public BnKeyMintDevice {
       const auto it = map.find(uid);
       if (it != map.end()) want = it->second;
     }
-    if (want == bound_) return ta_;
+    if (want == bound_ && !cfg_changed) return ta_;
     void* next = default_ta_;
     if (!want.empty()) {
       const std::string path = std::string(kKeyboxPool) + "/.kl-keybox-" + want;
@@ -1161,6 +1193,11 @@ class KlDevice : public BnKeyMintDevice {
   void* default_ta_;
   void* alt_ = nullptr;
   std::string bound_;
+  // .kl-rot（证词 RootOfTrust 来源）被重写过后要重开 TA，否则改动要等 keystore2 重启。
+  struct timespec rot_stamp_ {};
+  bool rot_stamp_ok_ = false;
+  struct timespec cfg_stamp_[kCfgStampCount] {};
+  bool cfg_stamp_ok_[kCfgStampCount] = {false};
   std::mutex ta_mu_;
   std::mutex chars_mu_;
   std::mutex boot_mu_;

@@ -229,6 +229,7 @@ const MAP = {
   'keybox-verify': KEYBOX_VERIFY,
   log: LOG,
   'keybox-revoke-check': { network: false, checked: 0, list: 0, revoked: [], summary: '演示模式不联网' },
+  'boot-source': { mode: 'keybox', vb_key: 'cd'.repeat(32), vb_hash: 'ab'.repeat(32), state: 0, device_locked: true },
 };
 
 export function demo(cmd, args) {

@@ -62,7 +62,7 @@ pub const COMMANDS: &[Cmd] = &[
 
     Cmd { name: "doctor", group: "diag", summary: "体检（23 项，含 bad/warn 计数）", args: &[], writes: &[], page: "doctor" },
   Cmd { name: "auth-token", group: "diag", summary: "authToken 校验策略：strict 转发真 TEE，relaxed 让认证绑定密钥也走软件 TA", args: &[arg("mode", false, "strict / relaxed；不带就只读")], writes: &["auth_mode"], page: "doctor" },
-  Cmd { name: "boot-source", group: "diag", summary: "证词 RootOfTrust 来源：keybox 扩展 / 本机真实 vbmeta / 安装种子", args: &[arg("mode", false, "keybox / system / seed；不带就只读")], writes: &["boot_source", "rot"], page: "doctor" },
+  Cmd { name: "boot-source", group: "diag", summary: "证词 RootOfTrust 来源：keybox 扩展 / 本机真实 vbmeta / 安装种子", args: &[arg("mode", false, "keybox / system / seed / manual；不带就只读"), arg("vb_key", false, "manual 档：64 位十六进制 vbmeta 公钥摘要"), arg("vb_hash", false, "manual 档：64 位十六进制 vbmeta 摘要"), arg("state", false, "manual 档：verified boot 状态 0-3 或 green/yellow/orange/red"), arg("device_locked", false, "manual 档：1 / 0")], writes: &["boot_source", "rot"], page: "doctor" },
     Cmd { name: "pi", group: "diag", summary: "判定前置条件自检：链/到期/吊销/TA/名单", args: &[], writes: &[], page: "doctor" },
     Cmd { name: "keys", group: "keybox", summary: "旧链重签：用当前 keybox 给已存在的密钥重签证书链", args: &[arg("uid", false, "目标应用 uid"), arg("all", false, "1 = 处理名单里所有应用"), arg("alias", false, "只处理这个别名"), arg("dry_run", false, "1 = 只签发不写回"), arg("restore", false, "1 = 用备份的旧链写回"), arg("cursor", false, "从名单第几条开始（分批用）"), arg("batch", false, "这一批处理多少个应用（0=全部）"), arg("start", false, "1 = 起后台进程跑完整份名单，立刻返回"), arg("progress", false, "1 = 读后台进度"), arg("resign_bg", false, "内部：后台进程本体")], writes: &[], page: "evidence" },
     Cmd { name: "log", group: "diag", summary: "模块日志尾部", args: &[arg("lines", false, "默认 200")], writes: &[], page: "logs" },

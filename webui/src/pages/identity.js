@@ -8,7 +8,7 @@
 import { load, write, identities, b64 } from '../api.js';
 import {
   el, card, chip, iconBtn, toast, row, section, pageHead, empty, icon, sheet, closeDialog,
-  menuRow, panelGroup, switchRow,
+  menuRow, panelGroup, switchRow, field, btn,
 } from '../ui.js';
 import { render as profilesPage } from './profiles.js';
 
@@ -102,6 +102,92 @@ function picker(ctx, real) {
   return box;
 }
 
+/* 证词里的 RootOfTrust：来源四档 + 四项取值。数据层早就有（core 的 rot 模块 + TA 的 load_rot），缺的是入口。 */
+const ROT_MODES = [
+  ['keybox', '跟随 keybox', '用生效箱子里 attestation 扩展声明的启动状态'],
+  ['system', '跟随本机', '用本机 vbmeta 摘要与 verified boot 状态'],
+  ['seed', '安装种子', '由安装种子派生的固定值'],
+  ['manual', '手动', '四项自己填，换身份/换箱子都不会覆盖'],
+];
+const ROT_STATE = { 0: '绿色（已验证）', 1: '黄色（自签）', 2: '橙色（未验证）', 3: '红色（失败）' };
+
+function shortHex(v) {
+  const t = String(v || '');
+  return t.length > 16 ? t.slice(0, 8) + '…' + t.slice(-6) : (t || '—');
+}
+
+function rotSheet(ctx, data) {
+  const state = { mode: data.mode || 'keybox', state: data.state == null ? 0 : data.state };
+  const body = el('div', 'kl-sheet-body');
+  body.appendChild(el('p', 'kl-hint',
+    '这两项会写进证词的 RootOfTrust：设备是否锁定、系统是否已验证。改完不用重启，下一次出证就按新值写。'));
+  const chips = el('div', 'kl-inline');
+  const buttons = ROT_MODES.map(([id, label]) => {
+    const b = chip(label);
+    b.addEventListener('click', () => {
+      state.mode = id;
+      buttons.forEach((x) => x.classList.toggle('kl-chip-on', x === b));
+    });
+    if (id === state.mode) b.classList.add('kl-chip-on');
+    chips.appendChild(b);
+    return b;
+  });
+  body.appendChild(chips);
+  for (const [, , desc] of ROT_MODES) body.appendChild(el('p', 'kl-hint', '· ' + desc));
+  const manual = { vbKey: data.vb_key || '', vbHash: data.vb_hash || '', locked: data.device_locked !== false };
+  body.appendChild(field({ label: 'vbmeta 公钥摘要（手动档）', value: manual.vbKey, mono: true, onInput: (e) => { manual.vbKey = e.target.value.trim(); } }));
+  body.appendChild(field({ label: 'vbmeta 摘要（手动档）', value: manual.vbHash, mono: true, onInput: (e) => { manual.vbHash = e.target.value.trim(); } }));
+  body.appendChild(switchRow('设备已锁定（手动档）', manual.locked, (on) => { manual.locked = on; return true; }));
+  const chips2 = el('div', 'kl-inline');
+  const states = [0, 1, 2, 3].map((v) => {
+    const b = chip(ROT_STATE[v].split('（')[0]);
+    b.addEventListener('click', () => {
+      state.state = v;
+      states.forEach((x) => x.classList.toggle('kl-chip-on', x === b));
+    });
+    if (v === state.state) b.classList.add('kl-chip-on');
+    chips2.appendChild(b);
+    return b;
+  });
+  body.appendChild(chips2);
+  const acts = el('div', 'kl-actions');
+  acts.appendChild(btn('保存', {
+    variant: 'filled',
+    onClick: async () => {
+      const payload = { mode: state.mode };
+      if (state.mode === 'manual') {
+        payload.vb_key = manual.vbKey;
+        payload.vb_hash = manual.vbHash;
+        payload.device_locked = manual.locked ? '1' : '0';
+        payload.state = String(state.state);
+      }
+      const r = await write('boot-source', payload);
+      if (!r.ok) { toast('改不动：' + r.error, 'bad'); return; }
+      toast('已切换' + (state.mode === 'manual' ? '手动取值' : '来源') + '，下一次出证生效', 'ok');
+      closeDialog();
+      if (ctx && ctx.refresh) ctx.refresh();
+    },
+  }));
+  body.appendChild(acts);
+  sheet({ title: '证词启动状态', content: body });
+}
+
+function rotCard(ctx, data) {
+  const c = card('kl-card-pad');
+  const modeLabel = (ROT_MODES.find(([id]) => id === data.mode) || ['', '跟随 keybox'])[1];
+  c.appendChild(row('来源', modeLabel));
+  c.appendChild(row('已验证启动', ROT_STATE[data.state] || '—'));
+  c.appendChild(row('设备已锁', data.device_locked === false ? '否' : '是'));
+  c.appendChild(row('vbmeta 摘要', shortHex(data.vb_hash)));
+  c.appendChild(row('vbmeta 公钥', shortHex(data.vb_key)));
+  const act = el('button', 'kl-identity-act');
+  act.type = 'button';
+  act.appendChild(el('span', 'kl-identity-act-text', '改来源 / 手动取值'));
+  act.appendChild(icon('chevron'));
+  act.addEventListener('click', () => rotSheet(ctx, data));
+  c.appendChild(act);
+  return c;
+}
 export async function render(ctx) {
   if (ctx && ctx.sub === 'profiles') return profilesPage(ctx);
   const id = await load('identity', {}, { noCache: true });
@@ -189,6 +275,9 @@ export async function render(ctx) {
   derived.appendChild(row('品牌 / 产品 / 设备', [d.brand, d.product, d.device].filter(Boolean).join(' · ') || '—'));
   derived.appendChild(row('系统版本号', d.os_version || '—'));
   page.appendChild(section('由上面的值推导', derived));
+
+  const rot = await load('boot-source', {}, { noCache: true });
+  if (rot.data) page.appendChild(section('证词启动状态', rotCard(ctx, rot.data)));
 
   /* 按应用覆盖是另一个作用域：放在最后一条路，避开“当前身份”与推导结果。 */
   page.appendChild(panelGroup('按应用', [
