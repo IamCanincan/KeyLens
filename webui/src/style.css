@@ -738,8 +738,9 @@ a {
 }
 
 .kl-entry:active {
+  /* 只换底色，不缩放：整行 700px 宽，scale(0.995) 会让上下边缘各缩进 1~2px，
+     看上去就是「板块被按下去了一点」。按钮那种小目标才用缩放反馈。 */
   background: var(--md-sys-color-surface-container-highest);
-  transform: scale(0.995);
 }
 
 .kl-entry-icon {

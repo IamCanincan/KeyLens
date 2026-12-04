@@ -507,29 +507,24 @@ async function apply(next, force) {
     ? pagePreview.content : null;
   pagePreview = null;
   shell.pager.clear();
-  current = next;
   const tab = TAB_BY_ID[next.tab];
-  setActiveTab(tab.nav ? next.tab : 'features');
-  updateHeader(shell, tab, next.sub);
-  if (changed) {
-    renderedPath = '';
-    resetNavScroll();
-  } else syncNavVisibility();
 
   const token = ++renderToken;
   const view = shell.view;
-  /* 新页面先在后台渲染，好了再整体换掉。中间不插「读取中」骨架：骨架只有一屏高、
-     内容往往有十几屏，替换瞬间滚动高度从 0 弹到几千像素，粘性顶栏和底栏要跟着
-     重排一次，看起来就是「抽了一下」。只有真慢到 200ms 还没好时才插骨架。 */
-  /* 只有首屏（还没有任何内容）才插骨架。切页时绝不把旧页面换成骨架：
-     骨架只有一屏高，换掉的瞬间滚动高度从几千像素塌到 0，滚动位置被浏览器
-     夹回顶部，看起来就是「上一个界面先往下顿一下」。宁可让旧页多停几百毫秒。 */
+  /* 切页时顶栏、底栏、视图全部等到新页面渲染好再一起换：
+     以前先换标题与返回键、内容后到，两级页顶栏哪怕差 1px，都会把还留在屏幕上的
+     旧页面整体推一下（「版块先往下移一点才进二级页」就是这么来的）。
+     骨架只留给还没有任何内容的首屏。 */
   if (!view.firstChild) {
     view.textContent = '';
     view.appendChild(spinner('读取中'));
   }
   const node = await (prepared || renderPage(next));
   if (token !== renderToken) return;
+
+  current = next;
+  setActiveTab(tab.nav ? next.tab : 'features');
+  updateHeader(shell, tab, next.sub);
   const scroll = renderedPath === nextPath ? scrollPosition() : scrollByPath.get(nextPath) ?? 0;
   view.textContent = '';
   if (node) view.appendChild(node);
@@ -537,6 +532,8 @@ async function apply(next, force) {
   renderedPath = nextPath;
   lastScroll = scrollPosition();
   shell.bar.classList.toggle('compact', lastScroll > COMPACT_ON);
+  if (changed) resetNavScroll();
+  else syncNavVisibility();
 }
 
 /**
