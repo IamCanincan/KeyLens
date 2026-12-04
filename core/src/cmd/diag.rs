@@ -558,12 +558,21 @@ fn doctor(paths: &Paths) -> Result<J> {
     } else {
         rows.push(Row::ok("补丁时效", &sp));
     }
-    // 18 审计
+    // 18 指纹自洽（五段结构、type/tags、补丁 vs 构建日期、与随包目录的派生字段对齐）
+    {
+        let (st, detail, hint) = crate::identity::consistency(paths);
+        rows.push(match st {
+            "ok" => Row::ok("指纹自洽", detail),
+            "warn" => Row::warn("指纹自洽", detail, hint),
+            _ => Row::bad("指纹自洽", detail, hint),
+        });
+    }
+    // 19 审计
     rows.push(Row::ok(
         "审计",
         format!("{} 条出证记录", file_lines(&paths.file("attest_log"))),
     ));
-    // 19 watchdog
+    // 20 watchdog
     let wpid = fs::read_to_string(paths.file("watchdog_pid"))
         .ok()
         .and_then(|s| s.trim().parse::<i32>().ok());
@@ -571,7 +580,7 @@ fn doctor(paths: &Paths) -> Result<J> {
         Some(p) => rows.push(Row::ok("watchdog", format!("pid={p}"))),
         None => rows.push(Row::warn("watchdog", "未运行", "重启手机或运行 service")),
     }
-    // 20 zygisk
+    // 21 zygisk
     if crate::sys::find_process("zygiskd64-keylens").is_some() {
         rows.push(Row::ok("zygisk", "keylens 进程在跑"));
     } else if crate::sys::find_process("zygiskd64-keylens_keymint").is_some() {
@@ -579,7 +588,7 @@ fn doctor(paths: &Paths) -> Result<J> {
     } else {
         rows.push(Row::warn("zygisk", "未运行", "确认 OnyxZygisk 已启用"));
     }
-    // 21 三绿就绪（模块自己看得见的前置条件；与 `pi` 命令同一套判定）
+    // 22 三绿就绪（模块自己看得见的前置条件；与 `pi` 命令同一套判定）
     match crate::pi::inspect(paths) {
         Ok(v) => {
             if v.ready {
@@ -590,7 +599,7 @@ fn doctor(paths: &Paths) -> Result<J> {
         }
         Err(_) => rows.push(Row::warn("三绿就绪", "自检失败", "看 keylens.log")),
     }
-    // 22 版本
+    // 23 版本
     rows.push(Row::ok("版本", version));
 
     // 身份层作用域：开关开着却没有 Zygisk 时，per-app 伪装其实没生效（只剩全局属性）。

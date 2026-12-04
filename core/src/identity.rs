@@ -505,9 +505,202 @@ fn pids_by_cmdline(name: &str) -> Vec<i32> {
     out
 }
 
+
+/// 指纹五段：`brand/product/device:release/build_id:type/tags`。
+/// 只解析，不校验；校验在 `consistency()` 里做，返回的 detail 直接把问题说清楚。
+pub struct FpParts {
+    pub brand: String,
+    pub product: String,
+    pub device: String,
+    pub release: String,
+    pub build_id: String,
+    pub kind: String,
+    pub tags: String,
+}
+
+pub fn split_fingerprint(fp: &str) -> Option<FpParts> {
+    // brand/product/device:release/build_id/incremental:type/tags —— 六段五个斜杠。
+    let seg: Vec<&str> = fp.trim().split('/').collect();
+    if seg.len() != 6 {
+        return None;
+    }
+    let (device, release) = seg[2].split_once(':')?;
+    let (_, kind) = seg[4].split_once(':')?;
+    let build_id = seg[3];
+    let tags = seg[5];
+    if seg[0].is_empty() || seg[1].is_empty() || device.is_empty() || build_id.is_empty() {
+        return None;
+    }
+    Some(FpParts {
+        brand: seg[0].to_string(),
+        product: seg[1].to_string(),
+        device: device.to_string(),
+        release: release.to_string(),
+        build_id: build_id.to_string(),
+        kind: kind.to_string(),
+        tags: tags.to_string(),
+    })
+}
+
+/// 构建号里的日期段：`ZP11.261016.008` → (2026, 10, 16)。
+/// 只认独立的 6 位数字段，避免把 `16754936` 这种长串误当日��。
+pub fn build_ymd(build_id: &str) -> Option<(i32, i32, i32)> {
+    let mut found = None;
+    for tok in build_id.split(|c: char| c == '.' || c == '-' || c == '_') {
+        if tok.len() != 6 || !tok.bytes().all(|b| b.is_ascii_digit()) {
+            continue;
+        }
+        let y: i32 = tok[0..2].parse().ok()?;
+        let m: i32 = tok[2..4].parse().ok()?;
+        let d: i32 = tok[4..6].parse().ok()?;
+        if (1..=12).contains(&m) && (1..=31).contains(&d) {
+            found = Some((2000 + y, m, d));
+        }
+    }
+    found
+}
+
+/// `2026-11-05` → (2026, 11, 5)。
+pub fn ymd_of(s: &str) -> Option<(i32, i32, i32)> {
+    let mut it = s.trim().split('-');
+    let y: i32 = it.next()?.parse().ok()?;
+    let m: i32 = it.next()?.parse().ok()?;
+    let d: i32 = it.next()?.parse().ok()?;
+    if it.next().is_some() || !(1..=12).contains(&m) || !(1..=31).contains(&d) {
+        return None;
+    }
+    Some((y, m, d))
+}
+
+/// 补丁日期是否晚于构建日期。`None` 表示有一边解析不出来，不判定。
+/// 这是检测器最爱抓的一条「自相矛盾」：补丁比系统构建还新。
+pub fn patch_after_build(patch: &str, build_id: &str) -> Option<bool> {
+    let p = ymd_of(patch)?;
+    let b = build_ymd(build_id)?;
+    Some(p > b)
+}
+
+/// 指纹与身份派生字段是否自洽：五段结构、type/tags、补丁 vs 构建日期、
+/// 以及随包目录里同指纹那条的派生字段是否被旧版本写陈过。
+/// 返回 (status, detail, hint)，status 取 `ok` / `warn` / `bad`。
+pub fn consistency(paths: &Paths) -> (&'static str, String, &'static str) {
+    let map = state::read_kv(&paths.file("identity"));
+    let fp = map.get("FINGERPRINT").map(|s| s.trim().to_string()).unwrap_or_default();
+    if fp.is_empty() {
+        return ("warn", "身份里没有指纹".into(), "到设备身份页挑一份预设");
+    }
+    let parts = match split_fingerprint(&fp) {
+        Some(p) => p,
+        None => {
+            return (
+                "bad",
+                "指纹不是五段式（brand/product/device:release/build_id:type/tags）".into(),
+                "重新挑一份预设",
+            )
+        }
+    };
+    if parts.kind != "user" || parts.tags != "release-keys" {
+        return (
+            "bad",
+            format!("指纹的 type/tags = {}/{}", parts.kind, parts.tags),
+            "选 user/release-keys 的预设，否则与 ro.build.type 的伪装打架",
+        );
+    }
+    let patch = map.get("SECURITY_PATCH").cloned().unwrap_or_default();
+    if let Some(true) = patch_after_build(&patch, &parts.build_id) {
+        let (y, m, d) = build_ymd(&parts.build_id).unwrap_or((0, 0, 0));
+        return (
+            "warn",
+            format!("补丁 {patch} 比构建日期 {y:04}-{m:02}-{d:02} 新"),
+            "换一份补丁不晚于构建日期的预设",
+        );
+    }
+    if let Some(e) = catalog_entry(paths, &fp) {
+        for key in ["MANUFACTURER", "MODEL", "OS_VERSION"] {
+            let want = e.get(key).map(|s| s.trim().to_string()).unwrap_or_default();
+            let have = map.get(key).map(|s| s.trim().to_string()).unwrap_or_default();
+            if !want.is_empty() && !have.is_empty() && want != have {
+                return (
+                    "warn",
+                    format!("{key} 与目录不一致：文件 {have} · 目录 {want}"),
+                    "重新挑一次这份预设，让派生字段重写",
+                );
+            }
+        }
+    }
+    let (y, m, d) = build_ymd(&parts.build_id).unwrap_or((0, 0, 0));
+    (
+        "ok",
+        format!("{} · {} · 构建 {y:04}-{m:02}-{d:02}", parts.device, parts.kind),
+        "",
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+
+    #[test]
+    fn fingerprint_splits_five_parts() {
+        let p = split_fingerprint("google/frankel_beta/frankel:CANARY/ZP11.261016.008/16754936:user/release-keys")
+            .expect("五段式");
+        assert_eq!(p.brand, "google");
+        assert_eq!(p.product, "frankel_beta");
+        assert_eq!(p.device, "frankel");
+        assert_eq!(p.build_id, "ZP11.261016.008");
+        assert_eq!((p.kind.as_str(), p.tags.as_str()), ("user", "release-keys"));
+        assert!(split_fingerprint("google/frankel_beta/frankel").is_none());
+    }
+
+    #[test]
+    fn build_date_comes_from_six_digit_token() {
+        assert_eq!(build_ymd("ZP11.261016.008"), Some((2026, 10, 16)));
+        assert_eq!(build_ymd("AP4A.260105.002"), Some((2026, 1, 5)));
+        // 长串里的 6 位数字不算日期
+        assert_eq!(build_ymd("16754936"), None);
+        assert_eq!(build_ymd("ZP11.261316.008"), None);
+    }
+
+    #[test]
+    fn patch_newer_than_build_is_flagged() {
+        assert_eq!(patch_after_build("2026-10-05", "ZP11.261016.008"), Some(false));
+        assert_eq!(patch_after_build("2026-11-05", "ZP11.261016.008"), Some(true));
+        assert_eq!(patch_after_build("", "ZP11.261016.008"), None);
+    }
+
+    #[test]
+    fn catalog_entries_are_self_consistent() {
+        // 随包目录（仓库根的 identities.json）每一条都要：六段式、user/release-keys、
+        // 补丁日期不晚于构建日期 —— 最后这条是检测器最容易抓的「自相矛盾」。
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../identities.json");
+        let text = std::fs::read_to_string(path).expect("读 identities.json");
+        const FP: &str = "\"FINGERPRINT\": \"";
+        const SP: &str = "\"SECURITY_PATCH\": \"";
+        let mut fp = String::new();
+        let mut checked = 0;
+        for line in text.lines() {
+            if let Some(pos) = line.find(FP) {
+                let rest = &line[pos + FP.len()..];
+                fp = rest[..rest.find('"').unwrap_or(0)].to_string();
+                let p = split_fingerprint(&fp).unwrap_or_else(|| panic!("不是六段式：{fp}"));
+                assert_eq!((p.kind.as_str(), p.tags.as_str()), ("user", "release-keys"), "type/tags 不对：{fp}");
+                checked += 1;
+            } else if let Some(pos) = line.find(SP) {
+                let rest = &line[pos + SP.len()..];
+                let patch = &rest[..rest.find('"').unwrap_or(0)];
+                let p = split_fingerprint(&fp).unwrap_or_else(|| panic!("没有指纹就来了补丁：{patch}"));
+                match patch_after_build(patch, &p.build_id) {
+                    Some(true) => panic!("补丁 {patch} 比构建 {} 新：{fp}", p.build_id),
+                    Some(false) => {
+                        checked += 1;
+                    }
+                    None => panic!("补丁或构建日期解析不出来：{patch} / {} / {fp}", p.build_id),
+                }
+            }
+        }
+        assert!(checked >= 20, "只检查了 {checked} 项，identities.json 格式可能变了");
+    }
 
     #[test]
     fn fingerprint_splits() {
