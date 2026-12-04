@@ -521,19 +521,14 @@ async function apply(next, force) {
   /* 新页面先在后台渲染，好了再整体换掉。中间不插「读取中」骨架：骨架只有一屏高、
      内容往往有十几屏，替换瞬间滚动高度从 0 弹到几千像素，粘性顶栏和底栏要跟着
      重排一次，看起来就是「抽了一下」。只有真慢到 200ms 还没好时才插骨架。 */
-  let pendingTimer = 0;
+  /* 只有首屏（还没有任何内容）才插骨架。切页时绝不把旧页面换成骨架：
+     骨架只有一屏高，换掉的瞬间滚动高度从几千像素塌到 0，滚动位置被浏览器
+     夹回顶部，看起来就是「上一个界面先往下顿一下」。宁可让旧页多停几百毫秒。 */
   if (!view.firstChild) {
     view.textContent = '';
     view.appendChild(spinner('读取中'));
-  } else if (changed) {
-    pendingTimer = setTimeout(() => {
-      if (token !== renderToken) return;
-      view.textContent = '';
-      view.appendChild(spinner('读取中'));
-    }, 200);
   }
   const node = await (prepared || renderPage(next));
-  clearTimeout(pendingTimer);
   if (token !== renderToken) return;
   const scroll = renderedPath === nextPath ? scrollPosition() : scrollByPath.get(nextPath) ?? 0;
   view.textContent = '';
