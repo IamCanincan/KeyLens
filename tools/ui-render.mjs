@@ -318,6 +318,7 @@ await tick(20);
       save.click();
       const listed = await until(() => viewText().includes('记者的 Pixel 10'), 2000);
       check('presets · 存完出现在列表里', listed, viewText().slice(0, 40));
+      check('presets · 与当前配置一致的那份标了当前', viewText().includes('当前生效'), viewText().slice(0, 60));
     }
   }
 

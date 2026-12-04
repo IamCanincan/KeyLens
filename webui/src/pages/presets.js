@@ -17,11 +17,14 @@ import {
 } from '../ui.js';
 
 /* 一行档案：名字 + 组成（keybox · 机型 · 补丁）+ 应用/删除。 */
-function presetRow(p, ctx) {
+function presetRow(p, ctx, cur) {
   const box = card('kl-card-pad kl-preset');
   const text = el('div', 'kl-preset-text');
   text.appendChild(el('span', 'kl-preset-name', p.name));
   text.appendChild(el('span', 'kl-preset-sub', describe(p)));
+  if (cur && p.keybox === cur.keybox && p.fingerprint === cur.fingerprint) {
+    text.appendChild(chip('当前生效', 'ok'));
+  }
   box.appendChild(text);
 
   const acts = el('div', 'kl-preset-acts');
@@ -162,7 +165,12 @@ export async function render(ctx) {
       '先把当前 keybox 与身份存成一份，之后再换机型就点一下切过去',
     )));
   } else {
-    for (const p of items) page.appendChild(presetRow(p, ctx));
+    const active = ((pool.data && pool.data.entries) || []).find((e) => e.status === 'active' || e.active);
+    const cur = {
+      keybox: (active && active.name) || '',
+      fingerprint: (ident.data && ident.data.fingerprint) || '',
+    };
+    for (const p of items) page.appendChild(presetRow(p, ctx, cur));
   }
 
   const tools = el('div', 'kl-actions');
