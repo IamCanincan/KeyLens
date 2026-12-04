@@ -45,6 +45,11 @@ done
   -I"$BINDER/include_platform" \
   -I"$HERE/keylens-km/include" \
   -c "$HERE/keymint_local.cpp" -o "$OUT/obj/native/keymint_local.o"
+# keybox 重签链（TEE 密钥转发用）。OpenSSL/BoringSSL 头只用于编译，
+# 符号在运行时由 keystore2 的 libcrypto 提供（链接见下面的 stub libcrypto.so）。
+"$CXX" -std=c++17 -fPIC -Os -fvisibility=hidden \
+  -I"$HERE/third_party/boringssl/include" \
+  -c "$HERE/keymint_local/attest_chain.cpp" -o "$OUT/obj/native/attest_chain.o"
 "$CXX" -std=c++17 -fPIC -Os -fvisibility=hidden -pthread \
   -I"$AIDL_GEN/include" \
   -I"$BINDER/include_ndk" \
@@ -58,7 +63,8 @@ done
   -o "$OUT/stub/libcrypto.so" "$HERE/keymint_crypto_stub.c"
 
 # Keep object paths as separate arguments so repository paths may contain spaces.
-set -- "$OUT/obj/native/keymint_local.o" "$OUT/obj/native/keymint_hook.o"
+set -- "$OUT/obj/native/keymint_local.o" "$OUT/obj/native/keymint_hook.o" \
+  "$OUT/obj/native/attest_chain.o"
 for f in "$OUT"/obj/aidl/*.o; do set -- "$@" "$f"; done
 
 "$CXX" -shared -pthread -o "$OUT/libkeylens.so" "$@" \

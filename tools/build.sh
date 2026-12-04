@@ -60,9 +60,53 @@ else
     echo "   用已有 native/out 产物（KL_REBUILD_NATIVE=1 强制重建）"
 fi
 
+# T3 shim 与 libkeylens.so 的重建条件解耦：干净检出（native/out 为空）也要带上
+# vendor 覆盖层。编不出来只提示——组装阶段发现产物缺失会自动跳过整层，不会让包变砖。
+if [ -z "${KL_SKIP_NATIVE:-}" ] && [ -d "$NDK" ] &&
+   { [ -n "${KL_REBUILD_NATIVE:-}" ] || [ ! -f native/out/libqtikeymint.so ]; }; then
+    sh tools/build-native.sh --only shim || echo "build: T3 shim 构建失败；组装时跳过 vendor 覆盖层" >&2
+fi
+
 echo "== 组装 $MOD"
 rm -rf "$OUT"
 mkdir -p "$MOD/bin" "$MOD/lib" "$MOD/webroot"
+
+# --- T3：厂商 KeyMint 工厂接管（vendor 覆盖层）--------------------------------
+# shim 由 `tools/build-native.sh --only shim` 产出，运行时 dlopen 同名目录下的
+# libqtikeymint-orig.so。厂商原库不随仓库分发、也绝不「硬编」：
+#   1) module/vendor/lib64/libqtikeymint-orig.so（部署侧预先放好，优先）；
+#   2) build/t3/libqtikeymint.so（本机从设备抓下来的副本，gitignore 的临时目录）；
+#   都没有就跳过整个 vendor/ 覆盖层（否则 HAL 缺原库 → bootloop）。
+T3_SHIM=native/out/libqtikeymint.so
+T3_ORIG=""
+if [ -f module/vendor/lib64/libqtikeymint-orig.so ]; then
+    T3_ORIG=module/vendor/lib64/libqtikeymint-orig.so
+elif [ -f build/t3/libqtikeymint.so ]; then
+    T3_ORIG=build/t3/libqtikeymint.so
+    echo "   T3 厂商原库：取自本机设备副本 build/t3/libqtikeymint.so"
+fi
+if [ ! -f "$T3_SHIM" ] || [ -z "$T3_ORIG" ]; then
+    echo "   T3 跳过（不打 vendor 覆盖层）："
+    [ -f "$T3_SHIM" ] || echo "     缺 $T3_SHIM（先跑 sh tools/build-native.sh --only shim）"
+    [ -n "$T3_ORIG" ] || echo "     缺厂商原库：把设备上的 /vendor/lib64/libqtikeymint.so 复制为 module/vendor/lib64/libqtikeymint-orig.so 后重跑"
+else
+    mkdir -p "$MOD/vendor/lib64" "$MOD/vendor/etc/keylens"
+    cp -f "$T3_SHIM" "$MOD/vendor/lib64/libqtikeymint.so"
+    cp -f "$T3_ORIG" "$MOD/vendor/lib64/libqtikeymint-orig.so"
+    chmod 0644 "$MOD/vendor/lib64/libqtikeymint.so" "$MOD/vendor/lib64/libqtikeymint-orig.so"
+    # keybox：module 树里的优先，其次设备上的运行期位置。
+    T3_KB=""
+    for cand in module/vendor/etc/keylens/keybox.xml module/keybox.xml /data/adb/keylens/keybox.xml; do
+        if [ -f "$cand" ]; then T3_KB=$cand; break; fi
+    done
+    if [ -n "$T3_KB" ]; then
+        cp -f "$T3_KB" "$MOD/vendor/etc/keylens/keybox.xml"
+        chmod 0644 "$MOD/vendor/etc/keylens/keybox.xml"
+        echo "   T3 keybox：$T3_KB → vendor/etc/keylens/keybox.xml"
+    else
+        echo "   T3 keybox：未找到（module/vendor/etc/keylens/keybox.xml、module/keybox.xml、/data/adb/keylens/keybox.xml 都没有）——shim 保持纯透传"
+    fi
+fi
 cp -f module/module.prop module/customize.sh module/post-fs-data.sh module/service.sh \
       module/uninstall.sh module/webui.sh module/identity.prop module/sepolicy.rule \
       module/THIRD_PARTY_NOTICES.md "$MOD/"
@@ -107,6 +151,12 @@ for f in module.prop customize.sh post-fs-data.sh service.sh uninstall.sh webui.
     [ -f "$MOD/$f" ] || { echo "build: 缺 $f" >&2; exit 1; }
 done
 [ -x "$MOD/bin/keylens-core" ] || { echo "build: keylens-core 不可执行" >&2; exit 1; }
+# T3 覆盖层是可选的；存在就必须是完整的一对（shim + 原库），半套不上机。
+if [ -d "$MOD/vendor" ]; then
+    for f in vendor/lib64/libqtikeymint.so vendor/lib64/libqtikeymint-orig.so; do
+        [ -f "$MOD/$f" ] || { echo "build: T3 覆盖层缺 $f" >&2; exit 1; }
+    done
+fi
 grep -q '^id=keylens$' "$MOD/module.prop" || { echo "build: module.prop id 不对" >&2; exit 1; }
 # 设备上的 sh 不接受 CRLF：脚本里出现 \r 会让模块在开机阶段静默失败。
 if grep -lU "$(printf '\r')" "$MOD"/*.sh >/dev/null 2>&1; then
@@ -138,6 +188,10 @@ fi
 for d in "$MOD" "$MOD"/bin "$MOD"/lib "$MOD"/webroot "$MOD"/zygisk; do
     chmod 0755 "$d"
 done
+# vendor 覆盖层的目录同样是 755（zip 只记录文件权限，解包后由管理器重建目录）。
+if [ -d "$MOD/vendor" ]; then
+    find "$MOD/vendor" -type d -exec chmod 0755 {} +
+fi
 
 echo "== 文档路径自检"
 "$NODE" tools/doc-check.mjs || { echo "build: README/docs 引用了不存在的文件" >&2; exit 1; }

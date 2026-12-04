@@ -20,6 +20,7 @@
 #include <aidl/android/hardware/security/keymint/Tag.h>
 
 #include <android/binder_auto_utils.h>
+#include <android/binder_manager.h>
 #include <android/log.h>
 
 #include <fcntl.h>
@@ -45,6 +46,7 @@
 #include <string>
 #include <vector>
 
+#include "keymint_local/attest_chain.h"
 #include "keylens_km.h"
 
 using namespace ::aidl::android::hardware::security::keymint;
@@ -320,6 +322,170 @@ struct ForwardingGuard {
   ~ForwardingGuard() { keylens_set_forwarding(false); }
 };
 
+// ---- TEE 密钥转发 ----------------------------------------------------------
+//
+// 目标应用带 ATTESTATION_CHALLENGE 的 generateKey 先交给真 TEE：拿真实 TEE 的
+// keyblob（后续 begin/finish 按 magic 自动回真 HAL），只把证书链换成 keybox 链。
+// 任何一步失败都继续软件 TA 路径，行为与改动前完全一致。
+
+constexpr const char* kKeymintDefault =
+    "android.hardware.security.keymint.IKeyMintDevice/default";
+
+// TEE 转发开关：文件存在才启用。没有它时行为与改动前完全一致（开关文件由
+// core 写在 keystore 私有目录，hook 读不到 /data/adb）。每次只做一次 access。
+constexpr const char* kTeeForwardFlag = "/data/misc/keystore/.kl-tee-forward";
+
+bool TeeForwardEnabled() { return access(kTeeForwardFlag, F_OK) == 0; }
+
+int64_t NowMs() {
+  struct timespec ts {};
+  clock_gettime(CLOCK_REALTIME, &ts);
+  return static_cast<int64_t>(ts.tv_sec) * 1000 + ts.tv_nsec / 1000000;
+}
+
+// keybox 按 (路径, mtime) 缓存；解析失败 60 秒内不重试，避免每次出证都读 XML
+// 并打日志。过期箱子一律当不可用：链里的 notAfter 取的就是 keybox 叶子。
+std::mutex g_kb_mu;
+std::string g_kb_path;
+time_t g_kb_mtime = 0;
+std::shared_ptr<const keylens::attest::Keybox> g_kb;
+int64_t g_kb_retry_after = 0;
+
+std::shared_ptr<const keylens::attest::Keybox> KeyboxFor(const std::string& path) {
+  struct stat st {};
+  const bool have = !path.empty() && stat(path.c_str(), &st) == 0;
+  {
+    std::lock_guard<std::mutex> lk(g_kb_mu);
+    if (g_kb && have && path == g_kb_path && st.st_mtime == g_kb_mtime &&
+        (g_kb->not_after_ms() == 0 || NowMs() < g_kb->not_after_ms())) {
+      return g_kb;
+    }
+    if (NowMs() < g_kb_retry_after) return nullptr;
+  }
+  if (!have) return nullptr;
+  std::string err;
+  std::unique_ptr<keylens::attest::Keybox> kb =
+      keylens::attest::Keybox::FromFile(path, &err);
+  if (kb == nullptr) {
+    std::lock_guard<std::mutex> lk(g_kb_mu);
+    g_kb_retry_after = NowMs() + 60 * 1000;
+    LOGW("tee-forward: keybox %s unusable (%s); software path", path.c_str(), err.c_str());
+    return nullptr;
+  }
+  if (kb->not_after_ms() != 0 && NowMs() >= kb->not_after_ms()) {
+    std::lock_guard<std::mutex> lk(g_kb_mu);
+    g_kb_retry_after = NowMs() + 60 * 1000;
+    LOGW("tee-forward: keybox %s expired at %lld; software path", path.c_str(),
+         static_cast<long long>(kb->not_after_ms()));
+    return nullptr;
+  }
+  std::lock_guard<std::mutex> lk(g_kb_mu);
+  g_kb_path = path;
+  g_kb_mtime = st.st_mtime;
+  g_kb = std::shared_ptr<const keylens::attest::Keybox>(std::move(kb));
+  LOGI("tee-forward: keybox loaded from %s", path.c_str());
+  return g_kb;
+}
+
+// 调试用：把一条 DER 链按 PEM（每张一段 BEGIN/END CERTIFICATE，64 列换行）
+// 落盘，便于在真机上用 openssl 逐张检查「换链前 / 换链后」到底长什么样。
+// 写 /data/misc/keystore 在 HAL 域里很可能被 SELinux 拒绝；这里只做 best-effort，
+// 失败记一条 LOGW 就返回，绝不影响出证。
+std::string PemBlocksForChain(const std::vector<std::string>& chain) {
+  static const char kB64[] =
+      "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  std::string pem;
+  for (const std::string& der : chain) {
+    pem += "-----BEGIN CERTIFICATE-----\n";
+    std::string line;
+    line.reserve(64);
+    for (size_t i = 0; i < der.size(); i += 3) {
+      const unsigned b0 = static_cast<unsigned char>(der[i]);
+      const unsigned b1 = i + 1 < der.size() ? static_cast<unsigned char>(der[i + 1]) : 0;
+      const unsigned b2 = i + 2 < der.size() ? static_cast<unsigned char>(der[i + 2]) : 0;
+      const unsigned v = (b0 << 16) | (b1 << 8) | b2;
+      line.push_back(kB64[(v >> 18) & 0x3f]);
+      line.push_back(kB64[(v >> 12) & 0x3f]);
+      line.push_back(i + 1 < der.size() ? kB64[(v >> 6) & 0x3f] : '=');
+      line.push_back(i + 2 < der.size() ? kB64[v & 0x3f] : '=');
+      if (line.size() >= 64) {
+        pem += line;
+        pem += '\n';
+        line.clear();
+      }
+    }
+    if (!line.empty()) {
+      pem += line;
+      pem += '\n';
+    }
+    pem += "-----END CERTIFICATE-----\n";
+  }
+  return pem;
+}
+
+// kind 传 "" 得到 .kl-chain-<pid>.pem，传 "tee-" 得到 .kl-chain-tee-<pid>.pem。
+// 先 unlink 再 O_TRUNC，保证不会把上一次更长的链留在文件尾部。
+void DumpChainPem(const char* kind, const std::vector<std::string>& chain) {
+  char path[128];
+  int n = snprintf(path, sizeof(path), "/data/misc/keystore/.kl-chain-%s%u.pem", kind,
+                   static_cast<unsigned>(getpid()));
+  if (n <= 0 || static_cast<size_t>(n) >= sizeof(path) || chain.empty()) return;
+  const std::string pem = PemBlocksForChain(chain);
+  unlink(path);
+  int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+  if (fd < 0) {
+    LOGW("tee-forward: chain dump %s failed (open: %s)", path, strerror(errno));
+    return;
+  }
+  size_t off = 0;
+  while (off < pem.size()) {
+    ssize_t w = write(fd, pem.data() + off, pem.size() - off);
+    if (w <= 0) {
+      LOGW("tee-forward: chain dump %s failed (write: %s)", path, strerror(errno));
+      close(fd);
+      return;
+    }
+    off += static_cast<size_t>(w);
+  }
+  close(fd);
+  LOGI("tee-forward: chain dump %s (%zu certs, %zu B)", path, chain.size(), pem.size());
+}
+
+// TEE 返回的链 -> keybox 重签后的链。只要求非空且首张是 DER 证书：真 HAL 用
+// 调用方提供的 attestation key 出证时通常只回叶子证书，不能拿长度当合规条件。
+bool ChainToKeybox(const std::shared_ptr<const keylens::attest::Keybox>& kb,
+                   const std::vector<Certificate>& tee_certs,
+                   std::vector<std::string>* out) {
+  if (tee_certs.empty()) {
+    LOGW("tee-forward: TEE returned an empty certificate chain; software path");
+    return false;
+  }
+  std::vector<std::string> chain;
+  chain.reserve(tee_certs.size());
+  for (size_t i = 0; i < tee_certs.size(); ++i) {
+    const Certificate& c = tee_certs[i];
+    if (c.encodedCertificate.size() < 4 || c.encodedCertificate[0] != 0x30) {
+      LOGW("tee-forward: TEE cert[%zu] is not DER (%zu B, first=0x%02x); software path", i,
+           c.encodedCertificate.size(),
+           c.encodedCertificate.empty() ? 0 : c.encodedCertificate[0]);
+      return false;
+    }
+    chain.emplace_back(reinterpret_cast<const char*>(c.encodedCertificate.data()),
+                       c.encodedCertificate.size());
+  }
+  // 换链前：真 TEE 自己出的原始链（叶子通常由 TEE 的 attestation key 签发）。
+  DumpChainPem("tee-", chain);
+  std::string err;
+  if (!kb->ReplaceChain(chain, out, &err)) {
+    LOGW("tee-forward: ReplaceChain failed on %zu TEE certs (%s); software path", chain.size(),
+         err.c_str());
+    return false;
+  }
+  // 换链后：真正要交给 App 的 [新叶子, keybox leaf, ... root]。
+  DumpChainPem("", *out);
+  return true;
+}
+
 // 出证审计：只记 uid/pid/类型/证书数/密钥长度，不记密钥与 challenge。
 // 文件超过 256 KiB 时滚动一份 .1，避免无限增长。
 void AuditAttest(const char* kind, size_t certs, size_t keyblob) {
@@ -464,6 +630,8 @@ class KlOperation : public BnKeyMintOperation {
 // 池文件的副本都放在 keystore 自己的私有目录里。
 constexpr const char* kKeyboxMap = "/data/misc/keystore/.kl-keybox-map";
 constexpr const char* kKeyboxPool = "/data/misc/keystore";
+/// 默认 keybox（hook 侧 kKeyboxPath 同一文件；default_ta_ 就是用它建的）。
+constexpr const char* kKeyboxDefault = "/data/misc/keystore/.kl-keybox.xml";
 /// 证词 RootOfTrust 的取值文件；core 每次换 keybox/身份都会重写它。
 constexpr const char* kRotPath = "/data/misc/keystore/.kl-rot";
 /// 换身份/改补丁会重写这两个文件，TA 创建时读它们。
@@ -703,7 +871,9 @@ class KlDevice : public BnKeyMintDevice {
   }
 
   /// 按调用者切 TA：先认包名绑定，再退回 uid 绑定；都没有就回默认（当前生效 keybox）。
-  void* ta_for_call() {
+  /// keybox_path（可空）带回本次选中的 keybox 文件，TEE 转发换链时用它，保证链和
+  /// 软件路径用的是同一个箱子。
+  void* ta_for_call(std::string* keybox_path = nullptr) {
     std::lock_guard<std::mutex> lock(ta_mu_);
     // 证词相关配置文件（RootOfTrust / HAL 版本 / 证词标识）一变就重开 TA，
     // 这样换 keybox、切身份、改补丁级别都不用等 keystore2 重启。
@@ -740,10 +910,14 @@ class KlDevice : public BnKeyMintDevice {
       const auto it = map.find(uid);
       if (it != map.end()) want = it->second;
     }
-    if (want == bound_ && !cfg_changed) return ta_;
+    if (want == bound_ && !cfg_changed) {
+      if (keybox_path) *keybox_path = bound_path_;
+      return ta_;
+    }
     void* next = default_ta_;
+    std::string path = kKeyboxDefault;
     if (!want.empty()) {
-      const std::string path = std::string(kKeyboxPool) + "/.kl-keybox-" + want;
+      path = std::string(kKeyboxPool) + "/.kl-keybox-" + want;
       std::ifstream in(path, std::ios::binary);
       std::string bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
       if (!bytes.empty()) {
@@ -754,10 +928,14 @@ class KlDevice : public BnKeyMintDevice {
           next = fresh;
           LOGI("keybox: %s (uid=%d) -> %s", pkg.empty() ? "?" : pkg.c_str(), uid, want.c_str());
         }
+      } else {
+        path = kKeyboxDefault;  // 池文件缺失，实际用的还是默认箱子
       }
     }
     bound_ = want;
+    bound_path_ = path;
     ta_ = next;
+    if (keybox_path) *keybox_path = bound_path_;
     return ta_;
   }
 
@@ -807,12 +985,369 @@ class KlDevice : public BnKeyMintDevice {
     return real_->addRngEntropy(data);
   }
 
+  /// 真 TEE 的出口。显式用 libbinder_ndk 解析 IKeyMintDevice/default
+  /// （AServiceManager_checkService 不阻塞；拿不到实例才退回 AServiceManager_waitForService）。
+  /// 解析失败返回 nullptr：调用方按约定回退到现有软件 TA 路径，不借用 real_ 代理。
+  std::shared_ptr<IKeyMintDevice> TeeDevice() {
+    {
+      std::lock_guard<std::mutex> lk(tee_mu_);
+      if (tee_dev_) return tee_dev_;
+      if (NowMs() < tee_retry_after_) return nullptr;
+    }
+    AIBinder* raw = AServiceManager_checkService(kKeymintDefault);
+    if (raw == nullptr) {
+      // 服务一般在（keystore2 自己就在用），但按任务要求保留
+      // AServiceManager_waitForService 这条兜底路径；它只在拿不到实例时才可能阻塞，
+      // 且失败后 30 秒内不再重试，不会拖慢每条出证请求。
+      LOGW("tee-forward: getService(%s) returned null; waiting", kKeymintDefault);
+      raw = AServiceManager_waitForService(kKeymintDefault);
+    }
+    if (raw == nullptr) {
+      std::lock_guard<std::mutex> lk(tee_mu_);
+      tee_retry_after_ = NowMs() + 30 * 1000;
+      LOGW("tee-forward: %s unavailable; software path", kKeymintDefault);
+      return nullptr;
+    }
+    ::ndk::SpAIBinder sp(raw);
+    std::shared_ptr<IKeyMintDevice> dev;
+    try {
+      dev = IKeyMintDevice::fromBinder(sp);
+    } catch (const std::exception& e) {
+      std::lock_guard<std::mutex> lk(tee_mu_);
+      tee_retry_after_ = NowMs() + 30 * 1000;
+      LOGW("tee-forward: fromBinder(%s) threw (%s); software path", kKeymintDefault, e.what());
+      return nullptr;
+    } catch (...) {
+      std::lock_guard<std::mutex> lk(tee_mu_);
+      tee_retry_after_ = NowMs() + 30 * 1000;
+      LOGW("tee-forward: fromBinder(%s) threw (unknown); software path", kKeymintDefault);
+      return nullptr;
+    }
+    std::lock_guard<std::mutex> lk(tee_mu_);
+    if (!dev) {
+      tee_retry_after_ = NowMs() + 30 * 1000;
+      LOGW("tee-forward: %s is not a KeyMint device; software path", kKeymintDefault);
+      return nullptr;
+    }
+    tee_dev_ = dev;
+    LOGI("tee-forward: resolved %s via libbinder_ndk", kKeymintDefault);
+    return tee_dev_;
+  }
+
+  /// 换链失败时把已经造出来的 TEE 密钥删掉，别在 TEE 里留孤儿密钥。
+  static void DeleteTeeKeyBestEffort(const std::shared_ptr<IKeyMintDevice>& dev,
+                                     const std::vector<uint8_t>& blob) {
+    if (blob.empty()) return;
+    try {
+      ForwardingGuard g;
+      ndk::ScopedAStatus s = dev->deleteKey(blob);
+      if (!s.isOk()) LOGW("tee-forward: cleanup deleteKey status=%d", s.getStatus());
+    } catch (...) {
+    }
+  }
+
+  /// 诊断用：把 KeyParameterValue 的类型压成一个字母（只打类型，不打内容）。
+  /// i = 整数/枚举/时间（线上都是 int32/int64），b = bool，B = blob，? = 空值。
+  static char ParamTypeChar(const KeyParameter& p) {
+    switch (p.value.getTag()) {
+      case KeyParameterValue::Tag::boolValue:
+        return 'b';
+      case KeyParameterValue::Tag::blob:
+        return 'B';  // blob 只报类型，不打长度和内容
+      case KeyParameterValue::Tag::invalid:
+        return '?';
+      default:
+        return 'i';
+    }
+  }
+
+  /// 诊断用：一行打出参数个数与每个 tag 的十六进制值 + 值类型。
+  static void LogForwardParams(const std::vector<KeyParameter>& keyParams,
+                               const char* prefix = "tee-forward") {
+    std::string line = "params n=" + std::to_string(keyParams.size()) + " tags=";
+    bool first = true;
+    for (const auto& p : keyParams) {
+      char buf[24];
+      snprintf(buf, sizeof(buf), "0x%08x(%c)", static_cast<unsigned>(p.tag),
+               ParamTypeChar(p));
+      if (!first) line += ' ';
+      line += buf;
+      first = false;
+    }
+    LOGI("%s: %s", prefix, line.c_str());
+  }
+
+  /// 证词密钥的建钥参数：RSA-2048 + 指定用途。RSA 用 KEY_SIZE 而不是 EC_CURVE；
+  /// 厂商 TEE 对 EC/P-256 + ATTEST_KEY 回 -81，改用 RSA 再试。
+  static std::vector<KeyParameter> RsaAttestKeyParams(KeyPurpose purpose) {
+    std::vector<KeyParameter> params;
+    {
+      KeyParameter a;
+      a.tag = Tag::ALGORITHM;
+      a.value.set<KeyParameterValue::Tag::algorithm>(Algorithm::RSA);
+      params.push_back(std::move(a));
+    }
+    {
+      KeyParameter s;
+      s.tag = Tag::KEY_SIZE;
+      s.value.set<KeyParameterValue::Tag::integer>(2048);
+      params.push_back(std::move(s));
+    }
+    {
+      KeyParameter u;
+      u.tag = Tag::PURPOSE;
+      u.value.set<KeyParameterValue::Tag::keyPurpose>(purpose);
+      params.push_back(std::move(u));
+    }
+    return params;
+  }
+
+  /// 惰性引导 TEE 自己的 attestation key（只做一次，成功与否都记住）。
+  /// 不带 attestationKey 调 TEE 的 generateKey 时，TEE 拿不到可用的证词密钥，只会
+  /// 回落到自签、无任何 X509v3 扩展的 `CN=Android Keystore Key` 叶子，真机 App 解析
+  /// 不了；所以先用 PURPOSE=ATTEST_KEY 生成一把 RSA-2048 的证词密钥（该厂商 TEE
+  /// 拒绝 EC/P-256 + ATTEST_KEY，回 serviceSpecific=-81），把返回的
+  /// keyBlob 缓存下来，之后每次出证都作为 AttestationKey 传给 TEE。
+  /// 若 RSA/ATTEST_KEY 仍被 -81 拒绝，再用 PURPOSE=SIGN 试一次，日志可区分两种拒绝。
+  /// 失败只 LOGW 并返回空，调用方照旧用 std::nullopt 转发，行为不变。
+  std::vector<uint8_t> TeeAttestationKeyBlob(const std::shared_ptr<IKeyMintDevice>& dev) {
+    std::lock_guard<std::mutex> lk(ak_mu_);
+    if (ak_tried_) return ak_blob_;
+    ak_tried_ = true;
+    KeyCreationResult res;
+    // 先试 RSA/ATTEST_KEY；若 TEE 明确回 -81（用途不被接受），再试一次 RSA/SIGN，
+    // 用来区分「不支持 ATTEST_KEY 用途」和「根本不接受我们建钥」。
+    for (int attempt = 0; attempt < 2; ++attempt) {
+      const KeyPurpose purpose = attempt == 0 ? KeyPurpose::ATTEST_KEY : KeyPurpose::SIGN;
+      std::vector<KeyParameter> params = RsaAttestKeyParams(purpose);
+      LOGI("tee-attest-key: generating (ALGORITHM=RSA KEY_SIZE=2048 PURPOSE=%s)",
+           attempt == 0 ? "ATTEST_KEY" : "SIGN");
+      LogForwardParams(params, "tee-attest-key");
+      try {
+        ForwardingGuard g;
+        ndk::ScopedAStatus st = dev->generateKey(params, std::nullopt, &res);
+        if (!st.isOk()) {
+          const char* msg = st.getMessage();
+          LOGW("tee-attest-key: generateKey status=%d exceptionCode=%d serviceSpecific=%d "
+               "message=%s description=%s; forwarding with nullopt",
+               st.getStatus(), static_cast<int>(st.getExceptionCode()),
+               st.getServiceSpecificError(), msg != nullptr ? msg : "(none)",
+               st.getDescription().c_str());
+          if (attempt == 0 && st.getServiceSpecificError() == -81) {
+            LOGW("tee-attest-key: RSA/ATTEST_KEY rejected with serviceSpecific=-81; "
+                 "retrying RSA/2048 with PURPOSE=SIGN");
+            continue;
+          }
+          return {};
+        }
+      } catch (const std::exception& e) {
+        LOGW("tee-attest-key: generateKey threw (%s); forwarding with nullopt", e.what());
+        return {};
+      } catch (...) {
+        LOGW("tee-attest-key: generateKey threw; forwarding with nullopt");
+        return {};
+      }
+      if (res.keyBlob.empty()) {
+        LOGW("tee-attest-key: empty keyBlob (certs=%zu); forwarding with nullopt",
+             res.certificateChain.size());
+        return {};
+      }
+      break;
+    }
+    // 这把密钥要长期复用，不能删；它的自签证书链没有用处，直接丢弃。
+    ak_blob_ = std::move(res.keyBlob);
+    LOGI("tee-attest-key: ready (blob=%zu B, certs=%zu)", ak_blob_.size(),
+         res.certificateChain.size());
+    return ak_blob_;
+  }
+
+  /// 目标应用带 ATTESTATION_CHALLENGE 的密钥优先由真 TEE 生成：keyblob 是真的
+  /// （后续 begin/finish 按 magic 走真 HAL），只把证书链换成 keybox 链。
+  /// 返回 true 表示 out 已填好；任何一步失败都返回 false，调用方继续软件 TA 路径。
+  bool TryTeeForward(const std::vector<KeyParameter>& keyParams,
+                     const std::optional<AttestationKey>& attestationKey,
+                     const std::string& keybox_path, KeyCreationResult* out) {
+    if (attestationKey &&
+        kl_km_is_ours(attestationKey->keyBlob.data(), attestationKey->keyBlob.size())) {
+      // 调用方给的是软件 TA 造的证词密钥，真 TEE 不认识这个 blob；转发时丢掉它，
+      // 改用 TEE 自己引导出来的 attestation key（见 TeeAttestationKeyBlob），
+      // 证书链随后由 ChainToKeybox 换掉。
+      LOGI("tee-forward: caller attestation key is a software blob; using the TEE's own");
+    }
+    // fromBinder 在服务异常退出时可能抛；服务解析失败一律回软件路径。
+    std::shared_ptr<IKeyMintDevice> dev;
+    try {
+      dev = TeeDevice();
+    } catch (const std::exception& e) {
+      LOGW("tee-forward: service lookup threw (%s); software path", e.what());
+      return false;
+    } catch (...) {
+      LOGW("tee-forward: service lookup threw; software path");
+      return false;
+    }
+    if (!dev) {
+      LOGW("tee-forward: TeeDevice() returned null; software path");
+      return false;
+    }
+    auto kb = KeyboxFor(keybox_path);
+    if (!kb) {
+      struct stat kbst {};
+      const bool exists = !keybox_path.empty() && stat(keybox_path.c_str(), &kbst) == 0;
+      LOGW("tee-forward: keybox \"%s\" unavailable (exists=%d, size=%lld); software path",
+           keybox_path.c_str(), exists ? 1 : 0,
+           exists ? static_cast<long long>(kbst.st_size) : 0LL);
+      return false;  // keybox 不可用就没法换链，别白造一把 TEE 密钥
+    }
+    LogForwardParams(keyParams);
+    // 厂商 TEE 不接受调用方带来的 ATTESTATION_ID_* 字节段（0x900002c0–0x900002cf，
+    // 这些 blob 由框架填设备标识）。转发前整段剔除，其余参数原样保留；只记条数，不记内容。
+    std::vector<KeyParameter> teeParams = keyParams;
+    const size_t param_count = teeParams.size();
+    teeParams.erase(std::remove_if(teeParams.begin(), teeParams.end(),
+                                   [](const KeyParameter& p) {
+                                     const uint32_t t = static_cast<uint32_t>(p.tag);
+                                     return t >= 0x900002c0u && t <= 0x900002cfu;
+                                   }),
+                    teeParams.end());
+    const size_t dropped = param_count - teeParams.size();
+    if (dropped > 0) LOGI("tee-forward: dropped %zu id tags", dropped);
+    LogForwardParams(teeParams);
+    // 最小密钥探测：先看服务是否接受一条最普通的 EC/P-256/SIGN 建钥请求（不带任何
+    // attestation 参数），用来区分「服务通了但原参数不被接受」和「服务本身拒绝
+    // 所有请求」。EC 必须带曲线，否则缺密钥长度、失败没有诊断价值。
+    // 探测出来的密钥用完即删，不进任何缓存。
+    {
+      std::vector<KeyParameter> minimal;
+      {
+        KeyParameter a;
+        a.tag = Tag::ALGORITHM;
+        a.value.set<KeyParameterValue::Tag::algorithm>(Algorithm::EC);
+        minimal.push_back(std::move(a));
+      }
+      {
+        KeyParameter c;
+        c.tag = Tag::EC_CURVE;
+        c.value.set<KeyParameterValue::Tag::ecCurve>(EcCurve::P_256);
+        minimal.push_back(std::move(c));
+      }
+      {
+        KeyParameter u;
+        u.tag = Tag::PURPOSE;
+        u.value.set<KeyParameterValue::Tag::keyPurpose>(KeyPurpose::SIGN);
+        minimal.push_back(std::move(u));
+      }
+      KeyCreationResult probe;
+      bool probe_ok = false;
+      try {
+        ForwardingGuard g;
+        ndk::ScopedAStatus ps = dev->generateKey(minimal, std::nullopt, &probe);
+        probe_ok = ps.isOk();
+        if (probe_ok) {
+          LOGI("tee-forward: minimal-key probe ok (blob=%zu certs=%zu)",
+               probe.keyBlob.size(), probe.certificateChain.size());
+        } else {
+          const char* msg = ps.getMessage();
+          LOGW("tee-forward: minimal-key probe failed status=%d exceptionCode=%d "
+               "serviceSpecific=%d message=%s description=%s",
+               ps.getStatus(), static_cast<int>(ps.getExceptionCode()),
+               ps.getServiceSpecificError(), msg != nullptr ? msg : "(none)",
+               ps.getDescription().c_str());
+        }
+      } catch (const std::exception& e) {
+        LOGW("tee-forward: minimal-key probe threw (%s)", e.what());
+      } catch (...) {
+        LOGW("tee-forward: minimal-key probe threw");
+      }
+      // 出 guard 再删：DeleteTeeKeyBestEffort 自己会再进出一次 ForwardingGuard，
+      // 嵌套会把转发标记提前清掉。
+      if (probe_ok) {
+        LOGI("tee-forward: minimal-key probe cleanup deleteKey");
+        DeleteTeeKeyBestEffort(dev, probe.keyBlob);
+      }
+    }
+    // 出证必须带 TEE 自己的 attestation key，否则 TEE 只回自签、无扩展的叶子。
+    // 第一次进来时惰性引导（只做一次）；拿不到就退回 std::nullopt。
+    std::vector<uint8_t> akBlob;
+    try {
+      akBlob = TeeAttestationKeyBlob(dev);
+    } catch (const std::exception& e) {
+      LOGW("tee-attest-key: bootstrap threw (%s); forwarding with nullopt", e.what());
+    } catch (...) {
+      LOGW("tee-attest-key: bootstrap threw; forwarding with nullopt");
+    }
+    std::optional<AttestationKey> ak;
+    if (!akBlob.empty()) {
+      AttestationKey key;
+      key.keyBlob = akBlob;
+      // attestKeyParams 留空：TEE 只需 keyBlob 就能从密钥属性里推出签名算法；
+      // issuerSubjectName 也留空，让 TEE 用证词密钥证书的 subject 当 issuer
+      // （框架侧同样只填 keyBlob，填错反而会让 TEE 拒掉请求）。
+      ak = std::move(key);
+    }
+    KeyCreationResult res;
+    ndk::ScopedAStatus st;
+    try {
+      ForwardingGuard g;
+      if (ak) {
+        LOGI("tee-forward: generateKey with TEE attestation key (blob=%zu B)",
+             ak->keyBlob.size());
+      } else {
+        LOGW("tee-forward: no TEE attestation key; generateKey with nullopt "
+             "(TEE may return a self-signed leaf)");
+      }
+      st = dev->generateKey(teeParams, ak, &res);
+    } catch (const std::exception& e) {
+      LOGW("tee-forward: generateKey threw (%s); software path", e.what());
+      return false;
+    } catch (...) {
+      LOGW("tee-forward: generateKey threw; software path");
+      return false;
+    }
+    if (!st.isOk()) {
+      const char* msg = st.getMessage();
+      LOGW("tee-forward: generateKey status=%d exceptionCode=%d serviceSpecific=%d "
+           "message=%s description=%s blob=%zu certs=%zu; software path",
+           st.getStatus(), static_cast<int>(st.getExceptionCode()),
+           st.getServiceSpecificError(), msg != nullptr ? msg : "(none)",
+           st.getDescription().c_str(), res.keyBlob.size(), res.certificateChain.size());
+      return false;
+    }
+    if (res.keyBlob.empty() || res.certificateChain.empty()) {
+      LOGW("tee-forward: malformed result (blob=%zu certs=%zu); software path",
+           res.keyBlob.size(), res.certificateChain.size());
+      DeleteTeeKeyBestEffort(dev, res.keyBlob);
+      return false;
+    }
+    std::vector<std::string> chain;
+    if (!ChainToKeybox(kb, res.certificateChain, &chain)) {
+      LOGW("tee-forward: keybox chain rewrite failed (keybox=%s blob=%zu certs=%zu); software path",
+           keybox_path.c_str(), res.keyBlob.size(), res.certificateChain.size());
+      DeleteTeeKeyBestEffort(dev, res.keyBlob);
+      return false;
+    }
+    out->keyBlob = std::move(res.keyBlob);
+    out->keyCharacteristics = std::move(res.keyCharacteristics);
+    out->certificateChain.clear();
+    out->certificateChain.reserve(chain.size());
+    for (std::string& der : chain) {
+      Certificate c;
+      c.encodedCertificate.assign(reinterpret_cast<const uint8_t*>(der.data()),
+                                  reinterpret_cast<const uint8_t*>(der.data()) + der.size());
+      out->certificateChain.push_back(std::move(c));
+    }
+    LOGI("tee-forward: TEE keyblob %zu B; chain %zu -> %zu certs (keybox)",
+         out->keyBlob.size(), res.certificateChain.size(), out->certificateChain.size());
+    AuditAttest("tee-fwd", out->certificateChain.size(), out->keyBlob.size());
+    return true;
+  }
+
   ndk::ScopedAStatus generateKey(
       const std::vector<KeyParameter>& keyParams,
       const std::optional<AttestationKey>& attestationKey,
       KeyCreationResult* out) override {
     if (out == nullptr) return ErrorStatus(3);
-    ta_ = ta_for_call();
+    std::string keybox_path;
+    ta_ = ta_for_call(&keybox_path);
     if (EarlyBootEnded() && ParamBool(keyParams, Tag::EARLY_BOOT_ONLY)) {
       LOGW("refuse EARLY_BOOT_ONLY key creation after early boot");
       return ErrorStatus(kErrEarlyBootEnded);
@@ -837,6 +1372,28 @@ class KlDevice : public BnKeyMintDevice {
     // (the key lives in the real TEE), so auth-bound keys are forwarded there.  In relaxed mode
     // we serve them ourselves and the TA checks everything except the MAC.
     const bool user_auth = has(Tag::USER_SECURE_ID) || has(Tag::USER_AUTH_TYPE);
+    const bool attesting = has(Tag::ATTESTATION_CHALLENGE);
+    // TEE 密钥转发：开关文件存在时，目标应用的证词密钥先试着让真 TEE 生成，链换成
+    // keybox 链。失败（服务不在、抛异常、返回不合规、换链失败）就继续下面的路径，
+    // 行为不变；开关文件不存在时这段完全不介入。
+    const int tee_target = IsTarget() ? 1 : 0;
+    const int tee_attesting = attesting ? 1 : 0;
+    if (tee_target && tee_attesting) {
+      const int tee_flag = TeeForwardEnabled() ? 1 : 0;
+      LOGI("tee-forward: entered (target=%d attesting=%d flag=%d)", tee_target, tee_attesting,
+           tee_flag);
+      if (tee_flag) {
+        bool forwarded = false;
+        try {
+          forwarded = TryTeeForward(keyParams, attestationKey, keybox_path, out);
+        } catch (const std::exception& e) {
+          LOGW("tee-forward: unexpected exception (%s); software path", e.what());
+        } catch (...) {
+          LOGW("tee-forward: unexpected exception; software path");
+        }
+        if (forwarded) return ndk::ScopedAStatus::ok();
+      }
+    }
     if (!IsTarget() || (user_auth && !AuthRelaxed())) {
       if (!real_) return ErrorStatus(3);
       ForwardingGuard g;
@@ -846,7 +1403,6 @@ class KlDevice : public BnKeyMintDevice {
     FfiParams ffi;
     ToFfi(keyParams, &ffi);
     CreationSink sink;
-    const bool attesting = has(Tag::ATTESTATION_CHALLENGE);
     int rc;
     {
       std::lock_guard<std::mutex> pl(g_attest_mu);
@@ -1193,6 +1749,7 @@ class KlDevice : public BnKeyMintDevice {
   void* default_ta_;
   void* alt_ = nullptr;
   std::string bound_;
+  std::string bound_path_ = kKeyboxDefault;
   // .kl-rot（证词 RootOfTrust 来源）被重写过后要重开 TA，否则改动要等 keystore2 重启。
   struct timespec rot_stamp_ {};
   bool rot_stamp_ok_ = false;
@@ -1201,6 +1758,17 @@ class KlDevice : public BnKeyMintDevice {
   std::mutex ta_mu_;
   std::mutex chars_mu_;
   std::mutex boot_mu_;
+  // TEE 转发目标：显式解析 IKeyMintDevice/default 的结果（只缓存成功的解析，
+  // 解析失败 30 秒内不再重试）。real_ 是 hook 注入时经 AServiceManager_waitForService
+  // 取到的同一个服务的代理，解析不出来时直接用它。
+  std::shared_ptr<IKeyMintDevice> tee_dev_;
+  std::mutex tee_mu_;
+  int64_t tee_retry_after_ = 0;
+  // TEE 自己的 attestation key：惰性生成一次后长期复用（ak_tried_ 保证只尝试一次）。
+  // 空 blob 表示不可用，出证退回 std::nullopt。
+  std::vector<uint8_t> ak_blob_;
+  bool ak_tried_ = false;
+  std::mutex ak_mu_;
   // earlyBootEnded 之后 EARLY_BOOT_ONLY 的密钥必须一律报 EARLY_BOOT_ENDED；状态以 keystore
   // 目录下的 `.kl-early-boot` 标记为准（构造时重放），进程内的 bool 只是缓存。
   bool early_boot_ended_ = false;

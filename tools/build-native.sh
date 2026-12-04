@@ -1,9 +1,9 @@
 #!/bin/sh
 # 原生层一键构建（在 WSL 里跑）：libkeylens.so / keylens-inject / keylens-watch /
-# libkeylens_identity.so / keylens-km-selftest，产物落到 native/out。
+# libkeylens_identity.so / keylens-km-selftest / libqtikeymint.so（T3 shim），产物落到 native/out。
 #
 #   sh tools/build-native.sh            # 全部能编的都编
-#   sh tools/build-native.sh --only km  # 只编某个（km|hook|inject|watch|identity|selftest）
+#   sh tools/build-native.sh --only km  # 只编某个（km|hook|inject|watch|identity|selftest|shim）
 #
 # 需要：cargo + cargo-ndk、NDK、libclang；watch 还需要设备拉下来的 libbinder_ndk.so。
 set -eu
@@ -73,6 +73,27 @@ if want selftest; then
     cp -f build/native-target/aarch64-linux-android/release/keylens-km-selftest native/out/ || true
   else
     skip "keylens-km-selftest" "需要 OPENSSL_LIB_DIR 指向 aarch64 的 libcrypto.so（从真机 pull /system/lib64/libcrypto.so）"
+  fi
+fi
+
+# --- shim：T3 厂商 KeyMint 工厂接管（/vendor/lib64/libqtikeymint.so）--------
+# 源码在 native/qtikeymint-shim/；链接期只需要设备库里的符号（HAL 进程里已经加载），
+# 所以不跑 adb，直接用 tools/pull-device-libs.sh 拉下来的那两份。
+if want shim; then
+  say "libqtikeymint.so（T3 vendor HAL shim）"
+  NDK_SHIM=${NDK_HOME:-${ANDROID_NDK_HOME:-${ANDROID_NDK_ROOT:-/opt/android-ndk/android-ndk-r27d}}}
+  SHIM_LIBS=""
+  for d in "$REPO/native/out/device-libs" "$REPO/native/out/out.bak/device-libs"; do
+    if [ -f "$d/libcrypto.so" ] && [ -f "$d/libbinder_ndk.so" ]; then SHIM_LIBS=$d; break; fi
+  done
+  if [ ! -x "$NDK_SHIM/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android31-clang++" ]; then
+    skip "libqtikeymint.so" "找不到 NDK（$NDK_SHIM）"
+  elif [ -z "$SHIM_LIBS" ]; then
+    skip "libqtikeymint.so" "缺设备库 libcrypto.so + libbinder_ndk.so（sh tools/pull-device-libs.sh，或放到 native/out/out.bak/device-libs/）"
+  else
+    DEVICE_LIBS="$SHIM_LIBS" sh native/qtikeymint-shim/build.sh
+    cp -f build/t3/shim.so native/out/libqtikeymint.so
+    ls -lh native/out/libqtikeymint.so
   fi
 fi
 
