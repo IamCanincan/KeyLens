@@ -497,20 +497,73 @@ function previewScreen(id) {
   return pane.screen;
 }
 
+/* 退回上一页时先把上次的 DOM 贴回去，再去后台取新数据：
+   直接重渲染要等一串命令回来（绑定页要读池、读绑定表、读两份应用清单），
+   那几百毫秒里屏幕上一个字都不动，手感就是「返回没反应」。 */
+const pageCache = new Map();
+const CACHE_MS = 25000;
+const CACHE_MAX = 6;
+
+function cachePut(path, node) {
+  if (!node) return;
+  pageCache.delete(path);
+  pageCache.set(path, { node, at: Date.now() });
+  while (pageCache.size > CACHE_MAX) pageCache.delete(pageCache.keys().next().value);
+}
+
+function cacheGet(path) {
+  const hit = pageCache.get(path);
+  if (!hit) return null;
+  if (Date.now() - hit.at > CACHE_MS) { pageCache.delete(path); return null; }
+  return hit.node;
+}
+
 async function apply(next, force) {
   const nextPath = pathOf(next);
   const currentPath = pathOf(current);
   const changed = nextPath !== currentPath;
   if (!changed && !force) return;
-  if (changed && renderedPath === currentPath) scrollByPath.set(currentPath, scrollPosition());
+  if (changed && renderedPath === currentPath) {
+    scrollByPath.set(currentPath, scrollPosition());
+    cachePut(currentPath, shell.view.firstChild);
+  }
   const prepared = changed && pagePreview?.id === nextPath && pagePreview.start === current
     ? pagePreview.content : null;
   pagePreview = null;
   shell.pager.clear();
   const tab = TAB_BY_ID[next.tab];
+  const view = shell.view;
+  const scroll = renderedPath === nextPath ? scrollPosition() : scrollByPath.get(nextPath) ?? 0;
+
+  /* 有缓存就先贴，不 await。 */
+  const cached = changed && !force ? cacheGet(nextPath) : null;
+  if (cached) {
+    const token = ++renderToken;
+    current = next;
+    setActiveTab(tab.nav ? next.tab : 'features');
+    updateHeader(shell, tab, next.sub);
+    view.textContent = '';
+    view.appendChild(cached);
+    shell.screen.scrollTop = scroll;
+    renderedPath = nextPath;
+    lastScroll = scrollPosition();
+    shell.bar.classList.toggle('compact', lastScroll > COMPACT_ON);
+    resetNavScroll();
+    /* 后台刷新：内容真的变了才换（同一页停留时才换，避免把用户点走之后的节点改掉）。 */
+    renderPage(next).then((node) => {
+      if (token !== renderToken || !node) return;
+      if (node.textContent === cached.textContent) return;
+      /* 后台换内容时保住滚动位置，否则用户正看到一半会被弹回顶部。 */
+      const keep = shell.screen.scrollTop;
+      view.textContent = '';
+      view.appendChild(node);
+      shell.screen.scrollTop = keep;
+      cachePut(nextPath, node);
+    }).catch(() => {});
+    return;
+  }
 
   const token = ++renderToken;
-  const view = shell.view;
   /* 切页时顶栏、底栏、视图全部等到新页面渲染好再一起换：
      以前先换标题与返回键、内容后到，两级页顶栏哪怕差 1px，都会把还留在屏幕上的
      旧页面整体推一下（「版块先往下移一点才进二级页」就是这么来的）。
@@ -525,7 +578,6 @@ async function apply(next, force) {
   current = next;
   setActiveTab(tab.nav ? next.tab : 'features');
   updateHeader(shell, tab, next.sub);
-  const scroll = renderedPath === nextPath ? scrollPosition() : scrollByPath.get(nextPath) ?? 0;
   view.textContent = '';
   if (node) view.appendChild(node);
   shell.screen.scrollTop = scroll;
