@@ -118,6 +118,17 @@ export async function render(ctx) {
   const listBox = el('div', 'kl-pkg-list');
   page.appendChild(listHost);
 
+  /* 单段包名（框架包 android、厂商私有包）过不了核心的包名校验，这类按 uid 绑：
+     hook 查表时包名优先、uid 兜底，语义一样。 */
+  async function bindWrite(item, name) {
+    const arg = name ? { pkg: item.pkg, name } : { pkg: item.pkg };
+    let r = await write('keybox-bind', arg);
+    if (!r.ok && /包名不合法|不是合法的包名/.test(String(r.error || ''))) {
+      r = await write('keybox-bind', name ? { uid: item.uid, name } : { uid: item.uid });
+    }
+    return r;
+  }
+
   /* 一批绑定要逐个 uid 写（核心只有单条 keybox-bind），串行跑，跑完再重画。 */
   async function bulkAll(jobs, mode, label) {
     if (!jobs.length) return;
@@ -133,8 +144,7 @@ export async function render(ctx) {
     for (const it of jobs) {
       const nowBound = !!boundOf(it);
       const bind = mode === 'bind' ? true : mode === 'unbind' ? false : !nowBound;
-      const arg = bind ? { pkg: it.pkg, name: state.box } : { pkg: it.pkg };
-      const r = await write('keybox-bind', arg);
+      const r = await bindWrite(it, bind ? state.box : '');
       if (r.ok) {
         ok += 1;
         if (bind) bindOf.set(it.pkg, state.box);
@@ -176,7 +186,7 @@ export async function render(ctx) {
       acts.appendChild(btn('解除', {
         variant: 'text',
         onClick: async () => {
-          const r = await write('keybox-bind', { pkg: item.pkg });
+          const r = await bindWrite(item, '');
           if (!r.ok) {
             toast('解除失败：' + r.error, 'bad');
             return;
@@ -195,7 +205,7 @@ export async function render(ctx) {
             toast('先选一份 keybox', 'bad');
             return;
           }
-          const r = await write('keybox-bind', { pkg: item.pkg, name: state.box });
+          const r = await bindWrite(item, state.box);
           if (!r.ok) {
             toast('绑定失败：' + r.error, 'bad');
             return;
