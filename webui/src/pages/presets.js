@@ -10,7 +10,8 @@
  */
 
 import { load } from '../api.js';
-import { list, save, remove, describe, applyGlobal } from '../presets.js';
+import { list, save, remove, describe, applyGlobal, applyApp } from '../presets.js';
+import { loadMeta, metaCache, pkgShell, fillRow } from '../appmeta.js';
 import {
   el, card, btn, iconBtn, empty, toast, sheet, closeDialog, field, chip,
 } from '../ui.js';
@@ -37,6 +38,10 @@ function presetRow(p, ctx) {
       ctx.refresh();
     },
   }));
+  acts.appendChild(btn('指派', {
+    variant: 'text',
+    onClick: () => sheet({ title: '把「' + p.name + '」指派给应用', content: assignSheet(p, ctx) }),
+  }));
   acts.appendChild(iconBtn('trash', {
     label: '删除「' + p.name + '」',
     title: '删除',
@@ -47,6 +52,47 @@ function presetRow(p, ctx) {
     },
   }));
   box.appendChild(acts);
+  return box;
+}
+
+/* 指派：挑一个应用，把这份档的 keybox 与指纹/补丁写到它头上。 */
+function assignSheet(p, ctx) {
+  const box = el('div', 'kl-picker');
+  box.appendChild(el('p', 'kl-hint',
+    '指派后这个应用单独用这份档案的 keybox 与身份，其他应用不受影响；新启动时生效。'));
+  const list = el('div', 'kl-pick-list');
+  box.appendChild(list);
+  const items = new Map();
+
+  load('apps', { mode: 'user' }).then((res) => {
+    const rows = ((res.data && res.data.rows) || []).slice();
+    if (!rows.length) {
+      list.appendChild(empty('没有可指派的第三方应用'));
+      return;
+    }
+    for (const r of rows) {
+      const item = pkgShell(r.pkg, '', 'button');
+      fillRow(item, r.pkg);
+      item.addEventListener('click', async () => {
+        const out = await applyApp(p, r.pkg);
+        if (!out.ok) {
+          const where = out.step === 'keybox' ? '换 keybox 时' : '写覆盖时';
+          toast(where + '失败：' + out.error, 'bad');
+          return;
+        }
+        const info = metaCache.get(r.pkg) || {};
+        toast('已指派给 ' + (info.label || r.pkg), 'ok');
+        closeDialog();
+        ctx.refresh();
+      });
+      items.set(r.pkg, item);
+      list.appendChild(item);
+    }
+    loadMeta(rows.map((r) => r.pkg), {
+      icons: true,
+      onMeta: () => { for (const [pkg, item] of items) fillRow(item, pkg); },
+    }).catch(() => {});
+  });
   return box;
 }
 

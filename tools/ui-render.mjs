@@ -337,6 +337,31 @@ await tick(20);
     check('presets · 应用时换 keybox', wrote.some((l) => l.startsWith('keybox-use')), wrote.join(' | '));
     check('presets · 应用时写身份', wrote.some((l) => l.startsWith('identity-save')), wrote.join(' | '));
   }
+
+  /* 应用之后页面会 refresh 一次，等新节点挂上再取行。 */
+  await tick(80);
+
+  /* 指派：挑一个应用 → keybox-bind + profile 两条写命令。 */
+  const beforeAssign = EXEC_LOG.length;
+  const rowActs = doc.querySelector('.kl-preset-acts');
+  const assign = rowActs ? byText(rowActs.querySelectorAll('button'), '指派') : null;
+  check('presets · 行内有指派按钮', !!assign);
+  if (assign) {
+    assign.click();
+    await tick(40);
+    const apps = doc.querySelectorAll('.kl-pkg');
+    check('presets · 指派弹层列出应用', apps.length > 0, String(apps.length));
+    if (apps.length) {
+      apps[0].click();
+      await until(() => {
+        const w = EXEC_LOG.slice(beforeAssign);
+        return w.some((l) => l.startsWith('keybox-bind')) && w.some((l) => l.startsWith('profile'));
+      }, 3000);
+      const wrote = EXEC_LOG.slice(beforeAssign);
+      check('presets · 指派时绑 keybox', wrote.some((l) => l.startsWith('keybox-bind')), wrote.join(' | '));
+      check('presets · 指派时写按应用覆盖', wrote.some((l) => l.startsWith('profile')), wrote.join(' | '));
+    }
+  }
 }
 
 /* 写命令往返：名单页关掉自动同步 → autosync mode=off → toast */
