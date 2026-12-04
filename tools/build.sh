@@ -42,6 +42,13 @@ echo "== WebUI"
 $NODE tools/webui-build.mjs
 
 echo "== native"
+# CI / 干净检出：native/out 被 gitignore，回落到冻结好的 prebuilt/。
+if [ ! -f native/out/libkeylens.so ] && [ -d prebuilt ]; then
+    echo "   从 prebuilt/ 恢复原生产物"
+    mkdir -p native/out
+    cp -f prebuilt/* native/out/
+    chmod 755 native/out/keylens-* 2>/dev/null || true
+fi
 NDK=${NDK_HOME:-${ANDROID_NDK_HOME:-${ANDROID_NDK_ROOT:-/opt/android-ndk/android-ndk-r27d}}}
 if [ -n "${KL_SKIP_NATIVE:-}" ]; then
     echo "   跳过（KL_SKIP_NATIVE=1），用已有 native/out 产物"

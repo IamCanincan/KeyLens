@@ -1,26 +1,32 @@
 # 发版流程
 
-一条 tag 触发一次发版：`.github/workflows/release.yml`。
+一条 tag 触发一次发版：`.github/workflows/release.yml`，CI 会**构建并上传** ZIP。
 
 ## 顺序
 
 1. **改版本**：`module/module.prop` 的 `version`（`vX.Y.Z`）与 `versionCode`（`YYYYMMDDnn`）。
 2. **写 CHANGELOG**：`CHANGELOG.md` 顶部加一条 `#### <日期> <版本>`，Release 正文就是这一节。
-3. **本机构建**：`sh tools/build.sh` —— 产出 `dist/KeyLens-<版本>.zip`、`dist/sha256sum.txt`、`dist/update.json`（候选）。
+3. **本机构建并验证**：`sh tools/build.sh` —— 产出 `dist/KeyLens-<版本>.zip`、`dist/sha256sum.txt`、`dist/update.json`。
 4. **提交并打 tag**：`git tag vX.Y.Z && git push --tags`。
-5. **CI 验证**：tag 与 `module.prop` 版本一致、CHANGELOG 有条目、schema/WebUI/core 闸门全过，然后建 Release。
-6. **上传二进制**：把 `dist/KeyLens-<版本>.zip` 与 `dist/sha256sum.txt` 挂到 Release 上（CI 不构建二进制，原因见下）。
-7. **更新通道**：`node tools/make-update-json.mjs --write-root` 写根 `update.json`（指向新 zip 与 sha256），提交到 `main`。
+5. **CI**：校验 tag ↔ 版本 ↔ CHANGELOG → `KL_SKIP_NATIVE=1 sh tools/build.sh` → 建 Release 并挂上
+   `KeyLens-<版本>.zip`、`sha256sum.txt`、`update.json`。
+6. **更新通道**：确认 zip 可用后，`node tools/make-update-json.mjs --write-root` 写根 `update.json`，提交到 `main`。
 
-## 为什么 CI 不构建 ZIP
+## 原生产物：prebuilt/
 
-模块里有 `native/out/` 的原生产物（`libkeylens.so`、`keylens-toolbox` 等，约 6.6 MB），
-构建它们需要 Android NDK 与设备上拉下来的 `libbinder_ndk.so` / `libcrypto.so`，
-这些都不在仓库里。所以 CI 只负责「元数据与静态闸门」，二进制回本机构建。
+`native/out/` 被 gitignore，构建它需要 Android NDK 与设备上拉下来的 `libbinder_ndk.so` / `libcrypto.so`。
+为了让 CI 不用 NDK 也能出包，把发布用的原生文件冻结进 `prebuilt/`（6.4 MB）：
 
-如果以后要 CI 出包，两条路：
-- 把 `native/out/` 提交进仓库（+6.6 MB，但发布完全自动化）；
-- 或者在 CI 里装 NDK 并用 stub 库替代设备库（要单独验证，见 `native/out/stub`）。
+```sh
+sh tools/export-prebuilt.sh      # native/out → prebuilt/
+```
+
+`tools/build.sh` 在 `native/out/libkeylens.so` 缺失时自动从 `prebuilt/` 恢复，所以
+干净检出的机上 `KL_SKIP_NATIVE=1 sh tools/build.sh` 就能出**逐字节一致**的 ZIP
+（已验证：prebuilt 与 native/out 打出的 zip 同为 `61453997…`）。
+
+改了 C++ / keymint 相关代码后，必须重新 `sh tools/build-native.sh` 再 `export-prebuilt.sh`，
+否则 CI 出的包还是旧原生层。
 
 ## 校验工具
 

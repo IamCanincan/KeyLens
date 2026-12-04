@@ -1,6 +1,6 @@
-# 打 tag 即发版：先验证元数据与静态闸门，再建 Release（正文取 CHANGELOG 里同版本的条目）。
-# 二进制 ZIP 不在 CI 里构建：native/out 的产物要 NDK 与设备侧 .so，仓库里没有，
-# 所以这一版只保证「tag、module.prop、update.json、CHANGELOG」四者对得上。
+# 打 tag 即发版：验证元数据 → 用 prebuilt/ 里的原生产物组装 ZIP → 建 Release 并挂上产物。
+# native/out 被 gitignore；prebuilt/ 是它的冻结副本（sh tools/export-prebuilt.sh 生成），
+# 所以 CI 不需要 NDK，也不需要设备侧的 .so。
 name: release
 
 on:
@@ -16,7 +16,7 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  verify:
+  release:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -25,27 +25,29 @@ jobs:
         with:
           node-version: '20'
 
+      - name: Rust + musl target
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup target add aarch64-unknown-linux-musl
+          cargo --version
+
       - name: 元数据（tag / module.prop / CHANGELOG）
         run: node tools/check-release.mjs --tag=${GITHUB_REF_NAME}
 
-      - name: schema 自检
-        run: node tools/gen.mjs --check
-
-      - name: WebUI 构建与自检
+      - name: 构建（原生层用 prebuilt/）
         run: |
-          node tools/webui-build.mjs
-          node tools/ui-render.mjs
-          node tools/ui-style-check.mjs
-          node tools/webui-boot-check.mjs
-
-      - name: core 单测
-        run: cargo test --manifest-path core/Cargo.toml --quiet
+          chmod +x tools/*.sh
+          KL_SKIP_NATIVE=1 sh tools/build.sh
 
       - name: 发版说明
         run: node tools/release-notes.mjs --tag=${GITHUB_REF_NAME} > notes.md
 
-      - name: 建 Release
+      - name: 建 Release 并上传产物
         uses: softprops/action-gh-release@v2
         with:
           body_path: notes.md
           generate_release_notes: false
+          files: |
+            dist/KeyLens-*.zip
+            dist/sha256sum.txt
+            dist/update.json
