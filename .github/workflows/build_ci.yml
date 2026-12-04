@@ -69,6 +69,13 @@ jobs:
         run: |
           node tools/ui-render.mjs
 
+      # ui-style-check 管「JS 里用的类必须有样式」，webui-boot-check 管三条注入通道
+      # （callback / 位置参数 / 对象参数）都能把首屏画出来 —— 都是纯 node，不依赖浏览器。
+      - name: 样式与启动通道自检
+        run: |
+          node tools/ui-style-check.mjs
+          node tools/webui-boot-check.mjs
+
       # 下面几道闸原本只在 tools/build.sh 里跑，CI 上也要有：主机二进制 + 文档/健壮性/吊销自检。
       - name: 主机二进制
         run: cargo build --release --manifest-path core/Cargo.toml
