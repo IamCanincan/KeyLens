@@ -151,6 +151,16 @@ const PROP_FILES: &[&str] = &[
     "/system_ext/build.prop",
 ];
 
+/// 真机指纹（未伪装的那份）。
+pub fn real_fingerprint() -> String {
+    prop_any(&["ro.build.fingerprint"])
+}
+
+/// 本机 SDK 号（真机 TEE 出证里 TAG_OS_VERSION 就是这个值，比如 Android 15 = 35）。
+pub fn real_sdk() -> String {
+    prop_any(&["ro.build.version.sdk"])
+}
+
 fn prop_any(keys: &[&str]) -> String {
     prop_from(PROP_FILES, keys)
 }
@@ -323,7 +333,22 @@ pub fn effective_patch(id: &std::collections::BTreeMap<String, String>) -> (Stri
     let digits: String = sp.chars().filter(|c| *c != '-').collect();
     let osp: String = digits.chars().take(6).collect();
     let vp: String = digits.chars().take(8).collect();
-    ("170000".to_string(), osp, vp.clone(), vp)
+    (os_version_for(id), osp, vp.clone(), vp)
+}
+
+/// 证词里的 osVersion：本机身份要跟真机一致（SDK 号，如 35），
+/// 预设身份沿用它自己的 170000（换掉反而可能让现在能过的判定掉档）。
+fn os_version_for(id: &std::collections::BTreeMap<String, String>) -> String {
+    let fp = id.get("FINGERPRINT").map(String::as_str).unwrap_or("");
+    osv_pick(fp, &real_fingerprint(), &real_sdk())
+}
+
+/// 纯函数，方便单测：本机指纹就用真机 SDK，否则沿用预设的 170000。
+fn osv_pick(fp: &str, real_fp: &str, sdk: &str) -> String {
+    if !fp.is_empty() && !real_fp.is_empty() && fp == real_fp && !sdk.is_empty() {
+        return sdk.to_string();
+    }
+    "170000".to_string()
 }
 
 pub fn write_hal_info(paths: &Paths) -> Result<()> {
@@ -1016,5 +1041,12 @@ mod real_build_tests {
         assert_eq!(prop_from(&[&bv], &["ro.product.model"]), "Second");
         assert_eq!(prop_from(&[&bv], &["ro.product.manufacturer"]), "");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+    #[test]
+    fn osv_pick_uses_real_sdk_only_for_real_fingerprint() {
+        let real = "Sony/XQ-DQ72/XQ-DQ72:15/67.2.A.3.178/x:user/release-keys";
+        assert_eq!(osv_pick(real, real, "35"), "35");
+        assert_eq!(osv_pick("google/frankel:17/BP1A/1:user/release-keys", real, "35"), "170000");
+        assert_eq!(osv_pick(real, "", "35"), "170000");
     }
 }
