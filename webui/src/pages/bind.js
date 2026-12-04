@@ -109,11 +109,32 @@ export async function render(ctx) {
 
   /* 单段包名（框架包 android、厂商私有包）过不了核心的包名校验，这类按 uid 绑：
      hook 查表时包名优先、uid 兜底，语义一样。 */
+  /* 哪些行是靠 uid 兜底绑上的：框上要写清楚，否则看不出它连带了整个 uid。 */
+  const uidMode = new Set();
+
   async function bindWrite(item, name) {
-    const arg = name ? { pkg: item.pkg, name } : { pkg: item.pkg };
-    let r = await write('keybox-bind', arg);
+    /* 完全没有点号的包名（框架包 android 一类）核心一定不收，直接走 uid，
+       省掉一次必然失败的写；其余情况仍以核心的报错为准再兜底。 */
+    const noPkg = !/\./.test(item.pkg);
+    if (noPkg) {
+      const r = await write('keybox-bind', name ? { uid: item.uid, name } : { uid: item.uid });
+      if (r.ok) {
+        r.uidFallback = true;
+        if (name) uidMode.add(item.pkg);
+        else uidMode.delete(item.pkg);
+        if (name) toast(item.pkg + ' 没有可用的包名，按 uid ' + item.uid + ' 绑（这个 uid 下的进程共用一份）', 'warn');
+      }
+      return r;
+    }
+    let r = await write('keybox-bind', name ? { pkg: item.pkg, name } : { pkg: item.pkg });
     if (!r.ok && /包名不合法|不是合法的包名/.test(String(r.error || ''))) {
       r = await write('keybox-bind', name ? { uid: item.uid, name } : { uid: item.uid });
+      if (r.ok) {
+        r.uidFallback = true;
+        if (name) uidMode.add(item.pkg);
+        else uidMode.delete(item.pkg);
+        if (name) toast(item.pkg + ' 没有可用的包名，按 uid ' + item.uid + ' 绑（这个 uid 下的进程共用一份）', 'warn');
+      }
     }
     return r;
   }
@@ -136,8 +157,10 @@ export async function render(ctx) {
       const r = await bindWrite(it, bind ? state.box : '');
       if (r.ok) {
         ok += 1;
-        if (bind) bindOf.set(it.pkg, state.box);
-        else {
+        if (bind) {
+          if (r.uidFallback) uidBound.set(String(it.uid), state.box);
+          else bindOf.set(it.pkg, state.box);
+        } else {
           bindOf.delete(it.pkg);
           uidBound.delete(String(it.uid));
         }
@@ -163,7 +186,10 @@ export async function render(ctx) {
     iconBox.textContent = item.pkg.slice(0, 1).toUpperCase();
     const names = el('div', 'kl-pkg-names');
     names.appendChild(el('span', 'kl-pkg-name', item.pkg));
-    if (bound) names.appendChild(el('span', 'kl-pkg-id', '已绑定 ' + bound));
+    if (bound) {
+      const viaUid = uidMode.has(item.pkg) || (!bindOf.has(item.pkg) && uidBound.has(String(item.uid)));
+      names.appendChild(el('span', 'kl-pkg-id', '已绑定 ' + bound + (viaUid ? ' · 按 uid' : '')));
+    }
 
     head.appendChild(iconBox);
     head.appendChild(names);
@@ -199,7 +225,8 @@ export async function render(ctx) {
             toast('绑定失败：' + r.error, 'bad');
             return;
           }
-          bindOf.set(item.pkg, state.box);
+          if (r.uidFallback) uidBound.set(String(item.uid), state.box);
+          else bindOf.set(item.pkg, state.box);
           toast('已把 ' + item.pkg + ' 绑到 ' + state.box, 'ok');
           paint();
         },
@@ -214,7 +241,9 @@ export async function render(ctx) {
   /* 名字/包名/图标走共享的那套（与目标名单同款），附加「已绑定 X」小字。 */
   function fillRow(row, item) {
     const bound = boundOf(item);
-    fillAppRow(row, item.pkg, bound ? '已绑定 ' + bound : '');
+    const viaUid = !!bound
+      && (uidMode.has(item.pkg) || (!bindOf.has(item.pkg) && uidBound.has(String(item.uid))));
+    fillAppRow(row, item.pkg, bound ? '已绑定 ' + bound + (viaUid ? ' · 按 uid' : '') : '');
   }
 
   function paint() {

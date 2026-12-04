@@ -267,6 +267,33 @@ await tick(60);
       !!after && [...after.querySelectorAll('button')].some((b) => b.textContent.trim() === '解除'),
       after ? after.querySelectorAll('button').length + ' 个按钮' : 'no view',
     );
+
+    /* 框架包没有可用的包名（cmdline 是 system_server），核心按包名会拒；前端要自动退到 uid，
+       并把这个兜底说出来——否则用户看到「绑定失败」或以为绑的是单个应用。 */
+    const sysTab = [...globalThis.document.getElementById('kl-view').querySelectorAll('button')]
+      .find((b) => b.textContent.trim() === '系统');
+    if (sysTab) {
+      sysTab.click();
+      await until(() => [...globalThis.document.querySelectorAll('.kl-pkg')]
+        .some((r) => r.dataset && r.dataset.pkg === 'android'), 2000);
+      await tick(60);
+      const androidRow = [...globalThis.document.querySelectorAll('.kl-pkg')]
+        .find((r) => r.dataset && r.dataset.pkg === 'android');
+      const androidBtn = androidRow && [...androidRow.querySelectorAll('button')]
+        .find((b) => b.textContent.trim() === '绑定');
+      check('bind · 系统档列出 android', !!androidBtn, androidRow ? 'has row' : 'no row');
+      if (androidBtn) {
+        androidBtn.click();
+        await until(() => EXEC_LOG.some((l) => l.startsWith('keybox-bind') && l.includes('uid=1000')), 2000);
+        const w = EXEC_LOG.filter((l) => l.startsWith('keybox-bind')).pop() || '';
+        check('bind · 没有包名时按 uid 兜底', /uid=1000/.test(w) && /name=\S+/.test(w), w);
+        await tick(160);
+
+        const rowText = ([...globalThis.document.querySelectorAll('.kl-pkg')]
+          .find((r) => r.dataset && r.dataset.pkg === 'android') || {}).textContent || '';
+        check('bind · 行上标出按 uid', rowText.includes('按 uid'), rowText.trim().slice(0, 30));
+      }
+    }
   }
 }
 
@@ -287,6 +314,7 @@ await tick(20);
     const items = [...doc.querySelectorAll('.kl-pick-item')];
     check('identity · 目录列出预设', items.length >= 2, String(items.length));
   check('identity · 目录第一项是本机真机身份', /本机（真机）/.test(items[0] && items[0].textContent || ''), (items[0] && items[0].textContent || '').slice(0, 20));
+  check('identity · 版本不自洽时警告只给 BASIC', /只有 BASIC/.test(items[0] && items[0].textContent || ''));
   if (process.env.KL_DEBUG_PICK) console.log('PICK', items.length, items.map((b) => (b.textContent || '').slice(0, 26)));
     check('identity · 当前生效那份打勾', items.some((b) => b.classList.contains('kl-pick-on')));
     const other = items.find((b) => !b.classList.contains('kl-pick-on'));
