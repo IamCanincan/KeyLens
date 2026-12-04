@@ -145,7 +145,6 @@ export async function render(ctx) {
     )
   );
 
-  cur.appendChild(el('div', 'kl-identity-sep'));
   const swap = el('button', 'kl-identity-act');
   swap.type = 'button';
   swap.appendChild(el('span', 'kl-identity-act-text', '换一份身份'));
