@@ -12,10 +12,10 @@ use crate::state;
 /// 身份只有两项：指纹决定机型/版本/构建号，安全补丁决定证词里的补丁级别。
 /// 其余字段（BRAND/PRODUCT/DEVICE/RELEASE/ID/TYPE/TAGS、MANUFACTURER/MODEL、
 /// OS_VERSION/OS_PATCH/VENDOR_PATCH/BOOT_PATCH）全部由这两项推导。
-pub const ALLOWED: &[&str] = &["FINGERPRINT", "SECURITY_PATCH"];
+pub const ALLOWED: &[&str] = &["FINGERPRINT", "SECURITY_PATCH", "MODEL", "MANUFACTURER", "SPOOF_BUILD_MODEL"];
 
-/// identity 命令展示的键，与 ALLOWED 保持一致。
-pub const SHOWN: &[&str] = ALLOWED;
+/// identity 命令展示的键：开关不算「身份值」，不列进展示行。
+pub const SHOWN: &[&str] = &["FINGERPRINT", "SECURITY_PATCH"];
 
 pub fn fields(paths: &Paths) -> Vec<(String, String)> {
     let map = state::read_kv(&paths.file("identity"));
@@ -423,6 +423,48 @@ fn write_attest_ids(paths: &Paths) -> Result<()> {
     .map_err(|e| Error::io("写 .kl-attest-ids", e))
 }
 
+/// 把 Build.* 也伪装成身份那一套。默认关闭：除非用户在身份里显式写
+/// `SPOOF_BUILD_MODEL=1`，因为 Play 会拿证词里的厂商/机型和系统自报值对照，
+/// 对不上就掉到 BASIC。开了之后普通应用看到的 model/manufacturer 与证词一致。
+pub fn build_props(paths: &Paths) -> Vec<(String, String)> {
+    if get(paths, "SPOOF_BUILD_MODEL").as_deref() != Some("1") {
+        return Vec::new();
+    }
+    let id = state::read_kv(&paths.file("identity"));
+    let fp = id.get("FINGERPRINT").cloned().unwrap_or_default();
+    let (brand, product, device) = fingerprint_parts(&fp);
+    let model = id
+        .get("MODEL")
+        .cloned()
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| model_of(&product));
+    let mfr = id
+        .get("MANUFACTURER")
+        .cloned()
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| manufacturer_of(&brand));
+    let mut out: Vec<(String, String)> = Vec::new();
+    for (k, v) in [
+        ("ro.product.brand", brand.clone()),
+        ("ro.product.vendor.brand", brand),
+        ("ro.product.model", model.clone()),
+        ("ro.product.vendor.model", model),
+        ("ro.product.device", device.clone()),
+        ("ro.product.vendor.device", device.clone()),
+        ("ro.build.product", device),
+        ("ro.product.name", product.clone()),
+        ("ro.product.vendor.name", product),
+        ("ro.product.manufacturer", mfr.clone()),
+        ("ro.product.vendor.manufacturer", mfr.clone()),
+        ("ro.product.manufacturer_for_attestation", mfr),
+    ] {
+        if !v.is_empty() {
+            out.push((k.to_string(), v));
+        }
+    }
+    out
+}
+
 /// 证词标识（.kl-attest-ids）应当由身份指纹现推：brand/device/product/
 /// manufacturer/model 五项里凡与当前身份不一致的，返回 (期望, 实际)。
 /// 旧版本只在这两处产物缺失时补写，历史身份留下的旧值会一直挂着，
@@ -784,6 +826,27 @@ mod tests {
         for k in SHOWN {
             assert!(ALLOWED.contains(&k), "SHOWN 里的 {k} 不可写");
         }
+    }
+
+    /// Build.* 伪装默认关；开了以后 model/manufacturer/device 全跟着身份走。
+    #[test]
+    fn build_props_follow_spoof_flag() {
+        let p = temp_paths("buildprops");
+        std::fs::create_dir_all(&p.home).unwrap();
+        std::fs::create_dir_all(&p.ks).unwrap();
+        let fp = "google/frankel_beta/frankel:CANARY/ZP11.261016.008/16754936:user/release-keys";
+        let body = format!("FINGERPRINT={fp}\nSECURITY_PATCH=2026-10-05\n");
+        save(&p, &crate::b64::encode(body.as_bytes())).unwrap();
+        assert!(build_props(&p).is_empty(), "默认不该动 Build.*");
+        let body =
+            format!("FINGERPRINT={fp}\nSECURITY_PATCH=2026-10-05\nMODEL=Pixel 10\nMANUFACTURER=Google\nSPOOF_BUILD_MODEL=1\n");
+        save(&p, &crate::b64::encode(body.as_bytes())).unwrap();
+        let props = build_props(&p);
+        let get = |k: &str| props.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone());
+        assert_eq!(get("ro.product.model").as_deref(), Some("Pixel 10"));
+        assert_eq!(get("ro.product.manufacturer").as_deref(), Some("Google"));
+        assert_eq!(get("ro.product.device").as_deref(), Some("frankel"));
+        let _ = std::fs::remove_dir_all(p.home.parent().unwrap_or(std::path::Path::new("/tmp")));
     }
 
     /// 派生文件里的证词标识必须跟着身份指纹走，否则 TA 会报一台机器、属性报另一台。

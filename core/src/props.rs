@@ -80,6 +80,12 @@ pub fn expected(paths: &Paths) -> Vec<(String, String)> {
     // 厂商名默认不动：Play 会拿证词里的 manufacturer 和系统自报的厂商对照，
     // 改过之后实测从 3/3 掉到只剩 BASIC。只有用户显式在身份里写
     // `PROP_MANUFACTURER=<厂商>` 才伪装（用来对齐 RKP 链里写死的厂商）。
+    // 显式开了 SPOOF_BUILD_MODEL 才把 Build.* 也换掉；最后还是按 key 去重，
+    // 后写的那份生效（用户手写的 PROP_MANUFACTURER 优先于身份推导）。
+    for pair in crate::identity::build_props(paths) {
+        out.retain(|(k, _)| k != &pair.0);
+        out.push(pair);
+    }
     if let Some(m) = crate::identity::get(paths, "PROP_MANUFACTURER") {
         for key in [
             "ro.product.manufacturer",
@@ -142,8 +148,30 @@ pub fn apply(paths: &Paths) -> Result<J> {
     // 先读一次现状，只写「还不一样」的项：开机时全都要写，但从界面点「应用」
     // 大多已经一致，能省掉十几次 fork。每个 resetprop 进程 50ms 上下。
     let before = crate::sys::read_props().unwrap_or_default();
+
+    // 关掉 SPOOF_BUILD_MODEL 时要把上次改过的 Build.* 还原：真值在开启时
+    // 记进 .kl-build-props.bak，关掉时按表写回去再删掉这份备份。
+    let build_props = crate::identity::build_props(paths);
+    let spoof_on = !build_props.is_empty();
+    let backup = paths.home.join(".kl-build-props.bak");
+    if spoof_on && !backup.exists() {
+        let mut body = String::new();
+        for (k, _) in &build_props {
+            if let Some(v) = before.get(k) {
+                body.push_str(&format!("{k}={v}\n"));
+            }
+        }
+        let _ = state::write_atomic(&backup, body.as_bytes(), "root:root", 0o600, None);
+    }
+    let restore: Vec<(String, String)> = if !spoof_on && backup.exists() {
+        state::read_kv(&backup).into_iter().collect()
+    } else {
+        Vec::new()
+    };
+
     let pending: Vec<(String, String)> = expected(paths)
         .into_iter()
+        .chain(restore.iter().cloned())
         .filter(|(name, want)| before.get(name).map(|v| v == want).unwrap_or(false) == false)
         .collect();
     let skipped = expected(paths).len() - pending.len();
@@ -175,6 +203,9 @@ pub fn apply(paths: &Paths) -> Result<J> {
                 attempted += 1;
             }
         }
+    }
+    if !restore.is_empty() {
+        let _ = std::fs::remove_file(&backup);
     }
     let after = crate::sys::read_props().unwrap_or_default();
     let rows = rows_for(&after, paths);

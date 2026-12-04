@@ -98,7 +98,7 @@ export async function applyGlobal(p) {
     const r = await write('keybox-use', { name: p.keybox });
     if (!r.ok) return { ok: false, step: 'keybox', error: r.error };
   }
-  const lines = identityLines(p, false);
+  const lines = identityLines(p, true);
   if (lines.length) {
     const r = await write('identity-save', { data: b64(lines.join('\n')) });
     if (!r.ok) return { ok: false, step: 'identity', error: r.error };

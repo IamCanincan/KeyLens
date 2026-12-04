@@ -8,7 +8,7 @@
 import { load, write, identities, b64 } from '../api.js';
 import {
   el, card, chip, iconBtn, toast, row, section, pageHead, empty, icon, sheet, closeDialog,
-  menuRow, panelGroup,
+  menuRow, panelGroup, switchRow,
 } from '../ui.js';
 import { render as profilesPage } from './profiles.js';
 
@@ -23,8 +23,11 @@ function seedDraft(data) {
   draft.loaded = true;
 }
 
-function payload(fp, patch) {
-  return ['FINGERPRINT=' + fp, 'SECURITY_PATCH=' + patch].join('\n');
+function payload(fp, patch, model, manufacturer) {
+  const lines = ['FINGERPRINT=' + fp, 'SECURITY_PATCH=' + patch];
+  if (manufacturer) lines.push('MANUFACTURER=' + manufacturer);
+  if (model) lines.push('MODEL=' + model);
+  return lines.join('\n');
 }
 
 async function apply(pick, ctx) {
@@ -32,7 +35,9 @@ async function apply(pick, ctx) {
     toast('这份身份没有指纹，换一份', 'bad');
     return;
   }
-  const r = await write('identity-save', { data: b64(payload(pick.FINGERPRINT, pick.SECURITY_PATCH || '')) });
+  const r = await write('identity-save', {
+    data: b64(payload(pick.FINGERPRINT, pick.SECURITY_PATCH || '', pick.MODEL || '', pick.MANUFACTURER || '')),
+  });
   if (!r.ok) {
     toast('切换失败：' + r.error, 'bad');
     return;
@@ -120,6 +125,31 @@ export async function render(ctx) {
   swap.addEventListener('click', () => sheet({ title: '选择身份', content: picker(ctx) }));
   cur.appendChild(swap);
   page.appendChild(section('当前身份', cur));
+
+  /* 系统属性：默认不动。开了之后普通应用看到的机型/厂商与证词一致，
+     但 Play 会拿证词厂商和系统自报厂商对照，不一致就只剩 BASIC。 */
+  const spoofOn = (d.fields || []).some((f) => f.key === 'SPOOF_BUILD_MODEL' && f.value === '1');
+  const propsCard = card('kl-card-pad');
+  propsCard.appendChild(
+    switchRow(
+      '把 Build.* 也换成这套身份',
+      spoofOn,
+      async (on) => {
+        const body =
+          payload(d.fingerprint || '', d.security_patch || '', d.model || '', d.manufacturer || '') +
+          '\nSPOOF_BUILD_MODEL=' + (on ? '1' : '0');
+        const r = await write('identity-save', { data: b64(body) });
+        if (!r.ok) {
+          toast('改不动：' + r.error, 'bad');
+          return;
+        }
+        toast(on ? '已把系统属性换成这套身份' : '系统属性已恢复真机值', 'ok');
+        ctx.refresh();
+      },
+      '开了之后普通应用看不到真机型号与厂商；Play 可能从 3/3 掉到 BASIC。'
+    )
+  );
+  page.appendChild(section('系统属性', propsCard));
 
   /* 推导结果，让人看清这份预设会变成什么。 */
   const derived = card('kl-card-pad');
