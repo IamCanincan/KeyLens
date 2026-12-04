@@ -55,17 +55,24 @@
 
 ## 已知不一致（真机实测，2026-12-04）
 
-`keylens-core doctor` 在 Sony XQ-DQ72 / Android 17 上跑出 23 项、0 bad、2 warn：
+`keylens-core doctor` 在 Sony XQ-DQ72 / Android 17 上跑出 25 项、0 bad、2 warn：
 
 1. **属性**：1 项与期望不符。真机 dump 的 18 项里，除 `ro.boot.vbmeta.digest` 外全部匹配；这一项是 bootloader 写入的真值，与 seed 派生的期望值不同。
    - 处置：不追。把它强行改成 seed 派生值只会让「getprop 与 bootloader 记录」不一致，反而多一个把柄；现在的状态是「属性页说 1 项不符」这种可解释的差异。
 2. **身份一致性**：身份是 Pixel 9 Pro / Google，真机是 Sony。
    - 处置：有意为之。全局身份换机型是这类模块的常规用法，Play 的 STRONG 只校验证词自洽，不做真机型号对照；真正做对照的是某些风控 SDK，那属于用户自己要权衡的取舍。
 
+3. **证词标识 vs 身份**（本次修掉的一类）：`.kl-attest-ids` 是身份指纹的派生物，TA 直接读它。
+   旧版本只在文件缺失时补写，历史身份留下的旧值会一直挂着 —— 实测出现过「证词说 caiman（Pixel 9 Pro）、
+   身份文件说 frankel（Pixel 10）、属性说 XQ-DQ72 / Sony」三份互不相同的情况。
+   - 处置：doctor 增「证词标识」一行比对 brand/device/product/manufacturer/model 与当前身份，不一致就 warn 并提示重存身份或重启；
+     `identity-save` 每次都会重推派生物；随包的默认身份 `module/identity.prop` 也改成与构建日期自洽
+     （补丁 2026-10-05 ≤ 构建 2026-10-16），并有单测盯着，避免开箱一条 warn。
+
 ## 如何复核
 
 ```
-keylens-core doctor     # 23 项体检，看 bad/warn
+keylens-core doctor     # 25 项体检，看 bad/warn
 keylens-core status     # 守护进程、注入、keystore2
 keylens-core auth-token # 出证链路探针
 ```

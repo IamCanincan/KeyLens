@@ -354,6 +354,15 @@ fn doctor(paths: &Paths) -> Result<J> {
     } else {
         rows.push(Row::warn("设备标识", "未写入", "运行 service 或重启手机"));
     }
+    // 6b 证词标识与身份：派生文件必须跟着当前身份重推
+    match crate::identity::attest_ids_drift(paths) {
+        None => rows.push(Row::ok("证词标识", "与当前身份一致")),
+        Some((want, got)) => rows.push(Row::warn(
+            "证词标识",
+            format!("身份 {want} · 文件 {got}"),
+            "再保存一次身份或重启模块，让 .kl-attest-ids 跟着重写",
+        )),
+    }
     // 7 keystore2
     match keystore2_probe() {
         Some((p, true)) => rows.push(Row::ok("keystore2", format!("pid={p} · 已注入"))),

@@ -423,6 +423,43 @@ fn write_attest_ids(paths: &Paths) -> Result<()> {
     .map_err(|e| Error::io("写 .kl-attest-ids", e))
 }
 
+/// 证词标识（.kl-attest-ids）应当由身份指纹现推：brand/device/product/
+/// manufacturer/model 五项里凡与当前身份不一致的，返回 (期望, 实际)。
+/// 旧版本只在这两处产物缺失时补写，历史身份留下的旧值会一直挂着，
+/// 而 TA 又直接读它，于是「证词说一台机、属性说另一台」。
+pub fn attest_ids_drift(paths: &Paths) -> Option<(String, String)> {
+    let id = state::read_kv(&paths.file("identity"));
+    let fp = id.get("FINGERPRINT").cloned().unwrap_or_default();
+    let (brand, product, device) = fingerprint_parts(&fp);
+    if brand.is_empty() && product.is_empty() {
+        return None;
+    }
+    let have = state::read_kv(&paths.file("attest_ids"));
+    let mut want = Vec::new();
+    let mut got = Vec::new();
+    for (k, v) in [
+        ("brand", brand.clone()),
+        ("device", device.clone()),
+        ("product", product.clone()),
+        ("manufacturer", manufacturer_of(&brand)),
+        ("model", model_of(&product)),
+    ] {
+        if v.is_empty() {
+            continue;
+        }
+        let h = have.get(k).cloned().unwrap_or_default();
+        if h != v {
+            want.push(format!("{k}={v}"));
+            got.push(format!("{k}={}", if h.is_empty() { "缺".to_string() } else { h }));
+        }
+    }
+    if want.is_empty() {
+        None
+    } else {
+        Some((want.join(" "), got.join(" ")))
+    }
+}
+
 fn read_bootconfig() -> std::collections::BTreeMap<String, String> {
     let mut map = std::collections::BTreeMap::new();
     let Ok(text) = fs::read_to_string("/proc/bootconfig") else {
@@ -702,6 +739,30 @@ mod tests {
         assert!(checked >= 20, "只检查了 {checked} 项，identities.json 格式可能变了");
     }
 
+    /// 随包种的默认身份（module/identity.prop）也得自洽：
+    /// 补丁不能晚于构建，否则开箱 doctor 就直接一条 warn。
+    #[test]
+    fn shipped_default_identity_is_self_consistent() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../module/identity.prop");
+        let text = std::fs::read_to_string(path).unwrap_or_default();
+        assert!(!text.is_empty(), "读不到 module/identity.prop");
+        let kv: std::collections::BTreeMap<String, String> = text
+            .lines()
+            .filter_map(|l| l.split_once('='))
+            .map(|(k, v)| (k.trim().to_string(), v.trim().to_string()))
+            .collect();
+        let fp = kv.get("FINGERPRINT").cloned().unwrap_or_default();
+        let parts = split_fingerprint(&fp).unwrap_or_else(|| panic!("默认身份指纹解析不了：{fp}"));
+        assert_eq!((parts.kind.as_str(), parts.tags.as_str()), ("user", "release-keys"));
+        let patch = kv.get("SECURITY_PATCH").cloned().unwrap_or_default();
+        assert_eq!(
+            patch_after_build(&patch, &parts.build_id),
+            Some(false),
+            "默认身份补丁 {patch} 比构建 {} 新",
+            parts.build_id
+        );
+    }
+
     #[test]
     fn fingerprint_splits() {
         let (b, p, d) = fingerprint_parts("google/frankel_beta/frankel:17/BP1A/1:user/release-keys");
@@ -723,6 +784,27 @@ mod tests {
         for k in SHOWN {
             assert!(ALLOWED.contains(&k), "SHOWN 里的 {k} 不可写");
         }
+    }
+
+    /// 派生文件里的证词标识必须跟着身份指纹走，否则 TA 会报一台机器、属性报另一台。
+    #[test]
+    fn attest_ids_drift_tracks_identity() {
+        let p = temp_paths("drift");
+        std::fs::create_dir_all(&p.home).unwrap();
+        std::fs::create_dir_all(&p.ks).unwrap();
+        let fp = "google/frankel_beta/frankel:CANARY/ZP11.261016.008/16754936:user/release-keys";
+        let body = format!("FINGERPRINT={fp}\nSECURITY_PATCH=2026-10-05\n");
+        save(&p, &crate::b64::encode(body.as_bytes())).unwrap();
+        assert_eq!(attest_ids_drift(&p), None, "刚保存完应当自洽");
+        std::fs::write(
+            p.file("attest_ids"),
+            "brand=google\ndevice=caiman\nproduct=caiman_beta\nmanufacturer=Google\nmodel=caiman\n",
+        )
+        .unwrap();
+        let (want, got) = attest_ids_drift(&p).expect("旧标识应被识别为不一致");
+        assert!(want.contains("device=frankel"), "{want}");
+        assert!(got.contains("device=caiman"), "{got}");
+        let _ = std::fs::remove_dir_all(p.home.parent().unwrap_or(std::path::Path::new("/tmp")));
     }
 
     fn kv(pairs: &[(&str, &str)]) -> std::collections::BTreeMap<String, String> {
