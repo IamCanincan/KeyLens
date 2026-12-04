@@ -104,7 +104,10 @@ export async function render(ctx) {
   who.appendChild(maker);
   top.appendChild(who);
   cur.appendChild(top);
-  cur.appendChild(el('p', 'kl-fingerprint mono', d.fingerprint || '—'));
+  const fpBox = el('div', 'kl-fp-box');
+  fpBox.appendChild(el('span', 'kl-fp-label', '指纹'));
+  fpBox.appendChild(el('p', 'kl-fingerprint mono', d.fingerprint || '—'));
+  cur.appendChild(fpBox);
   const meta = el('div', 'kl-inline');
   meta.appendChild(chip('补丁 ' + (d.security_patch || '—')));
   meta.appendChild(chip('Android ' + (d.os_version || '—')));

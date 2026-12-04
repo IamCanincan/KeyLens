@@ -911,12 +911,26 @@ a {
   opacity: 0.9;
 }
 
-.kl-fingerprint {
-  margin: 0;
-  font-size: 11.5px;
-  line-height: 1.6;
-  word-break: break-all;
+.kl-fp-box {
+  background: var(--md-sys-color-surface-container-low);
+  border-radius: 12px;
+  padding: 8px 10px 9px;
+}
+
+.kl-fp-label {
+  display: block;
+  font-size: 11px;
+  letter-spacing: 0.08em;
   color: var(--md-sys-color-on-surface-variant);
+  opacity: 0.8;
+}
+
+.kl-fingerprint {
+  margin: 2px 0 0;
+  font-size: 11.5px;
+  line-height: 1.55;
+  word-break: break-all;
+  color: var(--md-sys-color-on-surface);
 }
 
 /* 卡内紧贴控件的说明文字：和输入框对齐，上下各留一点。 */
