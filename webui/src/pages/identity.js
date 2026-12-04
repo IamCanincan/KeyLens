@@ -63,7 +63,9 @@ function picker(ctx) {
       item.type = 'button';
       const l = el('div', 'kl-pick-text');
       l.appendChild(el('span', 'kl-pick-name', e.label || e.id || '未命名'));
-      const sub = [e.MODEL, e.SECURITY_PATCH ? '补丁 ' + e.SECURITY_PATCH : ''].filter(Boolean).join(' · ');
+      /* 副行先报发售年月（RELEASE 是 YYYY-MM），一眼能看出是按机龄排的 */
+      const age = e.RELEASE ? String(e.RELEASE).replace('-', '.') + ' 发售' : '';
+      const sub = [age, e.MODEL, e.SECURITY_PATCH ? '补丁 ' + e.SECURITY_PATCH : ''].filter(Boolean).join(' · ');
       l.appendChild(el('span', 'kl-pick-sub', sub || e.FINGERPRINT || ''));
       item.appendChild(l);
       const on = e.FINGERPRINT && e.FINGERPRINT === draft.fingerprint;

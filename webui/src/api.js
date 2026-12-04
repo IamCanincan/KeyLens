@@ -325,10 +325,19 @@ export function commandNames() {
 
 let identitiesPromise = null;
 
+/* 目录按发售时间排：identities.json 每条带 RELEASE（YYYY-MM）。缺这个字段的排最后，
+   同一时期再按标签排，避免不同机器上顺序飘。 */
+function byRelease(a, b) {
+  const ka = String((a && a.RELEASE) || '9999');
+  const kb = String((b && b.RELEASE) || '9999');
+  if (ka !== kb) return ka.localeCompare(kb);
+  return String((a && (a.label || a.id)) || '').localeCompare(String((b && (b.label || b.id)) || ''));
+}
+
 export function identities() {
   if (identitiesPromise) return identitiesPromise;
   /* 演示模式没有 webroot 目录可 fetch，直接用内置的三份。 */
-  if (demoMode()) return Promise.resolve(DEMO_IDENTITIES);
+  if (demoMode()) return Promise.resolve(DEMO_IDENTITIES.slice().sort(byRelease));
   identitiesPromise = (async () => {
     /* 随包目录在 webroot/identities.json；不同管理器给的页面 URL 不一样，
      * 相对路径可能是 /、/webroot/ 或本地文件目录，所以按顺序都试一遍。 */
@@ -338,8 +347,8 @@ export function identities() {
         const res = await fetch(url, { cache: 'no-store' });
         if (!res || !res.ok) continue;
         const doc = await res.json();
-        if (Array.isArray(doc)) return doc;
-        if (doc && Array.isArray(doc.entries)) return doc.entries;
+        if (Array.isArray(doc)) return doc.slice().sort(byRelease);
+        if (doc && Array.isArray(doc.entries)) return doc.entries.slice().sort(byRelease);
       } catch (e) { /* 换下一个路径 */ }
     }
     return [];

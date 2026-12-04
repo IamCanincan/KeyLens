@@ -177,17 +177,17 @@ const CONTRACT = {
 
 export const DEMO_IDENTITIES = [
   {
-    id: 'frankel', label: 'Pixel 10 · CANARY',
+    id: 'frankel', RELEASE: '2025-08', label: 'Pixel 10 · CANARY',
     FINGERPRINT: 'google/frankel_beta/frankel:CANARY/ZP11.261016.008/16754936:user/release-keys',
     MODEL: 'Pixel 10', MANUFACTURER: 'Google', SECURITY_PATCH: '2026-11-05', OS_VERSION: '170000',
   },
   {
-    id: 'rango', label: 'Pixel 10 Pro Fold · CANARY',
+    id: 'rango', RELEASE: '2025-10', label: 'Pixel 10 Pro Fold · CANARY',
     FINGERPRINT: 'google/rango_beta/rango:CANARY/ZP11.261016.008/16754936:user/release-keys',
     MODEL: 'Pixel 10 Pro Fold', MANUFACTURER: 'Google', SECURITY_PATCH: '2026-11-05', OS_VERSION: '170000',
   },
   {
-    id: 'grizzly', label: 'Pixel 11 Pro · CANARY',
+    id: 'grizzly', RELEASE: '2026-08', label: 'Pixel 11 Pro · CANARY',
     FINGERPRINT: 'google/grizzly_beta/grizzly:CANARY/ZP11.261016.008/16754936:user/release-keys',
     MODEL: 'Pixel 11 Pro', MANUFACTURER: 'Google', SECURITY_PATCH: '2026-11-05', OS_VERSION: '170000',
   },
