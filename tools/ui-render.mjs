@@ -708,6 +708,11 @@ await tick(20);
         ? [...scrim.querySelectorAll('button')].find((b) => (b.textContent || '').trim() === '保存覆盖')
         : null;
       check('profiles · 编辑器有保存按钮', !!save);
+      const sheetText = scrim ? (scrim.textContent || '') : '';
+      check('profiles · 编辑器有补丁四档与 SDK',
+        ['系统版本号', '系统补丁级别', '厂商补丁级别', '启动补丁级别', '初始 SDK'].every((k) => sheetText.includes(k)),
+        sheetText.slice(0, 60));
+      check('profiles · 标出立即生效', sheetText.includes('立即生效'), sheetText.slice(0, 40));
       if (save) {
         const before = EXEC_LOG.length;
         save.click();

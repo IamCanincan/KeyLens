@@ -51,6 +51,11 @@ function editor(ctx, pkg, fields, meta) {
     patch: m.SECURITY_PATCH || '',
     manufacturer: m.MANUFACTURER || '',
     model: m.MODEL || '',
+    osVersion: m.OS_VERSION || '',
+    osPatch: m.OS_PATCH || '',
+    vendorPatch: m.VENDOR_PATCH || '',
+    bootPatch: m.BOOT_PATCH || '',
+    sdkInt: m.DEVICE_INITIAL_SDK_INT || '',
   };
   const info = meta.get(pkg) || {};
 
@@ -104,6 +109,51 @@ function editor(ctx, pkg, fields, meta) {
     onInput: (e) => { draft.model = e.target.value.trim(); },
   }));
 
+  /* 补丁四档 + SDK：和 OMK 那些「证词字段」对应，每次出证都会重新读配置，
+     所以保存后对下一次出证立即生效；已经在跑的进程要重启才会重新问 KeyMint。 */
+  body.appendChild(el('p', 'kl-hint',
+    '下面五项是证词里的补丁级别与系统版本号，留空即沿用全局身份推导出的值。保存后对下一次出证立即生效，正在运行的进程需要重启。'));
+  body.appendChild(field({
+    label: '系统版本号（可选）',
+    value: draft.osVersion,
+    mono: true,
+    placeholder: '170000',
+    hint: 'Android 17 = 170000，15 = 150000；一般不用改',
+    onInput: (e) => { draft.osVersion = e.target.value.trim(); },
+  }));
+  body.appendChild(field({
+    label: '系统补丁级别（可选）',
+    value: draft.osPatch,
+    mono: true,
+    placeholder: '202610',
+    hint: 'YYYYMM 六位；留空跟随安全补丁',
+    onInput: (e) => { draft.osPatch = e.target.value.trim(); },
+  }));
+  body.appendChild(field({
+    label: '厂商补丁级别（可选）',
+    value: draft.vendorPatch,
+    mono: true,
+    placeholder: '202610',
+    hint: 'YYYYMM 六位；留空跟随系统补丁',
+    onInput: (e) => { draft.vendorPatch = e.target.value.trim(); },
+  }));
+  body.appendChild(field({
+    label: '启动补丁级别（可选）',
+    value: draft.bootPatch,
+    mono: true,
+    placeholder: '202610',
+    hint: 'YYYYMM 六位；留空跟随系统补丁',
+    onInput: (e) => { draft.bootPatch = e.target.value.trim(); },
+  }));
+  body.appendChild(field({
+    label: '初始 SDK（可选）',
+    value: draft.sdkInt,
+    mono: true,
+    placeholder: '37',
+    hint: 'DEVICE_INITIAL_SDK_INT，设备首次发布的 API 级别',
+    onInput: (e) => { draft.sdkInt = e.target.value.trim(); },
+  }));
+
   const acts = el('div', 'kl-actions');
   if (fields && fields.length) {
     acts.appendChild(btn('删除覆盖', {
@@ -128,6 +178,11 @@ function editor(ctx, pkg, fields, meta) {
       if (draft.patch) lines.push('SECURITY_PATCH=' + draft.patch);
       if (draft.manufacturer) lines.push('MANUFACTURER=' + draft.manufacturer);
       if (draft.model) lines.push('MODEL=' + draft.model);
+      if (draft.osVersion) lines.push('OS_VERSION=' + draft.osVersion);
+      if (draft.osPatch) lines.push('OS_PATCH=' + draft.osPatch);
+      if (draft.vendorPatch) lines.push('VENDOR_PATCH=' + draft.vendorPatch);
+      if (draft.bootPatch) lines.push('BOOT_PATCH=' + draft.bootPatch);
+      if (draft.sdkInt) lines.push('DEVICE_INITIAL_SDK_INT=' + draft.sdkInt);
       if (!lines.length) {
         toast('至少填一项，或者删掉这个覆盖', 'bad');
         return;
