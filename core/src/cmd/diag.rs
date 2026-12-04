@@ -275,7 +275,7 @@ fn doctor(paths: &Paths) -> Result<J> {
     let modlib = paths.moddir.join("lib/libkeylens.so");
     let live = paths.file("keylens_so");
     let mapped = crate::sys::find_process("keystore2")
-        .map(|p| crate::sys::process_mapped(p, ".kl-keylens.so"))
+        .map(|p| crate::boot::injected_into(&paths, p))
         .unwrap_or(false);
     if !modlib.exists() {
         rows.push(Row::bad("软件库", "模块库缺失", "重装模块"));
@@ -364,7 +364,7 @@ fn doctor(paths: &Paths) -> Result<J> {
         )),
     }
     // 7 keystore2
-    match keystore2_probe() {
+    match keystore2_probe(paths) {
         Some((p, true)) => rows.push(Row::ok("keystore2", format!("pid={p} · 已注入"))),
         Some((p, false)) => rows.push(Row::bad(
             "keystore2",
@@ -381,7 +381,7 @@ fn doctor(paths: &Paths) -> Result<J> {
     if paths.ks.join(".kl-keymint.so").exists() {
         old.push_str(" 旧库文件");
     }
-    if let Some((pid, _)) = keystore2_probe() {
+    if let Some((pid, _)) = keystore2_probe(paths) {
         let maps = fs::read_to_string(format!("/proc/{pid}/maps")).unwrap_or_default();
         if maps.contains("kl-keymint") {
             old.push_str(" 旧注入");
@@ -651,9 +651,11 @@ fn doctor(paths: &Paths) -> Result<J> {
 
 /// keystore2 的 pid 与「注入库是否已映射进来」。
 /// 以前各写一遍（一个读 /proc/maps，一个走 sys::process_mapped），现在只留一份。
-fn keystore2_probe() -> Option<(i32, bool)> {
+fn keystore2_probe(paths: &Paths) -> Option<(i32, bool)> {
     let pid = crate::sys::find_process("keystore2")?;
-    Some((pid, crate::sys::process_mapped(pid, ".kl-keylens.so")))
+    // 库是 memfd 注入的：maps 里只有 "jit-cache"，也可能刚注入还没映射完，
+    // 所以交给 boot 那边统一判断（名字 + 注入时记下的 pid）。
+    Some((pid, crate::boot::injected_into(paths, pid)))
 }
 
 /// 真机厂商名：先在各个分区的 build.prop 里找，找不到才 fork getprop

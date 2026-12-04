@@ -118,7 +118,7 @@ fn late(paths: &Paths) -> Result<()> {
     // 已经在跑且就是当前这份库：别再多写一次 keystore 目录下的副本（写完 inject 又立刻删，
     // 白白两次 chown/chcon + 一次写盘）。只有库变了才需要重新投放。
     let mapped_fresh = match sys::find_process("keystore2") {
-        Some(pid) => sys::process_mapped(pid, ".kl-keylens.so") && !lib_mapped_stale(paths),
+        Some(pid) => injected_into(paths, pid) && !lib_mapped_stale(paths),
         None => false,
     };
     if !mapped_fresh {
@@ -204,12 +204,27 @@ fn lib_recorded_sha(paths: &Paths) -> Option<String> {
         .filter(|s| !s.is_empty())
 }
 
-fn record_loaded(paths: &Paths) {
+/// 注入时记下的 keystore2 pid。库是 memfd 注入的，进程重启后 pid 会变，
+/// 靠它判断「现在这具进程里到底有没有我们的镜像」。
+fn lib_recorded_pid(paths: &Paths) -> Option<i32> {
+    let record = state::read_text(&paths.file("lib_loaded"))?;
+    record.lines().nth(4).and_then(|l| l.trim().parse().ok())
+}
+
+/// 这具 keystore2 里有没有加载过模块库。memfd 注入在 maps 里只留 "jit-cache"，
+/// 所以除了看名字，还要认注入时记下的 pid（以及老版本留下的落盘名）。
+pub(crate) fn injected_into(paths: &Paths, pid: i32) -> bool {
+    sys::process_mapped(pid, ".kl-keylens.so")
+        || sys::process_mapped(pid, "jit-cache")
+        || lib_recorded_pid(paths) == Some(pid)
+}
+
+fn record_loaded(paths: &Paths, pid: i32) {
     if let Some(h) = lib_hash(paths) {
         let (len, mtime, ino) = lib_stat(paths).unwrap_or((0, 0, 0));
         let _ = state::write_atomic(
             &paths.file("lib_loaded"),
-            format!("{h}\n{len}\n{mtime}\n{ino}\n").as_bytes(),
+            format!("{h}\n{len}\n{mtime}\n{ino}\n{pid}\n").as_bytes(),
             "root:root",
             0o600,
             None,
@@ -246,7 +261,7 @@ pub fn lib_mapped_stale(paths: &Paths) -> bool {
 fn inject(paths: &Paths) -> Result<String> {
     let pid = sys::find_process("keystore2").ok_or_else(|| Error::BadState("keystore2 未运行".into()))?;
     let lib = paths.file("keylens_so");
-    if sys::process_mapped(pid, ".kl-keylens.so") {
+    if injected_into(paths, pid) {
         // 已经映射过：把磁盘上那份删掉（内核仍持有 inode，maps 显示 "(deleted)"）。
         let _ = fs::remove_file(&lib);
         // 运行中的镜像是不是当前这份模块库？注入后 unlink 掉磁盘副本，光看文件比不出来，
@@ -309,7 +324,7 @@ fn inject_fresh(paths: &Paths, pid: i32) -> Result<String> {
             .output()
             .map_err(|e| Error::Io(format!("执行注入器: {e}")))?;
         if out.status.success() {
-            record_loaded(paths);
+            record_loaded(paths, pid);
             // 加载成功即删掉落盘副本：keystore2 已按 fd 映射完，目录里不再留可读的 SO。
             // 代价是 keystore2 每次重启都要重新写一次（boot late 会做），换来「磁盘上没有常驻库文件」。
             match fs::remove_file(&lib) {
@@ -366,8 +381,11 @@ mod tests {
         let (root, paths) = dirs("lib");
         fs::write(paths.file("lib_keylens"), b"one").unwrap();
         assert!(!lib_mapped_stale(&paths), "没有注入记录时不该报旧");
-        record_loaded(&paths);
+        record_loaded(&paths, 1234);
         assert!(!lib_mapped_stale(&paths), "刚记过该等于当前库");
+        assert_eq!(lib_recorded_pid(&paths), Some(1234), "pid 要写进记录");
+        assert!(injected_into(&paths, 1234), "记过 pid 就算已注入");
+        assert!(!injected_into(&paths, 9999), "换了进程就不算");
         fs::write(paths.file("lib_keylens"), b"two").unwrap();
         assert!(lib_mapped_stale(&paths), "模块库换了就该报旧");
         let _ = fs::remove_dir_all(root);

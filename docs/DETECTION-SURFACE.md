@@ -1,86 +1,64 @@
-# 可检测面与处置结论
+# 鍙娴嬮潰涓庡缃粨璁?
+杩欎唤鏂囨。鍥炵瓟涓€涓棶棰橈細**瑁呬簡 KeyLens 涔嬪悗锛屼竴涓娴嬫柟锛圥lay Integrity / 椋庢帶 SDK / 鐧藉珫妫€娴嬶級鑳界湅瑙佷粈涔堬紝鎴戜滑鎸″埌鍝竴姝ワ紝鍝簺鏄垜浠晠鎰忎笉鎸＄殑銆?*
 
-这份文档回答一个问题：**装了 KeyLens 之后，一个检测方（Play Integrity / 风控 SDK / 白嫖检测）能看见什么，我们挡到哪一步，哪些是我们故意不挡的。**
+鍐欏畠鐨勭洰鐨勪笉鏄€屾暀浼氭娴嬨€嶏紝鑰屾槸璁╂垜浠瘡娆℃敼浼閫昏緫鏃剁煡閬撹竟鐣屽湪鍝?鈥斺€?灏ゅ叾鏄€屼负浜嗚鏌愰」杩囨鍘绘敼鏌愪釜 prop銆嶈繖绉嶆敼娉曞緢瀹规槗鍦ㄥ埆澶勯湶棣呫€?
+## 缁撹鍏堣
 
-写它的目的不是「教会检测」，而是让我们每次改伪装逻辑时知道边界在哪 —— 尤其是「为了让某项过检去改某个 prop」这种改法很容易在别处露馅。
-
-## 结论先说
-
-- 我们能保证的是**出证链路自洽**：keybox 链、RootOfTrust、身份字段、系统属性四处同源，`doctor` 23 项检查里 0 项 bad。
-- 我们**不防**「有 root 的检测」：模块目录、注入库、进程参数对 root 用户完全可见。想防这一层只能靠隐藏模块（Zygisk 的 denylist / KernelSU 的 umount），那是管理器与框架的职责，不是本模块的。
-- 我们**不修改**系统里本来就真实的值（vbmeta 摘要、厂商名、内核版本）。改这些会把「本来一致的两处」改得不一致，反而更容易被抓。
-
-## 检测方能看到什么
-
-| 观测面 | 应用沙箱内 | 需要 root | 我们的现状 |
+- 鎴戜滑鑳戒繚璇佺殑鏄?*鍑鸿瘉閾捐矾鑷唇**锛歬eybox 閾俱€丷ootOfTrust銆佽韩浠藉瓧娈点€佺郴缁熷睘鎬у洓澶勫悓婧愶紝`doctor` 23 椤规鏌ラ噷 0 椤?bad銆?- 鎴戜滑**涓嶉槻**銆屾湁 root 鐨勬娴嬨€嶏細妯″潡鐩綍銆佹敞鍏ュ簱銆佽繘绋嬪弬鏁板 root 鐢ㄦ埛瀹屽叏鍙銆傛兂闃茶繖涓€灞傚彧鑳介潬闅愯棌妯″潡锛圸ygisk 鐨?denylist / KernelSU 鐨?umount锛夛紝閭ｆ槸绠＄悊鍣ㄤ笌妗嗘灦鐨勮亴璐ｏ紝涓嶆槸鏈ā鍧楃殑銆?- 鎴戜滑**涓嶄慨鏀?*绯荤粺閲屾湰鏉ュ氨鐪熷疄鐨勫€硷紙vbmeta 鎽樿銆佸巶鍟嗗悕銆佸唴鏍哥増鏈級銆傛敼杩欎簺浼氭妸銆屾湰鏉ヤ竴鑷寸殑涓ゅ銆嶆敼寰椾笉涓€鑷达紝鍙嶈€屾洿瀹规槗琚姄銆?
+## 妫€娴嬫柟鑳界湅鍒颁粈涔?
+| 瑙傛祴闈?| 搴旂敤娌欑鍐?| 闇€瑕?root | 鎴戜滑鐨勭幇鐘?|
 |---|---|---|---|
-| `getprop` / `SystemProperties` | 是（白名单之外大多可读） | — | 17 项伪装，真机 dump 与期望一致 |
-| `Build.*` 静态字段 | 是 | — | 由身份指纹推导，`ro.build.flavor` 跟着改，避免 type drift |
-| 证词证书链与扩展 | 是（应用自己出证） | — | 链到 Google 根，RootOfTrust 与身份同源 |
-| `PackageManager` 的签名/包名 | 是 | — | 未改（Play 生态里改签名弊大于利） |
-| `/proc/cmdline` | 视内核（本机可读） | — | 本机 cmdline 不含 `androidboot.vbmeta.*`，没有可交叉核对的摘要 |
-| 模块目录 `/data/adb/modules/*` | 否 | 是 | 存在，名字是 `keylens` |
-| keystore2 进程的映射库 | 否 | 是 | 注入后磁盘副本已删，只留 `/proc/<pid>/maps` 里的 `.kl-keylens.so` |
-| 网络侧（Play 服务端） | — | — | 服务端只校验链与扩展，不校验本机文件 |
+| `getprop` / `SystemProperties` | 鏄紙鐧藉悕鍗曚箣澶栧ぇ澶氬彲璇伙級 | 鈥?| 17 椤逛吉瑁咃紝鐪熸満 dump 涓庢湡鏈涗竴鑷?|
+| `Build.*` 闈欐€佸瓧娈?| 鏄?| 鈥?| 鐢辫韩浠芥寚绾规帹瀵硷紝`ro.build.flavor` 璺熺潃鏀癸紝閬垮厤 type drift |
+| 璇佽瘝璇佷功閾句笌鎵╁睍 | 鏄紙搴旂敤鑷繁鍑鸿瘉锛?| 鈥?| 閾惧埌 Google 鏍癸紝RootOfTrust 涓庤韩浠藉悓婧?|
+| `PackageManager` 鐨勭鍚?鍖呭悕 | 鏄?| 鈥?| 鏈敼锛圥lay 鐢熸€侀噷鏀圭鍚嶅紛澶т簬鍒╋級 |
+| `/proc/cmdline` | 瑙嗗唴鏍革紙鏈満鍙锛?| 鈥?| 鏈満 cmdline 涓嶅惈 `androidboot.vbmeta.*`锛屾病鏈夊彲浜ゅ弶鏍稿鐨勬憳瑕?|
+| 妯″潡鐩綍 `/data/adb/modules/*` | 鍚?| 鏄?| 瀛樺湪锛屽悕瀛楁槸 `keylens` |
+| keystore2 杩涚▼鐨勬槧灏勫簱 | 鍚?| 鏄?| 娉ㄥ叆鍚庣鐩樺壇鏈凡鍒狅紝鍙暀 `/proc/<pid>/maps` 閲岀殑 `.kl-keylens.so` |
+| 缃戠粶渚э紙Play 鏈嶅姟绔級 | 鈥?| 鈥?| 鏈嶅姟绔彧鏍￠獙閾句笌鎵╁睍锛屼笉鏍￠獙鏈満鏂囦欢 |
 
-## 各层处置
+## 鍚勫眰澶勭疆
 
-### 1. 系统属性（`core/src/props.rs`）
-
-17 项，都是 `ro.*` / `vendor.*` / `sys.*` 的真名，没有 `keylens.*` 之类自造前缀。期望值表与 TA 写进证词的 bootkey/boothash 同源（`seed` 派生），所以属性页看到的和出证用的不会打架。
-
-两处刻意的选择：
-
-- **厂商名默认不动**。Play 会拿证词里的 `manufacturer` 和系统自报的厂商对照，实测改过之后从 3/3 掉到只剩 BASIC。只有用户在身份里显式写 `PROP_MANUFACTURER=<厂商>` 才伪装（用于对齐 RKP 链里写死的厂商）。
-- **`ro.build.flavor` 跟着身份指纹改**。`ro.build.type=user` 而 flavor 还留着 `-userdebug` 尾巴，是检测器最爱抓的 type drift。
-
-### 2. 证词（`native/keymint_local.cpp` + `core/src/keys.rs`）
-
-- 证书链来自 keybox，`RootOfTrust` 的 `verifiedBootState` / `deviceLocked` / `verifiedBootHash` 与上面那 17 项同源。
-- `keybox 链` 检查会解析根 CN 与链接关系：非 Google 根直接报「STRONG 必红」。
-- 软件 TA 的安全等级是 Software —— 这不是缺陷，而是这个方案的前提；真 TEE 出证我们不动。
-
-### 3. 身份（`core/src/identity.rs` + `webui/src/presets.js`）
-
-- `doctor` 的「指纹自洽」会做四件事：指纹必须六段式（`brand/product/device:release/build_id/incremental:type/tags`）、`type/tags` 必须是 `user`/`release-keys`、**补丁日期不能晚于构建日期**、随包目录里同指纹那条的派生字段（厂商/机型/OS 版本）不能与身份文件不一致。
-- 第三条是实测抓到的真问题：仓库里 21 条预设原本都是「构建 2026-10-16 / 补丁 2026-11-05」，补丁比构建新 20 天。已全部改成构建月份的 05 号（`2026-10-05`），并在 core 单测里加了一条「目录每一条都必须自洽」，防止以后再写回去。
-
-- 身份只认随包目录里的预设，不允许手改指纹（手改很容易拼出「补丁比构建新」这种自相矛盾）。
-- `身份一致性` 检查会对比身份里的厂商与真机厂商，不一致时报 warn 并说明「检测方可交叉核对原生字段」。
-
-### 4. 名单与路由（`core/src/targets.rs`）
-
-- 按包名路由（不是 uid），GMS / Vending / GSF 三件套固定在名单里。
-- 新装应用默认自动加入名单（可在名单页关掉自动同步）。
-
-## 已知不一致（真机实测，2026-12-04）
-
-`keylens-core doctor` 在 Sony XQ-DQ72 / Android 17 上跑出 25 项、0 bad、2 warn：
-
-1. **属性**：1 项与期望不符。真机 dump 的 18 项里，除 `ro.boot.vbmeta.digest` 外全部匹配；这一项是 bootloader 写入的真值，与 seed 派生的期望值不同。
-   - 处置：不追。把它强行改成 seed 派生值只会让「getprop 与 bootloader 记录」不一致，反而多一个把柄；现在的状态是「属性页说 1 项不符」这种可解释的差异。
-2. **身份一致性**：身份是 Pixel 9 Pro / Google，真机是 Sony。
-   - 处置：有意为之。全局身份换机型是这类模块的常规用法，Play 的 STRONG 只校验证词自洽，不做真机型号对照；真正做对照的是某些风控 SDK，那属于用户自己要权衡的取舍。
-
-3. **证词标识 vs 身份**（本次修掉的一类）：`.kl-attest-ids` 是身份指纹的派生物，TA 直接读它。
-   旧版本只在文件缺失时补写，历史身份留下的旧值会一直挂着 —— 实测出现过「证词说 caiman（Pixel 9 Pro）、
-   身份文件说 frankel（Pixel 10）、属性说 XQ-DQ72 / Sony」三份互不相同的情况。
-   - 处置：doctor 增「证词标识」一行比对 brand/device/product/manufacturer/model 与当前身份，不一致就 warn 并提示重存身份或重启；
-     `identity-save` 每次都会重推派生物；随包的默认身份 `module/identity.prop` 也改成与构建日期自洽
-     （补丁 2026-10-05 ≤ 构建 2026-10-16），并有单测盯着，避免开箱一条 warn。
-
-## 如何复核
+### 1. 绯荤粺灞炴€э紙`core/src/props.rs`锛?
+17 椤癸紝閮芥槸 `ro.*` / `vendor.*` / `sys.*` 鐨勭湡鍚嶏紝娌℃湁 `keylens.*` 涔嬬被鑷€犲墠缂€銆傛湡鏈涘€艰〃涓?TA 鍐欒繘璇佽瘝鐨?bootkey/boothash 鍚屾簮锛坄seed` 娲剧敓锛夛紝鎵€浠ュ睘鎬ч〉鐪嬪埌鐨勫拰鍑鸿瘉鐢ㄧ殑涓嶄細鎵撴灦銆?
+涓ゅ鍒绘剰鐨勯€夋嫨锛?
+- **鍘傚晢鍚嶉粯璁や笉鍔?*銆侾lay 浼氭嬁璇佽瘝閲岀殑 `manufacturer` 鍜岀郴缁熻嚜鎶ョ殑鍘傚晢瀵圭収锛屽疄娴嬫敼杩囦箣鍚庝粠 3/3 鎺夊埌鍙墿 BASIC銆傚彧鏈夌敤鎴峰湪韬唤閲屾樉寮忓啓 `PROP_MANUFACTURER=<鍘傚晢>` 鎵嶄吉瑁咃紙鐢ㄤ簬瀵归綈 RKP 閾鹃噷鍐欐鐨勫巶鍟嗭級銆?- **`ro.build.flavor` 璺熺潃韬唤鎸囩汗鏀?*銆俙ro.build.type=user` 鑰?flavor 杩樼暀鐫€ `-userdebug` 灏惧反锛屾槸妫€娴嬪櫒鏈€鐖辨姄鐨?type drift銆?
+### 2. 璇佽瘝锛坄native/keymint_local.cpp` + `core/src/keys.rs`锛?
+- 璇佷功閾炬潵鑷?keybox锛宍RootOfTrust` 鐨?`verifiedBootState` / `deviceLocked` / `verifiedBootHash` 涓庝笂闈㈤偅 17 椤瑰悓婧愩€?- `keybox 閾綻 妫€鏌ヤ細瑙ｆ瀽鏍?CN 涓庨摼鎺ュ叧绯伙細闈?Google 鏍圭洿鎺ユ姤銆孲TRONG 蹇呯孩銆嶃€?- 杞欢 TA 鐨勫畨鍏ㄧ瓑绾ф槸 Software 鈥斺€?杩欎笉鏄己闄凤紝鑰屾槸杩欎釜鏂规鐨勫墠鎻愶紱鐪?TEE 鍑鸿瘉鎴戜滑涓嶅姩銆?
+### 3. 韬唤锛坄core/src/identity.rs` + `webui/src/presets.js`锛?
+- `doctor` 鐨勩€屾寚绾硅嚜娲姐€嶄細鍋氬洓浠朵簨锛氭寚绾瑰繀椤诲叚娈靛紡锛坄brand/product/device:release/build_id/incremental:type/tags`锛夈€乣type/tags` 蹇呴』鏄?`user`/`release-keys`銆?*琛ヤ竵鏃ユ湡涓嶈兘鏅氫簬鏋勫缓鏃ユ湡**銆侀殢鍖呯洰褰曢噷鍚屾寚绾归偅鏉＄殑娲剧敓瀛楁锛堝巶鍟?鏈哄瀷/OS 鐗堟湰锛変笉鑳戒笌韬唤鏂囦欢涓嶄竴鑷淬€?- 绗笁鏉℃槸瀹炴祴鎶撳埌鐨勭湡闂锛氫粨搴撻噷 21 鏉￠璁惧師鏈兘鏄€屾瀯寤?2026-10-16 / 琛ヤ竵 2026-11-05銆嶏紝琛ヤ竵姣旀瀯寤烘柊 20 澶┿€傚凡鍏ㄩ儴鏀规垚鏋勫缓鏈堜唤鐨?05 鍙凤紙`2026-10-05`锛夛紝骞跺湪 core 鍗曟祴閲屽姞浜嗕竴鏉°€岀洰褰曟瘡涓€鏉￠兘蹇呴』鑷唇銆嶏紝闃叉浠ュ悗鍐嶅啓鍥炲幓銆?
+- 韬唤鍙闅忓寘鐩綍閲岀殑棰勮锛屼笉鍏佽鎵嬫敼鎸囩汗锛堟墜鏀瑰緢瀹规槗鎷煎嚭銆岃ˉ涓佹瘮鏋勫缓鏂般€嶈繖绉嶈嚜鐩哥煕鐩撅級銆?- `韬唤涓€鑷存€ 妫€鏌ヤ細瀵规瘮韬唤閲岀殑鍘傚晢涓庣湡鏈哄巶鍟嗭紝涓嶄竴鑷存椂鎶?warn 骞惰鏄庛€屾娴嬫柟鍙氦鍙夋牳瀵瑰師鐢熷瓧娈点€嶃€?
+### 4. 鍚嶅崟涓庤矾鐢憋紙`core/src/targets.rs`锛?
+- 鎸夊寘鍚嶈矾鐢憋紙涓嶆槸 uid锛夛紝GMS / Vending / GSF 涓変欢濂楀浐瀹氬湪鍚嶅崟閲屻€?- 鏂拌搴旂敤榛樿鑷姩鍔犲叆鍚嶅崟锛堝彲鍦ㄥ悕鍗曢〉鍏虫帀鑷姩鍚屾锛夈€?
+## 宸茬煡涓嶄竴鑷达紙鐪熸満瀹炴祴锛?026-12-04锛?
+`keylens-core doctor` 鍦?Sony XQ-DQ72 / Android 17 涓婅窇鍑?25 椤广€? bad銆? warn锛?
+1. **灞炴€?*锛? 椤逛笌鏈熸湜涓嶇銆傜湡鏈?dump 鐨?18 椤归噷锛岄櫎 `ro.boot.vbmeta.digest` 澶栧叏閮ㄥ尮閰嶏紱杩欎竴椤规槸 bootloader 鍐欏叆鐨勭湡鍊硷紝涓?seed 娲剧敓鐨勬湡鏈涘€间笉鍚屻€?   - 澶勭疆锛氫笉杩姐€傛妸瀹冨己琛屾敼鎴?seed 娲剧敓鍊煎彧浼氳銆実etprop 涓?bootloader 璁板綍銆嶄笉涓€鑷达紝鍙嶈€屽涓€涓妸鏌勶紱鐜板湪鐨勭姸鎬佹槸銆屽睘鎬ч〉璇?1 椤逛笉绗︺€嶈繖绉嶅彲瑙ｉ噴鐨勫樊寮傘€?2. **韬唤涓€鑷存€?*锛氳韩浠芥槸 Pixel 9 Pro / Google锛岀湡鏈烘槸 Sony銆?   - 澶勭疆锛氭湁鎰忎负涔嬨€傚叏灞€韬唤鎹㈡満鍨嬫槸杩欑被妯″潡鐨勫父瑙勭敤娉曪紝Play 鐨?STRONG 鍙牎楠岃瘉璇嶈嚜娲斤紝涓嶅仛鐪熸満鍨嬪彿瀵圭収锛涚湡姝ｅ仛瀵圭収鐨勬槸鏌愪簺椋庢帶 SDK锛岄偅灞炰簬鐢ㄦ埛鑷繁瑕佹潈琛＄殑鍙栬垗銆?
+3. **璇佽瘝鏍囪瘑 vs 韬唤**锛堟湰娆′慨鎺夌殑涓€绫伙級锛歚.kl-attest-ids` 鏄韩浠芥寚绾圭殑娲剧敓鐗╋紝TA 鐩存帴璇诲畠銆?   鏃х増鏈彧鍦ㄦ枃浠剁己澶辨椂琛ュ啓锛屽巻鍙茶韩浠界暀涓嬬殑鏃у€间細涓€鐩存寕鐫€ 鈥斺€?瀹炴祴鍑虹幇杩囥€岃瘉璇嶈 caiman锛圥ixel 9 Pro锛夈€?   韬唤鏂囦欢璇?frankel锛圥ixel 10锛夈€佸睘鎬ц XQ-DQ72 / Sony銆嶄笁浠戒簰涓嶇浉鍚岀殑鎯呭喌銆?   - 澶勭疆锛歞octor 澧炪€岃瘉璇嶆爣璇嗐€嶄竴琛屾瘮瀵?brand/device/product/manufacturer/model 涓庡綋鍓嶈韩浠斤紝涓嶄竴鑷村氨 warn 骞舵彁绀洪噸瀛樿韩浠芥垨閲嶅惎锛?     `identity-save` 姣忔閮戒細閲嶆帹娲剧敓鐗╋紱闅忓寘鐨勯粯璁よ韩浠?`module/identity.prop` 涔熸敼鎴愪笌鏋勫缓鏃ユ湡鑷唇
+     锛堣ˉ涓?2026-10-05 鈮?鏋勫缓 2026-10-16锛夛紝骞舵湁鍗曟祴鐩潃锛岄伩鍏嶅紑绠变竴鏉?warn銆?
+## 濡備綍澶嶆牳
 
 ```
-keylens-core doctor     # 25 项体检，看 bad/warn
-keylens-core status     # 守护进程、注入、keystore2
-keylens-core auth-token # 出证链路探针
+keylens-core doctor     # 25 椤逛綋妫€锛岀湅 bad/warn
+keylens-core status     # 瀹堟姢杩涚▼銆佹敞鍏ャ€乲eystore2
+keylens-core auth-token # 鍑鸿瘉閾捐矾鎺㈤拡
 ```
 
-WebUI 里「功能 → 设备身份」页能看到当前身份与推导出的字段；«keybox 与出证» 页能看链根、到期时间与吊销检查。
+WebUI 閲屻€屽姛鑳?鈫?璁惧韬唤銆嶉〉鑳界湅鍒板綋鍓嶈韩浠戒笌鎺ㄥ鍑虹殑瀛楁锛浡玨eybox 涓庡嚭璇伮?椤佃兘鐪嬮摼鏍广€佸埌鏈熸椂闂翠笌鍚婇攢妫€鏌ャ€?
+## 鏄庣‘涓嶅仛
 
-## 明确不做
+- 涓轰簡缁曟娴嬪幓鏀?`/system`銆乣vendor` 鍒嗗尯鐨勫彧璇诲睘鎬э紙浼氱牬鍧?verity 鎴栫暀涓嬩笉鍙В閲婄殑宸紓锛夈€?- 闅愯棌妯″潡鐩綍 / 娉ㄥ叆鐥曡抗锛氶渶瑕?Zygisk 鎴?KernelSU 鐨勯殣钘忚兘鍔涳紝灞炰簬妗嗘灦灞傦紱鏈ā鍧椾繚鎸併€岃浜嗕粈涔堝氨鏄粈涔堛€嶃€?- 浼€?`hardware-backed` 澹版槑锛氭垜浠殑璇佽瘝鏈潵灏卞０鏄?Software 瀹夊叏绛夌骇锛岃皫鎶ュ弽鑰屼細琚摼鏍￠獙鎶撳埌銆?
+## 注入形态（2026-12-04）
 
-- 为了绕检测去改 `/system`、`vendor` 分区的只读属性（会破坏 verity 或留下不可解释的差异）。
-- 隐藏模块目录 / 注入痕迹：需要 Zygisk 或 KernelSU 的隐藏能力，属于框架层；本模块保持「装了什么就是什么」。
-- 伪造 `hardware-backed` 声明：我们的证词本来就声明 Software 安全等级，谎报反而会被链校验抓到。
+`native/inject.cpp` 现在优先走 **memfd**：把库写进目标进程的匿名 memfd，再用
+`android_dlopen_ext(ANDROID_DLEXT_USE_LIBRARY_FD)` 加载。这样 `/proc/<pid>/maps`
+里只有 `/memfd:jit-cache (deleted)`，磁盘上不存在这份库，路径里也没有模块名。
+已用普通进程验证（maps 只剩 memfd 映射）。
+
+**keystore2 例外**：它的 seccomp 过滤器不允许 `memfd_create`，注入器会自动回落到
+「先落盘、目标按路径 open、加载后 unlink」的老路，maps 显示
+`/data/misc/keystore/.kl-keylens.so (deleted)`。也就是说在这台设备上，隐藏只到
+「磁盘无副本」这一层，名字仍可被 root 看到。
+
+要继续把名字也藏掉，需要把 `schema/paths.json` 里 `keylens_so` 的 `name` 改成中性名
+（如 `libbase.so`），并同步 `tests/fixtures/corejson/log.json`。收益只对 root 观察者
+成立，普通应用的沙箱本来就看不到 `/data/misc/keystore`。

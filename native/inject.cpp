@@ -476,22 +476,67 @@ int main(int argc, char** argv) {
     std::fprintf(stderr, "inject: scratch=%llx size=%llu\n", (unsigned long long)R.scratch,
                  (unsigned long long)R.scratch_size);
 
-    // Let the target open the library from a path it is allowed to read.  The
-    // linker loads from the fd, so a restricted linker namespace does not need
-    // the path to be in its search paths.
-    uint64_t path_addr = 0;
-    if (!put_str(R, so_path, &path_addr)) break;
-    uint64_t fd_ret = 0;
-    uint64_t open_args[2] = {path_addr, 0 /* O_RDONLY */};
-    if (!remote_call(R, R.open_addr, open_args, 2, R.scratch_sp, &fd_ret)) break;
-    int fd = static_cast<int>(fd_ret);
-    if (fd < 0) {
-      std::fprintf(stderr, "inject: target open(%s) failed (ret=%lld)\n", so_path,
-                   (long long)fd_ret);
-      break;
+    // 优先把库塞进目标进程的 memfd：磁盘上不留副本，/proc/<pid>/maps 里也只剩
+    // 一个匿名的 "jit-cache" 映射，不会出现模块路径。memfd 不可用时退回「目标自己
+    // open 落盘副本」的老路。
+    int fd = -1;
+    bool via_memfd = false;
+    if (R.memfd_addr && R.write_addr && R.lseek_addr) {
+      uint64_t name_addr = 0;
+      uint64_t mfd_args[2] = {0, 0};
+      uint64_t mfd = 0;
+      if (put_str(R, "jit-cache", &name_addr)) {
+        mfd_args[0] = name_addr;
+        if (remote_call(R, R.memfd_addr, mfd_args, 2, R.scratch_sp, &mfd) &&
+            static_cast<int>(mfd) >= 0) {
+          // 库有 1.8MB，不能塞进 scratch（put_bytes 只肯用前 64KB）。单独 mmap 一块，
+          // 写完不管它：目标进程反正会重启，匿名页不影响任何映射。
+          uint64_t lib_size = (lib.size() + 0xfff) & ~uint64_t(0xfff);
+          uint64_t lmap_args[6] = {0, lib_size, PROT_READ | PROT_WRITE,
+                                   MAP_PRIVATE | MAP_ANONYMOUS, static_cast<uint64_t>(-1), 0};
+          uint64_t lib_addr = 0;
+          if (remote_call(R, R.mmap_addr, lmap_args, 6, R.scratch_sp, &lib_addr) &&
+              lib_addr != 0 && lib_addr != static_cast<uint64_t>(-1) &&
+              write_mem(R, lib_addr, lib.data(), lib.size())) {
+            uint64_t w_args[3] = {static_cast<uint64_t>(static_cast<int>(mfd)), lib_addr, lib.size()};
+            uint64_t wrote = 0;
+            if (remote_call(R, R.write_addr, w_args, 3, R.scratch_sp, &wrote) &&
+                wrote == lib.size()) {
+              uint64_t ls_args[3] = {static_cast<uint64_t>(static_cast<int>(mfd)), 0, 0};
+              uint64_t ls_ret = 0;
+              if (remote_call(R, R.lseek_addr, ls_args, 3, R.scratch_sp, &ls_ret)) {
+                via_memfd = true;
+                fd = static_cast<int>(mfd);
+              }
+            }
+          }
+          if (!via_memfd) {
+            uint64_t c_args[1] = {static_cast<uint64_t>(static_cast<int>(mfd))};
+            uint64_t dummy = 0;
+            remote_call(R, R.close_addr, c_args, 1, R.scratch_sp, &dummy);
+          }
+        }
+      }
     }
-    opened_fd = fd;
-    std::fprintf(stderr, "inject: target opened %s fd=%d\n", so_path, fd);
+    if (via_memfd) {
+      opened_fd = fd;
+      std::fprintf(stderr, "inject: memfd fd=%d bytes=%zu\n", fd, lib.size());
+    } else {
+      std::fprintf(stderr, "inject: memfd unavailable, falling back to file open\n");
+      uint64_t path_addr = 0;
+      if (!put_str(R, so_path, &path_addr)) break;
+      uint64_t fd_ret = 0;
+      uint64_t open_args[2] = {path_addr, 0 /* O_RDONLY */};
+      if (!remote_call(R, R.open_addr, open_args, 2, R.scratch_sp, &fd_ret)) break;
+      fd = static_cast<int>(fd_ret);
+      if (fd < 0) {
+        std::fprintf(stderr, "inject: target open(%s) failed (ret=%lld)\n", so_path,
+                     (long long)fd_ret);
+        break;
+      }
+      opened_fd = fd;
+      std::fprintf(stderr, "inject: target opened %s fd=%d\n", so_path, fd);
+    }
 
     // android_dlopen_ext(name, RTLD_NOW, &extinfo)
     android_dlextinfo info{};
