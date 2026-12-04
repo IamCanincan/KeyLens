@@ -472,6 +472,71 @@ fn extension(der: &[u8], oid: &[u8]) -> Option<Vec<u8>> {
     None
 }
 
+/// DER OBJECT IDENTIFIER 内容（不含 tag/len）转点分十进制。
+fn oid_string(body: &[u8]) -> String {
+    let mut arcs: Vec<u64> = Vec::new();
+    let mut v: u64 = 0;
+    let mut pending = false;
+    for &byte in body {
+        // 非最短编码（前导 0x80）或长度溢出：视为异常 OID。
+        if !pending && byte == 0x80 {
+            return String::new();
+        }
+        pending = true;
+        v = match v.checked_mul(128).and_then(|x| x.checked_add((byte & 0x7f) as u64)) {
+            Some(x) => x,
+            None => return String::new(),
+        };
+        if byte & 0x80 == 0 {
+            arcs.push(v);
+            v = 0;
+            pending = false;
+        }
+    }
+    if pending || arcs.is_empty() {
+        return String::new();
+    }
+    // 首个 subidentifier 是前两个弧的组合，且可能跨多个字节。
+    let first = arcs[0];
+    let (arc0, arc1) = if first < 40 {
+        (0, first)
+    } else if first < 80 {
+        (1, first - 40)
+    } else {
+        (2, first - 80)
+    };
+    let mut out = format!("{arc0}.{arc1}");
+    for arc in &arcs[1..] {
+        out.push('.');
+        out.push_str(&arc.to_string());
+    }
+    out
+}
+
+/// 返回证书里的扩展 OID 列表（按出现顺序），用于自检叶子扩展是否符合真机结构。
+pub fn cert_extensions(der: &[u8]) -> Vec<String> {
+    let Some(cert) = node_at(der, 0) else { return Vec::new() };
+    let Some(tbs) = nodes(der, cert.2, cert.3).into_iter().next() else {
+        return Vec::new();
+    };
+    let Some(wrap) = nodes(der, tbs.2, tbs.3).into_iter().find(|n| n.0 == 3) else {
+        return Vec::new();
+    };
+    let Some(seq) = nodes(der, wrap.2, wrap.3).into_iter().next() else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for ext in nodes(der, seq.2, seq.3) {
+        let fields = nodes(der, ext.2, ext.3);
+        let Some(id) = fields.first().copied() else { continue };
+        if id.0 != 6 {
+            continue;
+        }
+        out.push(oid_string(&der[id.2..id.2 + id.3]));
+    }
+    out
+}
+
 /// 解析 KeyDescription，取 teeEnforced 里的 RootOfTrust。缺 verifiedBootKey /
 /// verifiedBootHash（或长度不是 32）就返回 None，让调用方回落到 seed 派生。
 pub fn parse_key_description(der: &[u8]) -> Option<Rot> {
@@ -647,5 +712,31 @@ mod tests {
         tee.extend(ctx(704, &tlv(0x04, &key)));
         let kd = tlv(0x30, &tlv(0xa7, &tee));
         assert!(parse_key_description(&kd).is_none());
+    }
+
+    #[test]
+    fn cert_extensions_reads_oids_in_order() {
+        // OID 编码自检：1.3.6.1.4.1.11129.2.1.17（KeyDescription）。
+        assert_eq!(
+            oid_string(&[0x2b, 0x06, 0x01, 0x04, 0x01, 0xd6, 0x79, 0x02, 0x01, 0x11]),
+            "1.3.6.1.4.1.11129.2.1.17"
+        );
+        // 首个 subidentifier 跨字节：2.999.3。
+        assert_eq!(oid_string(&[0x88, 0x37, 0x03]), "2.999.3");
+        // 截断 / 非最短编码不应产生垃圾。
+        assert_eq!(oid_string(&[0x2b, 0x86]), "");
+        assert_eq!(oid_string(&[0x80, 0x01]), "");
+        // 复用现有 AOSP 测试 keybox 的叶证书作为内置 DER 夹具。
+        let xml = include_str!("../../tests/fixtures/keybox-tricky-aosp.xml");
+        let certs = keybox_certs(xml);
+        assert!(!certs.is_empty());
+        let oids = cert_extensions(&certs[0]);
+        assert_eq!(
+            oids,
+            vec!["2.5.29.14", "2.5.29.35", "2.5.29.19", "2.5.29.15"],
+            "leaf extension OIDs (SKI, AKI, basicConstraints, keyUsage)"
+        );
+        // 无扩展的伪证书不应 panic。
+        assert!(cert_extensions(&[0x30, 0x03, 0x02, 0x01, 0x00]).is_empty());
     }
 }

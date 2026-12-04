@@ -103,6 +103,10 @@ pub(crate) struct SigningInfo<'a> {
     pub signing_key: KeyMaterial,
     /// ASN.1 DER encoding of subject field from first cert.
     pub issuer_subject: Vec<u8>,
+    /// RFC 5280 key identifier of the issuer (from the first cert's SKI, else
+    /// SHA-1 of its public key).  `None` when the issuer is not a device/keybox
+    /// certificate (self-signed or caller-supplied attestation key).
+    pub issuer_key_id: Option<Vec<u8>>,
     /// Cert chain starting with public key for `signing_key`.
     pub chain: Vec<keymint::Certificate>,
 }
@@ -127,7 +131,10 @@ impl crate::KeyMintTa {
                     cert::extract_subject(chain.first().ok_or_else(|| {
                         km_err!(KeymintNotConfigured, "empty attestation chain")
                     })?)?;
-                e.insert(AttestationChainInfo { chain, issuer })
+                let key_id = cert::issuer_key_id(chain.first().ok_or_else(|| {
+                    km_err!(KeymintNotConfigured, "empty attestation chain")
+                })?)?;
+                e.insert(AttestationChainInfo { chain, issuer, key_id })
             }
         };
 
@@ -137,6 +144,7 @@ impl crate::KeyMintTa {
             attestation_info: None,
             signing_key,
             issuer_subject: chain_info.issuer.clone(),
+            issuer_key_id: Some(chain_info.key_id.clone()),
             chain: chain_info.chain.clone(),
         })
     }
@@ -155,17 +163,19 @@ impl crate::KeyMintTa {
             .to_der()
             .map_err(|e| der_err!(e, "failed to encode KeyUsage {:?}", key_usage_ext_bits))?;
 
-        // Build and encode basic constraints extension value, based on the key usage extension
-        // value
-        let basic_constraints_ext_val =
-            if (key_usage_ext_bits.0 & KeyUsages::KeyCertSign).bits().count_ones() != 0 {
-                let basic_constraints = cert::basic_constraints_ext_value(true);
-                Some(basic_constraints.to_der().map_err(|e| {
-                    der_err!(e, "failed to encode basic constraints {:?}", basic_constraints)
-                })?)
-            } else {
-                None
-            };
+        // Build and encode basic constraints extension value.  Leaf certificates
+        // are always CA:FALSE (real KeyMint leaves do this); only keys with
+        // KeyCertSign (i.e. an attestation key able to sign other certs) are CAs.
+        let ca_required =
+            (key_usage_ext_bits.0 & KeyUsages::KeyCertSign).bits().count_ones() != 0;
+        let basic_constraints_ext_val = if ca_required || info.is_some() {
+            let basic_constraints = cert::basic_constraints_ext_value(ca_required);
+            Some(basic_constraints.to_der().map_err(|e| {
+                der_err!(e, "failed to encode basic constraints {:?}", basic_constraints)
+            })?)
+        } else {
+            None
+        };
 
         // Build and encode attestation extension if present
         let id_info = self.get_attestation_ids();
@@ -471,6 +481,7 @@ impl crate::KeyMintTa {
                         attestation_info,
                         signing_key: attest_keyblob.key_material,
                         issuer_subject: attest_keyinfo.issuer_subject_name.clone(),
+                        issuer_key_id: None,
                         chain: Vec::new(),
                     })
                 } else {
@@ -525,6 +536,7 @@ impl crate::KeyMintTa {
                         attestation_info: None,
                         signing_key: key_material,
                         issuer_subject: try_to_vec(tag::get_cert_subject(params)?)?,
+                        issuer_key_id: None,
                         chain: Vec::new(),
                     })
                 } else {

@@ -47,6 +47,23 @@ pub fn now_ms() -> i64 {
         .unwrap_or(0)
 }
 
+/// 16-byte positive DER INTEGER with no leading zero, matching real KeyMint
+/// attestation serial numbers (AOSP's get_cert_serial default of 1 is not used).
+fn random_serial() -> Vec<u8> {
+    let mut serial = [0u8; 16];
+    if openssl::rand::rand_bytes(&mut serial).is_err() {
+        serial[8..].copy_from_slice(&now_ms().to_be_bytes());
+    }
+    // DER INTEGER must be positive with no leading zero byte.
+    serial[0] &= 0x7f;
+    if serial[0] == 0 {
+        serial[0] = 1;
+    }
+    serial.to_vec()
+}
+
+const YEAR_MS: i64 = 365 * 86_400_000;
+
 #[derive(Clone)]
 pub struct Keybox {
     pub ec_key_der: Vec<u8>,
@@ -351,8 +368,8 @@ pub fn mint_chain(
     alg: i32,
 ) -> Result<Vec<Vec<u8>>, String> {
     let now = now_ms();
-    let not_before = DateTime { ms_since_epoch: now - 60_000 };
-    let not_after = DateTime { ms_since_epoch: now + 24 * 60 * 60 * 1000 };
+    let not_before = DateTime { ms_since_epoch: now - 86_400_000 };
+    let not_after = DateTime { ms_since_epoch: now + YEAR_MS };
     let params = if alg == 0 {
         vec![
             KeyParam::Algorithm(Algorithm::Ec),
@@ -361,6 +378,7 @@ pub fn mint_chain(
             KeyParam::Digest(Digest::Sha256),
             KeyParam::CertificateNotBefore(not_before),
             KeyParam::CertificateNotAfter(not_after),
+            KeyParam::CertificateSerial(random_serial()),
         ]
     } else {
         vec![
@@ -369,6 +387,7 @@ pub fn mint_chain(
             KeyParam::Digest(Digest::Sha256),
             KeyParam::CertificateNotBefore(not_before),
             KeyParam::CertificateNotAfter(not_after),
+            KeyParam::CertificateSerial(random_serial()),
         ]
     };
     let chain = ta
@@ -469,11 +488,14 @@ pub fn build_ta(keybox_xml: &str) -> Result<(KeyMintTa, i64, [u8; 8], i32, i32),
 
 fn generate_params(keybox_not_after_ms: i64) -> Vec<KeyParam> {
     let now = now_ms();
-    let not_after = if keybox_not_after_ms > now + 3_600_000 {
+    // Real attestation leaves are valid for about a year.  Never outlive the
+    // keybox leaf by more than the previous one-hour safety margin.
+    let max_after = if keybox_not_after_ms > now + 3_600_000 {
         keybox_not_after_ms - 3_600_000
     } else {
         now + 3_600_000
     };
+    let not_after = (now + YEAR_MS).min(max_after);
     vec![
         KeyParam::KeySize(kmr_wire::KeySizeInBits(256)),
         KeyParam::Algorithm(Algorithm::Ec),
@@ -483,7 +505,7 @@ fn generate_params(keybox_not_after_ms: i64) -> Vec<KeyParam> {
         KeyParam::NoAuthRequired,
         KeyParam::CertificateNotBefore(DateTime { ms_since_epoch: now - 86_400_000 }),
         KeyParam::CertificateNotAfter(DateTime { ms_since_epoch: not_after }),
-        KeyParam::CertificateSerial(vec![1]),
+        KeyParam::CertificateSerial(random_serial()),
         KeyParam::CertificateSubject(SUBJECT_DER.to_vec()),
         KeyParam::AttestationChallenge(vec![1, 2, 3, 4, 5, 6, 7, 8]),
         KeyParam::CreationDatetime(DateTime { ms_since_epoch: now }),
@@ -536,8 +558,8 @@ pub fn import_pkcs8_test(
         KeyParam::Digest(Digest::Sha256),
         KeyParam::NoAuthRequired,
         KeyParam::CertificateNotBefore(DateTime { ms_since_epoch: now - 86_400_000 }),
-        KeyParam::CertificateNotAfter(DateTime { ms_since_epoch: now + 365 * 86_400_000 }),
-        KeyParam::CertificateSerial(vec![1]),
+        KeyParam::CertificateNotAfter(DateTime { ms_since_epoch: now + YEAR_MS }),
+        KeyParam::CertificateSerial(random_serial()),
         KeyParam::CertificateSubject(SUBJECT_DER.to_vec()),
     ];
     let req = kmr_wire::PerformOpReq::DeviceImportKey(kmr_wire::types::ImportKeyRequest {

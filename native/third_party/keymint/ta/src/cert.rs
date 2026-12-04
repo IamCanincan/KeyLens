@@ -43,7 +43,10 @@ use spki::{AlgorithmIdentifier, ObjectIdentifier, SubjectPublicKeyInfoOwned};
 use x509_cert::serial_number::SerialNumber;
 use x509_cert::{
     certificate::{Certificate, TbsCertificate, Version},
-    ext::pkix::{constraints::BasicConstraints, KeyUsage, KeyUsages},
+    ext::pkix::{
+        constraints::BasicConstraints, AuthorityKeyIdentifier, KeyUsage, KeyUsages,
+        SubjectKeyIdentifier,
+    },
     ext::Extension,
     name::RdnSequence,
     time::Time,
@@ -131,7 +134,7 @@ pub(crate) fn tbs_certificate<'a>(
             .map_err(|e| der_err!(e, "failed to build OctetString"))?,
     };
 
-    let mut cert_extensions = vec_try_with_capacity!(3)?;
+    let mut cert_extensions = vec_try_with_capacity!(4)?;
     cert_extensions.push(key_usage_extension); // capacity enough
 
     if let Some(basic_constraint_ext_val) = basic_constraint_ext_val {
@@ -142,6 +145,27 @@ pub(crate) fn tbs_certificate<'a>(
                 .map_err(|e| der_err!(e, "failed to build OctetString"))?,
         };
         cert_extensions.push(basic_constraint_ext); // capacity enough
+    }
+
+    // RFC 5280 s4.2.1.1: identify the key that signed this certificate using the
+    // issuer's SubjectKeyIdentifier (or a SHA-1 of its public key).  Real
+    // KeyMint attestation leaves carry an AKI; we only have the issuer key id
+    // when the chain came from the keybox/device signer.
+    if let Some(key_id) = info.as_ref().and_then(|info| info.issuer_key_id.as_deref()) {
+        let key_id = OctetString::new(key_id)
+            .map_err(|e| der_err!(e, "failed to build AKI key identifier"))?;
+        let authority_key_id =
+            AuthorityKeyIdentifier { key_identifier: Some(key_id), ..Default::default() };
+        let authority_key_id_val = authority_key_id
+            .to_der()
+            .map_err(|e| der_err!(e, "failed to encode AuthorityKeyIdentifier"))?;
+        let authority_key_id_ext = Extension {
+            extn_id: AuthorityKeyIdentifier::OID,
+            critical: false,
+            extn_value: OctetString::new(authority_key_id_val)
+                .map_err(|e| der_err!(e, "failed to build OctetString"))?,
+        };
+        cert_extensions.push(authority_key_id_ext); // capacity enough
     }
 
     if let Some(attest_extn_val) = attestation_ext {
@@ -184,6 +208,77 @@ pub(crate) fn extract_subject(cert: &keymint::Certificate) -> Result<Vec<u8>, Er
         .to_der()
         .map_err(|e| km_err!(EncodingError, "failed to DER-encode subject: {e:?}"))?;
     Ok(subject_data)
+}
+
+/// Return the RFC 5280 key identifier for the issuer certificate: its
+/// SubjectKeyIdentifier extension if present, otherwise the SHA-1 of its
+/// `subjectPublicKey` BIT STRING contents (RFC 5280 s4.2.1.2 method 1).
+pub(crate) fn issuer_key_id(cert: &keymint::Certificate) -> Result<Vec<u8>, Error> {
+    let cert = Certificate::from_der(&cert.encoded_certificate)
+        .map_err(|e| km_err!(EncodingError, "failed to parse issuer certificate: {e:?}"))?;
+    if let Some(extensions) = &cert.tbs_certificate.extensions {
+        for ext in extensions {
+            if ext.extn_id == SubjectKeyIdentifier::OID {
+                let ski = SubjectKeyIdentifier::from_der(ext.extn_value.as_bytes())
+                    .map_err(|e| km_err!(EncodingError, "failed to parse SKI: {e:?}"))?;
+                return Ok(ski.0.as_bytes().to_vec());
+            }
+        }
+    }
+    Ok(sha1(cert.tbs_certificate.subject_public_key_info.subject_public_key.raw_bytes()).to_vec())
+}
+
+/// Minimal SHA-1 (FIPS 180-4), used only to derive an authority key identifier
+/// when the issuer certificate has no SubjectKeyIdentifier extension.
+fn sha1(data: &[u8]) -> [u8; 20] {
+    let mut h: [u32; 5] = [0x6745_2301, 0xefcd_ab89, 0x98ba_dcfe, 0x1032_5476, 0xc3d2_e1f0];
+    let bit_len = (data.len() as u64).wrapping_mul(8);
+    let mut msg = Vec::with_capacity(data.len() + 72);
+    msg.extend_from_slice(data);
+    msg.push(0x80);
+    while msg.len() % 64 != 56 {
+        msg.push(0);
+    }
+    msg.extend_from_slice(&bit_len.to_be_bytes());
+    for chunk in msg.chunks_exact(64) {
+        let mut w = [0u32; 80];
+        for (i, word) in chunk.chunks_exact(4).enumerate() {
+            w[i] = u32::from_be_bytes([word[0], word[1], word[2], word[3]]);
+        }
+        for i in 16..80 {
+            w[i] = (w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16]).rotate_left(1);
+        }
+        let (mut a, mut b, mut c, mut d, mut e) = (h[0], h[1], h[2], h[3], h[4]);
+        for i in 0..80 {
+            let (f, k) = match i {
+                0..=19 => ((b & c) | (!b & d), 0x5a82_7999),
+                20..=39 => (b ^ c ^ d, 0x6ed9_eba1),
+                40..=59 => ((b & c) | (b & d) | (c & d), 0x8f1b_bcdc),
+                _ => (b ^ c ^ d, 0xca62_c1d6),
+            };
+            let temp = a
+                .rotate_left(5)
+                .wrapping_add(f)
+                .wrapping_add(e)
+                .wrapping_add(k)
+                .wrapping_add(w[i]);
+            e = d;
+            d = c;
+            c = b.rotate_left(30);
+            b = a;
+            a = temp;
+        }
+        h[0] = h[0].wrapping_add(a);
+        h[1] = h[1].wrapping_add(b);
+        h[2] = h[2].wrapping_add(c);
+        h[3] = h[3].wrapping_add(d);
+        h[4] = h[4].wrapping_add(e);
+    }
+    let mut out = [0u8; 20];
+    for (i, word) in h.iter().enumerate() {
+        out[i * 4..i * 4 + 4].copy_from_slice(&word.to_be_bytes());
+    }
+    out
 }
 
 /// Construct x.509-cert::time::Time from `DateTime`.
@@ -1717,5 +1812,21 @@ mod tests {
                 assert_eq!(reader.remaining_len(), der::Length::ZERO, "for {input_hex}");
             }
         }
+    }
+
+    #[test]
+    fn sha1_vectors() {
+        assert_eq!(
+            sha1(b"").as_slice(),
+            hex::decode("da39a3ee5e6b4b0d3255bfef95601890afd80709").unwrap()[..]
+        );
+        assert_eq!(
+            sha1(b"abc").as_slice(),
+            hex::decode("a9993e364706816aba3e25717850c26c9cd0d89d").unwrap()[..]
+        );
+        assert_eq!(
+            sha1(b"The quick brown fox jumps over the lazy dog").as_slice(),
+            hex::decode("2fd4e1c67a2d28fced849ee1bb76e7391b93eb12").unwrap()[..]
+        );
     }
 }

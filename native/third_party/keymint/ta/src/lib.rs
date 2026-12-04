@@ -159,6 +159,8 @@ struct AttestationChainInfo {
     /// Subject field from the first certificate in the chain, as an ASN.1 DER encoded `Name` (cf
     /// RFC 5280 s4.1.2.4).
     issuer: Vec<u8>,
+    /// RFC 5280 key identifier of the first certificate (SKI, or SHA-1 of its public key).
+    key_id: Vec<u8>,
 }
 
 /// KeyMint device implementation, running in secure environment.
