@@ -12,6 +12,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 const strict = process.argv.includes('--strict');
+const tagArg = (process.argv.find((a) => a.startsWith('--tag=')) || '').slice(6).trim();
 const problems = [];
 const notes = [];
 
@@ -72,6 +73,17 @@ if (!existsSync('update.json')) {
   }
 }
 
+if (tagArg) {
+  /* 发版时标签必须与模块版本一致；CHANGELOG 里也得有这个版本。 */
+  if (tagArg !== version) {
+    problems.push(`标签 ${tagArg} 与模块版本 ${version} 不一致（先改 module/module.prop 再打标）`);
+  }
+  const log = existsSync('CHANGELOG.md') ? readFileSync('CHANGELOG.md', 'utf8') : '';
+  if (!log.includes(tagArg)) problems.push(`CHANGELOG.md 里找不到 ${tagArg} 的条目（发版说明不能空）`);
+  if (!existsSync(join('dist', `KeyLens-${version}.zip`))) {
+    notes.push(`dist/KeyLens-${version}.zip 不存在：CI 只验证元数据，二进制仍需本机构建后上传`);
+  }
+}
 for (const n of notes) console.log('note ' + n);
 if (problems.length) {
   console.error(`check-release: ${problems.length} 处不一致`);
