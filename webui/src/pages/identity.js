@@ -55,7 +55,9 @@ function pickRow(e, ctx) {
   l.appendChild(el('span', 'kl-pick-name', e.label || e.id || '未命名'));
   const age = e.__real ? '' : (e.RELEASE ? String(e.RELEASE).replace('-', '.') + ' 发售' : '');
   const sub = e.__real
-    ? '真机原始身份 · 只换 keybox'
+    ? (e.version_mismatch
+        ? '真机指纹写 Android ' + e.fp_release + '、系统是 ' + e.system_release + ' · 选它大概率只有 BASIC'
+        : '真机原始身份 · 只换 keybox')
     : [age, e.MODEL, e.SECURITY_PATCH ? '补丁 ' + e.SECURITY_PATCH : ''].filter(Boolean).join(' · ');
   l.appendChild(el('span', 'kl-pick-sub', sub || e.FINGERPRINT || ''));
   item.appendChild(l);
@@ -82,6 +84,9 @@ function picker(ctx, real) {
       SECURITY_PATCH: real.security_patch,
       MODEL: real.model,
       MANUFACTURER: real.manufacturer,
+      version_mismatch: real.version_mismatch,
+      fp_release: real.fp_release,
+      system_release: real.system_release,
       __real: true,
     }, ctx));
   }

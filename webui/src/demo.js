@@ -97,6 +97,10 @@ const IDENTITY = {
     security_patch: '2026-11-01',
     model: 'XQ-DQ72',
     manufacturer: 'Sony',
+    fp_release: '15',
+    system_release: '17',
+    sdk: '37',
+    version_mismatch: true,
   },
 };
 
@@ -207,7 +211,7 @@ const WRITES = {
   'profile': { pkg: 'com.tencent.mm', saved: true, fields: 2 },
   'identity-save': { saved: true },
   'keybox-use': { used: 'keybox.xml' },
-  'keybox-bind': { pkg: 'com.tencent.mm', bound: 1 },
+  'keybox-bind': (a) => ({ pkg: a && a.pkg, uid: a && a.uid, bound: 1 }),
 };
 
 const MAP = {

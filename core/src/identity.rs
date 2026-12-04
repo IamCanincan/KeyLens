@@ -135,11 +135,21 @@ pub fn real_build() -> J {
         "ro.product.vendor.manufacturer",
         "ro.product.system.manufacturer",
     ]);
+    let system_release = prop_any(&["ro.build.version.release"]);
+    let sdk = prop_any(&["ro.build.version.sdk"]);
+    let fp_release = split_fingerprint(&fp).map(|p| p.release).unwrap_or_default();
+    /* 改过版本号的 ROM：指纹写的是老版本、系统报的是新版本。照抄这种指纹当身份，
+       Play 交叉比对会只给 BASIC——所以把不一致直接告诉界面。 */
+    let mismatch = release_mismatch(&fp_release, &system_release);
     let mut j = J::obj();
     j.str("fingerprint", &fp)
         .str("security_patch", &patch)
         .str("model", &model)
-        .str("manufacturer", &manufacturer);
+        .str("manufacturer", &manufacturer)
+        .str("fp_release", &fp_release)
+        .str("system_release", &system_release)
+        .str("sdk", &sdk)
+        .boolean("version_mismatch", mismatch);
     j
 }
 
@@ -154,6 +164,11 @@ const PROP_FILES: &[&str] = &[
 /// 真机指纹（未伪装的那份）。
 pub fn real_fingerprint() -> String {
     prop_any(&["ro.build.fingerprint"])
+}
+
+/// 指纹里的版本段与系统自报的版本不一致（改过版本号的 ROM）。
+fn release_mismatch(fp_release: &str, system_release: &str) -> bool {
+    !fp_release.is_empty() && !system_release.is_empty() && fp_release != system_release
 }
 
 /// 本机 SDK 号（真机 TEE 出证里 TAG_OS_VERSION 就是这个值，比如 Android 15 = 35）。
@@ -1048,5 +1063,11 @@ mod real_build_tests {
         assert_eq!(osv_pick(real, real, "35"), "35");
         assert_eq!(osv_pick("google/frankel:17/BP1A/1:user/release-keys", real, "35"), "170000");
         assert_eq!(osv_pick(real, "", "35"), "170000");
+    }
+    #[test]
+    fn release_mismatch_flags_version_rewritten_roms() {
+        assert!(release_mismatch("15", "17"));
+        assert!(!release_mismatch("17", "17"));
+        assert!(!release_mismatch("", "17"));
     }
 }
