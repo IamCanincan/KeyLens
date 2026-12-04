@@ -48,35 +48,50 @@ async function apply(pick, ctx) {
 }
 
 /* 目录项只取指纹与安全补丁，其余字段由 core 推导。点一份就直接切过去。 */
-function picker(ctx) {
+function pickRow(e, ctx) {
+  const item = el('button', 'kl-pick-item');
+  item.type = 'button';
+  const l = el('div', 'kl-pick-text');
+  l.appendChild(el('span', 'kl-pick-name', e.label || e.id || '未命名'));
+  const age = e.__real ? '' : (e.RELEASE ? String(e.RELEASE).replace('-', '.') + ' 发售' : '');
+  const sub = e.__real
+    ? '真机原始身份 · 只换 keybox'
+    : [age, e.MODEL, e.SECURITY_PATCH ? '补丁 ' + e.SECURITY_PATCH : ''].filter(Boolean).join(' · ');
+  l.appendChild(el('span', 'kl-pick-sub', sub || e.FINGERPRINT || ''));
+  item.appendChild(l);
+  const on = e.FINGERPRINT && e.FINGERPRINT === draft.fingerprint;
+  if (on) item.classList.add('kl-pick-on');
+  item.appendChild(icon(on ? 'check' : 'chevron'));
+  item.addEventListener('click', () => {
+    closeDialog();
+    if (on) return;
+    apply(e, ctx);
+  });
+  return item;
+}
+
+function picker(ctx, real) {
   const box = el('div', 'kl-picker');
-  box.appendChild(el('p', 'kl-hint', '来自模块随包的 fingerprints 目录，离线可用；点一份即时生效'));
+  box.appendChild(el('p', 'kl-hint', '真机身份排第一，其余来自模块随包目录；点一份即时生效'));
   const list = el('div', 'kl-pick-list');
   box.appendChild(list);
+  if (real && real.fingerprint) {
+    list.appendChild(pickRow({
+      label: '本机（真机）',
+      FINGERPRINT: real.fingerprint,
+      SECURITY_PATCH: real.security_patch,
+      MODEL: real.model,
+      MANUFACTURER: real.manufacturer,
+      __real: true,
+    }, ctx));
+  }
   identities().then((entries) => {
-    if (!entries.length) {
+    if (!entries.length && !(real && real.fingerprint)) {
       list.appendChild(empty('没有可用的目录项', '检查 webroot/identities.json 是否随包'));
       return;
     }
     for (const e of entries) {
-      const item = el('button', 'kl-pick-item');
-      item.type = 'button';
-      const l = el('div', 'kl-pick-text');
-      l.appendChild(el('span', 'kl-pick-name', e.label || e.id || '未命名'));
-      /* 副行先报发售年月（RELEASE 是 YYYY-MM），一眼能看出是按机龄排的 */
-      const age = e.RELEASE ? String(e.RELEASE).replace('-', '.') + ' 发售' : '';
-      const sub = [age, e.MODEL, e.SECURITY_PATCH ? '补丁 ' + e.SECURITY_PATCH : ''].filter(Boolean).join(' · ');
-      l.appendChild(el('span', 'kl-pick-sub', sub || e.FINGERPRINT || ''));
-      item.appendChild(l);
-      const on = e.FINGERPRINT && e.FINGERPRINT === draft.fingerprint;
-      if (on) item.classList.add('kl-pick-on');
-      item.appendChild(icon(on ? 'check' : 'chevron'));
-      item.addEventListener('click', () => {
-        closeDialog();
-        if (on) return;
-        apply(e, ctx);
-      });
-      list.appendChild(item);
+      list.appendChild(pickRow(e, ctx));
     }
   });
   return box;
@@ -90,6 +105,9 @@ export async function render(ctx) {
   }
   if (!draft.loaded) seedDraft(id.data);
   const d = id.data;
+  /* 真机身份：core 从各分区 build.prop 读的真值，Build.* 与它天然一致。 */
+  const real = d.real && d.real.fingerprint ? d.real : null;
+  const isReal = !!real && real.fingerprint === d.fingerprint;
 
   const page = el('div', 'kl-page');
 
@@ -129,6 +147,10 @@ export async function render(ctx) {
       'Build.* 也跟着改',
       spoofOn,
       async (on) => {
+        if (isReal && on) {
+          toast('本机身份下 Build.* 本来就是这套值，不用再伪装');
+          return false;
+        }
         const body =
           payload(d.fingerprint || '', d.security_patch || '', d.model || '', d.manufacturer || '') +
           '\nSPOOF_BUILD_MODEL=' + (on ? '1' : '0');
@@ -150,7 +172,7 @@ export async function render(ctx) {
   swap.appendChild(el('span', 'kl-identity-act-text', '换一份身份'));
   swap.appendChild(el('span', 'kl-identity-act-hint', '从随包目录挑'));
   swap.appendChild(icon('chevron'));
-  swap.addEventListener('click', () => sheet({ title: '选择身份', content: picker(ctx) }));
+  swap.addEventListener('click', () => sheet({ title: '选择身份', content: picker(ctx, real) }));
   cur.appendChild(swap);
   page.appendChild(section('当前身份', cur));
 

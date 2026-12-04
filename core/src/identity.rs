@@ -115,12 +115,58 @@ pub fn run(paths: &Paths) -> Result<J> {
             arr.push_raw(&o.finish());
         }
     });
+    d.raw("real", &real_build().finish());
     let refresh = crate::fingerprints::status(paths);
     d.str("refresh_url", &refresh.url)
         .int("refresh_days", refresh.days)
         .opt_int("refresh_cache_age_hours", refresh.cache_age_hours)
         .uint("refresh_entries", refresh.entries as u64);
     Ok(d)
+}
+
+/// 真机身份：直接读各分区的 build.prop —— `getprop` 已经被模块伪装过，不能用。
+/// 只服务于界面里的「本机（真机）」条目：拿真值当身份时 Build.* 天然一致。
+pub fn real_build() -> J {
+    let fp = prop_any(&["ro.build.fingerprint"]);
+    let patch = prop_any(&["ro.build.version.security_patch"]);
+    let model = prop_any(&["ro.product.model", "ro.product.vendor.model", "ro.product.system.model"]);
+    let manufacturer = prop_any(&[
+        "ro.product.manufacturer",
+        "ro.product.vendor.manufacturer",
+        "ro.product.system.manufacturer",
+    ]);
+    let mut j = J::obj();
+    j.str("fingerprint", &fp)
+        .str("security_patch", &patch)
+        .str("model", &model)
+        .str("manufacturer", &manufacturer);
+    j
+}
+
+const PROP_FILES: &[&str] = &[
+    "/system/build.prop",
+    "/vendor/build.prop",
+    "/product/build.prop",
+    "/odm/build.prop",
+    "/system_ext/build.prop",
+];
+
+fn prop_any(keys: &[&str]) -> String {
+    prop_from(PROP_FILES, keys)
+}
+
+fn prop_from(files: &[&str], keys: &[&str]) -> String {
+    for file in files {
+        for key in keys {
+            if let Some(v) = crate::sys::read_prop_file(file, key) {
+                let v = v.trim();
+                if !v.is_empty() {
+                    return v.to_string();
+                }
+            }
+        }
+    }
+    String::new()
 }
 
 /// 由身份指纹合成 build flavor：属性页把 `ro.build.type` 伪装成 `user` 之后，
@@ -949,5 +995,26 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(p.home.parent().unwrap_or(std::path::Path::new("/tmp")));
         let _ = p;
+    }
+}
+
+#[cfg(test)]
+mod real_build_tests {
+    use super::*;
+
+    #[test]
+    fn prop_from_reads_first_hit_in_order() {
+        let dir = std::env::temp_dir().join(format!("kl-real-props-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let a = dir.join("system.prop");
+        let b = dir.join("vendor.prop");
+        std::fs::write(&a, "ro.product.model=First\n").unwrap();
+        std::fs::write(&b, "ro.product.model=Second\n").unwrap();
+        let av = a.to_string_lossy().to_string();
+        let bv = b.to_string_lossy().to_string();
+        assert_eq!(prop_from(&[&av, &bv], &["ro.product.model"]), "First");
+        assert_eq!(prop_from(&[&bv], &["ro.product.model"]), "Second");
+        assert_eq!(prop_from(&[&bv], &["ro.product.manufacturer"]), "");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

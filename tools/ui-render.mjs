@@ -286,6 +286,8 @@ await tick(20);
     await tick(40);
     const items = [...doc.querySelectorAll('.kl-pick-item')];
     check('identity · 目录列出预设', items.length >= 2, String(items.length));
+  check('identity · 目录第一项是本机真机身份', /本机（真机）/.test(items[0] && items[0].textContent || ''), (items[0] && items[0].textContent || '').slice(0, 20));
+  if (process.env.KL_DEBUG_PICK) console.log('PICK', items.length, items.map((b) => (b.textContent || '').slice(0, 26)));
     check('identity · 当前生效那份打勾', items.some((b) => b.classList.contains('kl-pick-on')));
     const other = items.find((b) => !b.classList.contains('kl-pick-on'));
     if (other) {

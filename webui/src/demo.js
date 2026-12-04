@@ -92,6 +92,12 @@ const IDENTITY = {
     { key: 'FINGERPRINT', value: 'google/frankel_beta/frankel:CANARY/ZP11.261016.008/16754936:user/release-keys' },
     { key: 'SECURITY_PATCH', value: '2026-11-05' },
   ],
+  real: {
+    fingerprint: 'Sony/XQ-DQ72/XQ-DQ72:15/67.2.A.3.178/067002A003017800521143226:user/release-keys',
+    security_patch: '2026-11-01',
+    model: 'XQ-DQ72',
+    manufacturer: 'Sony',
+  },
 };
 
 const KEYBOX_POOL = {
