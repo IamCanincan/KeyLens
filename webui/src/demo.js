@@ -200,6 +200,8 @@ const WRITES = {
   'deny-apps': { count: 1, deny: ['com.tencent.tmgp.pubgmhd'] },
   'profile': { pkg: 'com.tencent.mm', saved: true, fields: 2 },
   'identity-save': { saved: true },
+  'keybox-use': { used: 'keybox.xml' },
+  'keybox-bind': { pkg: 'com.tencent.mm', bound: 1 },
 };
 
 const MAP = {

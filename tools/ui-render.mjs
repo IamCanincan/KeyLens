@@ -164,7 +164,8 @@ const CASES = [
   ['targets', ['第三方', '系统', '自动同步']],
   ['identity', ['当前身份', '换一份身份', '由上面的值推导']],
   ['evidence', ['keybox', '启用', '导入 keybox']],
-  ['features', ['目标名单', 'keybox 与出证', '设备身份']],
+  ['features', ['目标名单', 'keybox 与出证', '设备身份', '配置档案']],
+  ['presets', ['还没有档案', '把当前配置存成档案']],
   ['logs', ['boot late']],
   ['settings', ['主题', '动态取色', '关于']],
 ];
@@ -292,6 +293,49 @@ await tick(20);
       const ok = await until(() => bodyText().includes('已切到'), 2000);
       check('identity · 选一份即时生效', ok, bodyText().slice(0, 30));
     }
+  }
+}
+
+/* 配置档案：空态 → 把当前配置存成一份 → 点应用 → 换 keybox 与写身份两条命令都发出去。
+ * 注意夹具 DOM 只支持简单选择器（tag/#id/.class），别写后代选择器。 */
+await app.show('presets');
+await tick(20);
+{
+  const doc = globalThis.document;
+  const view = doc.getElementById('kl-view');
+  const byText = (nodes, text) => [...nodes].find((b) => (b.textContent || '').trim() === text);
+  const saveBtn = byText(view.querySelectorAll('button'), '把当前配置存成档案');
+  check('presets · 有存档案按钮', !!saveBtn);
+  if (saveBtn) {
+    saveBtn.click();
+    await tick(40);
+    const inputs = doc.querySelectorAll('.kl-input');
+    check('presets · 存档案弹层有名字输入', inputs.length >= 1, String(inputs.length));
+    const save = byText(doc.querySelectorAll('button'), '保存');
+    check('presets · 弹层有保存按钮', !!save);
+    if (inputs.length && save) {
+      inputs[0].value = '记者的 Pixel 10';
+      save.click();
+      const listed = await until(() => viewText().includes('记者的 Pixel 10'), 2000);
+      check('presets · 存完出现在列表里', listed, viewText().slice(0, 40));
+    }
+  }
+
+  const before = EXEC_LOG.length;
+  const acts = doc.querySelectorAll('.kl-preset-acts');
+  check('presets · 行内有操作区', acts.length === 1, String(acts.length));
+  const apply = acts.length ? byText(acts[0].querySelectorAll('button'), '应用') : null;
+  check('presets · 行内有应用按钮', !!apply);
+  if (apply) {
+    apply.click();
+    /* 两条写命令是先后发的，得等它们都落地再取快照。 */
+    await until(() => {
+      const w = EXEC_LOG.slice(before);
+      return w.some((l) => l.startsWith('keybox-use')) && w.some((l) => l.startsWith('identity-save'));
+    }, 3000);
+    const wrote = EXEC_LOG.slice(before);
+    check('presets · 应用时换 keybox', wrote.some((l) => l.startsWith('keybox-use')), wrote.join(' | '));
+    check('presets · 应用时写身份', wrote.some((l) => l.startsWith('identity-save')), wrote.join(' | '));
   }
 }
 

@@ -25,6 +25,12 @@ const ENTRIES = [
     desc: '指纹与安全补丁，其余自动推导',
     icon: 'identity',
   },
+  {
+    go: 'presets',
+    label: '配置档案',
+    desc: 'keybox + 身份存成一套，换机器一键切',
+    icon: 'backup',
+  },
 ];
 
 export async function render(ctx) {

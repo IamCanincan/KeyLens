@@ -2487,3 +2487,43 @@ button.kl-kb-row {
     transform: rotate(360deg);
   }
 }
+
+/* 配置档案：一行一份档，名字 + 组成在左，应用/删除在右。 */
+.kl-preset {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.kl-preset-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.kl-preset-name {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--md-sys-color-on-surface);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.kl-preset-sub {
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--md-sys-color-on-surface-variant);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.kl-preset-acts {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}

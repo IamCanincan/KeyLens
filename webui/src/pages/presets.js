@@ -1,0 +1,128 @@
+/* 配置档案：把一份「keybox + 身份 + 补丁」存成一套，换机器时一键切过去。
+ *
+ * 主流方案（TEESimulator v4.0）管这个叫 profile：一份档就是一套证书链加一套
+ * 设备身份，可以整体切换、也可以指派给某个应用。我们这边原本散在三个页面，
+ * 换一台机器要跑三趟，还要自己记住哪份 keybox 配哪份指纹。
+ *
+ * 档案只存在本机 localStorage（webui/src/presets.js），真正的写盘仍然走
+ * keybox-use / identity-save / keybox-bind / profile 这些既有命令 —— 不新增
+ * 契约命令，档案丢了最多重存一次，不会影响出证链路。
+ */
+
+import { load } from '../api.js';
+import { list, save, remove, describe, applyGlobal } from '../presets.js';
+import {
+  el, card, btn, iconBtn, empty, toast, sheet, closeDialog, field, chip,
+} from '../ui.js';
+
+/* 一行档案：名字 + 组成（keybox · 机型 · 补丁）+ 应用/删除。 */
+function presetRow(p, ctx) {
+  const box = card('kl-card-pad kl-preset');
+  const text = el('div', 'kl-preset-text');
+  text.appendChild(el('span', 'kl-preset-name', p.name));
+  text.appendChild(el('span', 'kl-preset-sub', describe(p)));
+  box.appendChild(text);
+
+  const acts = el('div', 'kl-preset-acts');
+  acts.appendChild(btn('应用', {
+    variant: 'filled',
+    onClick: async () => {
+      const r = await applyGlobal(p);
+      if (!r.ok) {
+        const where = r.step === 'keybox' ? '换 keybox 时' : '写身份时';
+        toast(where + '失败：' + r.error, 'bad');
+        return;
+      }
+      toast('已切到「' + p.name + '」', 'ok');
+      ctx.refresh();
+    },
+  }));
+  acts.appendChild(iconBtn('trash', {
+    label: '删除「' + p.name + '」',
+    title: '删除',
+    onClick: () => {
+      remove(p.id);
+      toast('已删除「' + p.name + '」', 'ok');
+      ctx.refresh();
+    },
+  }));
+  box.appendChild(acts);
+  return box;
+}
+
+/* 存一份：名字默认「机型 · keybox」，用户只改名字。 */
+function saveSheet(ident, pool, ctx) {
+  const items = list();
+  const active = ((pool && pool.entries) || []).find((e) => e.status === 'active' || e.active);
+  const box = el('div', 'kl-form');
+
+  const name = field({
+    label: '名字',
+    value: [
+      (ident && ident.model) || '当前机型',
+      (active && active.name) || '',
+    ].filter(Boolean).join(' · '),
+    hint: '存的是当前 keybox、当前指纹与补丁；以后换机器直接点「应用」',
+  });
+  box.appendChild(name);
+  const nameInput = name.querySelector('.kl-input');
+
+  const meta = el('div', 'kl-inline');
+  if (active && active.name) meta.appendChild(chip('keybox ' + active.name));
+  if (ident && ident.security_patch) meta.appendChild(chip('补丁 ' + ident.security_patch));
+  if (items.length) meta.appendChild(chip('已有 ' + items.length + ' 份'));
+  box.appendChild(meta);
+
+  const acts = el('div', 'kl-actions');
+  acts.appendChild(btn('取消', { variant: 'text', onClick: () => closeDialog() }));
+  acts.appendChild(btn('保存', {
+    variant: 'filled',
+    onClick: () => {
+      const title = ((nameInput && nameInput.value) || '').trim();
+      if (!title) {
+        toast('给它起个名字', 'bad');
+        return;
+      }
+      save({
+        name: title,
+        keybox: (active && active.name) || '',
+        fingerprint: (ident && ident.fingerprint) || '',
+        patch: (ident && ident.security_patch) || '',
+        model: (ident && ident.model) || '',
+        manufacturer: (ident && ident.manufacturer) || '',
+      });
+      closeDialog();
+      toast('已存成「' + title + '」', 'ok');
+      ctx.refresh();
+    },
+  }));
+  box.appendChild(acts);
+  sheet({ title: '把当前配置存成档案', content: box });
+}
+
+export async function render(ctx) {
+  const page = el('div', 'kl-page');
+  const ident = await load('identity', {}, { noCache: true });
+  const pool = await load('keybox-pool', {}, { noCache: true });
+  const items = list();
+
+  const desc = el('p', 'kl-hint', '一份档案 = 一套 keybox + 一套指纹与补丁。'
+    + '只存在本机，换机不会自动带走。');
+  page.appendChild(desc);
+
+  if (!items.length) {
+    page.appendChild(card('kl-card-pad', empty(
+      '还没有档案',
+      '先把当前 keybox 与身份存成一份，之后再换机型就点一下切过去',
+    )));
+  } else {
+    for (const p of items) page.appendChild(presetRow(p, ctx));
+  }
+
+  page.appendChild(btn('把当前配置存成档案', {
+    variant: 'filled',
+    icon: 'save',
+    onClick: () => saveSheet(ident.data, pool.data, ctx),
+  }));
+  return page;
+}

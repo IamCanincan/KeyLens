@@ -15,6 +15,7 @@ import * as settings from './pages/settings.js';
 import * as targets from './pages/targets.js';
 import * as identity from './pages/identity.js';
 import * as evidence from './pages/evidence.js';
+import * as presets from './pages/presets.js';
 
 /* 底栏四项：主页 / 功能 / 日志 / 设置。
  * 名单、keybox、身份是「功能」下的二级页，仍然可路由（nav: false），只是不占底栏格子。 */
@@ -26,6 +27,7 @@ const TABS = [
   { id: 'targets', label: '名单', icon: 'list', page: targets, nav: false },
   { id: 'identity', label: '身份', icon: 'identity', page: identity, nav: false },
   { id: 'evidence', label: '证据', icon: 'shield', page: evidence, nav: false },
+  { id: 'presets', label: '配置档案', icon: 'backup', page: presets, nav: false },
 ];
 
 const TAB_BY_ID = Object.fromEntries(TABS.map((t) => [t.id, t]));
@@ -38,6 +40,7 @@ const SUB_TITLES = {
   evidence: 'keybox 与出证',
   'evidence/bind': '绑定应用',
   'identity/profiles': '按应用覆盖',
+  presets: '配置档案',
 };
 
 const shell = {

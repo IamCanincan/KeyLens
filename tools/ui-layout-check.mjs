@@ -47,7 +47,7 @@ if (!browser) {
   process.exit(2);
 }
 
-const ROUTES = ['home', 'features', 'logs', 'settings', 'targets', 'identity', 'evidence'];
+const ROUTES = ['home', 'features', 'logs', 'settings', 'targets', 'identity', 'evidence', 'presets'];
 const WIDTH = Number(opt('width', '412'));
 const HEIGHT = Number(opt('height', '915'));
 const DARK = flag('dark');
@@ -144,7 +144,7 @@ const MEASURE = `(() => {
     const r = nav.getBoundingClientRect();
     out.info.nav = [Math.round(r.top), Math.round(r.bottom)];
     if (r.left < -1 || r.right > vw + 1) out.bad.push('导航超出左右边界');
-    const secondary = ['targets', 'identity', 'evidence'].includes(location.hash.split('/')[1]);
+    const secondary = ['targets', 'identity', 'evidence', 'presets'].includes(location.hash.split('/')[1]);
     if (secondary ? !nav.inert || nav.getAttribute('aria-hidden') !== 'true' || r.top < vh - 1
       : nav.inert || r.bottom > vh + 1) out.bad.push('导航可见性与页面层级不符');
     if (r.width < 200) out.bad.push('导航宽度异常 ' + Math.round(r.width));
