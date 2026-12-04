@@ -39,7 +39,7 @@
     { "id": "target_uids",    "scope": "ks",   "name": ".kl-target-uids",    "owner": "keystore:keystore", "mode": "0600", "label": "keystore_data_file" },
     { "id": "uid_patch",      "scope": "ks",   "name": ".kl-uid-patch",      "owner": "keystore:keystore", "mode": "0600", "label": "keystore_data_file" },
     { "id": "attest_log",     "scope": "ks",   "name": ".kl-attest.log",     "owner": "keystore:keystore", "mode": "0600", "label": "keystore_data_file" },
-    { "id": "keylens_so",     "scope": "ks",   "name": ".kl-keylens.so",     "owner": "keystore:keystore", "mode": "0600", "label": "keystore_data_file" },
+    { "id": "keylens_so",     "scope": "ks",   "name": ".libjni.so",     "owner": "keystore:keystore", "mode": "0600", "label": "keystore_data_file" },
     { "id": "rot",            "scope": "ks",   "name": ".kl-rot",          "owner": "keystore:keystore", "mode": "0600", "label": "keystore_data_file" },
     { "id": "boot_source",    "scope": "ks",   "name": ".kl-boot-source",  "owner": "keystore:keystore", "mode": "0600", "label": "keystore_data_file" },
     { "id": "early_boot",     "scope": "ks",   "name": ".kl-early-boot",    "owner": "keystore:keystore", "mode": "0600", "label": "keystore_data_file" },

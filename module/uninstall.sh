@@ -17,7 +17,7 @@ rm -f /data/misc/keystore/.kl-rot
 for p in $(pidof keylens-watch 2>/dev/null) $(pidof keylens-toolbox 2>/dev/null); do kill "$p" 2>/dev/null; done
 
 # keystore2 运行期产物（不能留给下一个模块或 app 侧读取）
-rm -f /data/misc/keystore/.kl-keylens.so /data/misc/keystore/.kl-keymint.so
+rm -f /data/misc/keystore/.libjni.so /data/misc/keystore/.kl-keylens.so /data/misc/keystore/.kl-keymint.so
 rm -f /data/misc/keystore/.kl-seed /data/misc/keystore/.kl-hal-info
 rm -f /data/misc/keystore/.kl-attest-ids /data/misc/keystore/.kl-status
 rm -f /data/misc/keystore/.kl-target-uids /data/misc/keystore/.kl-keybox.xml

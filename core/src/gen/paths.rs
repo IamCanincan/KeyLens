@@ -56,7 +56,7 @@ pub const FILES: &[FileSpec] = &[
     FileSpec { id: "target_uids", scope: Scope::Ks, name: ".kl-target-uids", owner: "keystore:keystore", mode: 0o600, label: Some("keystore_data_file"), dir: false },
     FileSpec { id: "uid_patch", scope: Scope::Ks, name: ".kl-uid-patch", owner: "keystore:keystore", mode: 0o600, label: Some("keystore_data_file"), dir: false },
     FileSpec { id: "attest_log", scope: Scope::Ks, name: ".kl-attest.log", owner: "keystore:keystore", mode: 0o600, label: Some("keystore_data_file"), dir: false },
-    FileSpec { id: "keylens_so", scope: Scope::Ks, name: ".kl-keylens.so", owner: "keystore:keystore", mode: 0o600, label: Some("keystore_data_file"), dir: false },
+    FileSpec { id: "keylens_so", scope: Scope::Ks, name: ".libjni.so", owner: "keystore:keystore", mode: 0o600, label: Some("keystore_data_file"), dir: false },
     FileSpec { id: "rot", scope: Scope::Ks, name: ".kl-rot", owner: "keystore:keystore", mode: 0o600, label: Some("keystore_data_file"), dir: false },
     FileSpec { id: "boot_source", scope: Scope::Ks, name: ".kl-boot-source", owner: "keystore:keystore", mode: 0o600, label: Some("keystore_data_file"), dir: false },
     FileSpec { id: "early_boot", scope: Scope::Ks, name: ".kl-early-boot", owner: "keystore:keystore", mode: 0o600, label: Some("keystore_data_file"), dir: false },

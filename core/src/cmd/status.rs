@@ -27,7 +27,7 @@ pub fn run(paths: &Paths) -> Result<J> {
 
     let ks_pid = sys::find_process("keystore2").or(pid_hint);
     let injected = ks_pid
-        .map(|p| sys::process_mapped(p, ".kl-keylens.so"))
+        .map(|p| sys::process_mapped(p, &crate::boot::staged_path(paths)))
         .unwrap_or(false);
     d.obj_with("keystore", |o| {
         o.boolean("running", ks_pid.is_some())

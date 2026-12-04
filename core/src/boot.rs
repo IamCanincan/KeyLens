@@ -213,8 +213,14 @@ fn lib_recorded_pid(paths: &Paths) -> Option<i32> {
 
 /// 这具 keystore2 里有没有加载过模块库。memfd 注入在 maps 里只留 "jit-cache"，
 /// 所以除了看名字，还要认注入时记下的 pid（以及老版本留下的落盘名）。
+pub(crate) fn staged_path(paths: &Paths) -> String {
+    paths.file("keylens_so").to_string_lossy().to_string()
+}
+
 pub(crate) fn injected_into(paths: &Paths, pid: i32) -> bool {
-    sys::process_mapped(pid, ".kl-keylens.so")
+    // 只认「keystore 私有目录下那一份」的完整路径：只比文件名会被系统里的同名库骗到
+    // （keystore2 本来就映射着 /system/lib64/libbase.so 这类库）。
+    sys::process_mapped(pid, &staged_path(paths))
         || sys::process_mapped(pid, "jit-cache")
         || lib_recorded_pid(paths) == Some(pid)
 }
