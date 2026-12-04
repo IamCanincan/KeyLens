@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const PREFIXES = ['tools/', 'core/', 'module/', 'webui/', 'native/', 'schema/', 'docs/', 'tests/'];
-const SKIP_PREFIX = ['docs/', 'tests/fixtures/']; // 文档互相引用、夹具目录内容常变
+const SKIP_PREFIX = ['docs/', 'tests/fixtures/', 'native/out/']; // 文档互相引用、夹具目录内容常变
 
 function targets() {
   // 只看「描述现状」的文档。survey/spec/RELAY-PLAN 是历史调查与方案稿，提到已删除的
