@@ -325,12 +325,13 @@ export function commandNames() {
 
 let identitiesPromise = null;
 
-/* 目录按发售时间排：identities.json 每条带 RELEASE（YYYY-MM）。缺这个字段的排最后，
-   同一时期再按标签排，避免不同机器上顺序飘。 */
+/* 目录按发售时间排，新机在前：identities.json 每条带 RELEASE（YYYY-MM）。
+   没有这个字段的沉底，同一时期再按标签排，避免不同机器上顺序飘。 */
 function byRelease(a, b) {
-  const ka = String((a && a.RELEASE) || '9999');
-  const kb = String((b && b.RELEASE) || '9999');
-  if (ka !== kb) return ka.localeCompare(kb);
+  const ka = String((a && a.RELEASE) || '');
+  const kb = String((b && b.RELEASE) || '');
+  if (!ka !== !kb) return ka ? -1 : 1;
+  if (ka !== kb) return kb.localeCompare(ka);
   return String((a && (a.label || a.id)) || '').localeCompare(String((b && (b.label || b.id)) || ''));
 }
 
